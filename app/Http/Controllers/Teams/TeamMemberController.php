@@ -43,6 +43,7 @@ class TeamMemberController extends Controller
 
         $team->memberships()
             ->where('user_id', $user->id)
+            ->firstOrFail()
             ->delete();
 
         if ($user->isCurrentTeam($team)) {

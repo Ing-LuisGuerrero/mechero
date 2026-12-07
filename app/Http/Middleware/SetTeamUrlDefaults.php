@@ -16,12 +16,9 @@ class SetTeamUrlDefaults
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if ($currentTeam = $request->user()?->currentTeam) {
-            URL::defaults([
-                'current_team' => $currentTeam->slug,
-                'team' => $currentTeam->slug,
-            ]);
-        }
+        $slug = $request->user()?->preferredTeam()?->slug;
+
+        URL::defaults(['current_team' => $slug, 'team' => $slug]);
 
         return $next($request);
     }

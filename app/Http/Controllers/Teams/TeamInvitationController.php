@@ -44,8 +44,6 @@ class TeamInvitationController extends Controller
      */
     public function destroy(Team $team, TeamInvitation $invitation): RedirectResponse
     {
-        abort_unless($invitation->team_id === $team->id, 404);
-
         Gate::authorize('cancelInvitation', $team);
 
         $invitation->delete();
@@ -89,6 +87,8 @@ class TeamInvitationController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Invitation declined.')]);
 
-        return to_route('dashboard');
+        $team = $request->user()->preferredTeam();
+
+        return $team ? to_route('dashboard', ['current_team' => $team]) : to_route('teams.index');
     }
 }

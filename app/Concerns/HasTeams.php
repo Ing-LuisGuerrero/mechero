@@ -66,6 +66,11 @@ trait HasTeams
         return $this->belongsTo(Team::class, 'current_team_id');
     }
 
+    public function preferredTeam(): ?Team
+    {
+        return $this->teams()->whereKey($this->current_team_id)->first();
+    }
+
     /**
      * Get the user's personal team.
      */
@@ -133,19 +138,19 @@ trait HasTeams
      *
      * @return Collection<int, UserTeam>
      */
-    public function toUserTeams(bool $includeCurrent = false): Collection
+    public function toUserTeams(bool $includeCurrent = false, ?Team $currentTeam = null): Collection
     {
         return $this->teams()
             ->get()
-            ->map(fn (Team $team) => ! $includeCurrent && $this->isCurrentTeam($team) ? null : $this->toUserTeam($team))
-            ->filter()
+            ->map(fn (Team $team) => $this->toUserTeam($team, $currentTeam))
+            ->reject(fn (UserTeam $team) => ! $includeCurrent && $team->isCurrent)
             ->values();
     }
 
     /**
      * Get the user's team as a UserTeam object.
      */
-    public function toUserTeam(Team $team): UserTeam
+    public function toUserTeam(Team $team, ?Team $currentTeam = null): UserTeam
     {
         $role = $this->teamRole($team);
 
@@ -156,7 +161,7 @@ trait HasTeams
             isPersonal: $team->is_personal,
             role: $role?->value,
             roleLabel: $role?->label(),
-            isCurrent: $this->isCurrentTeam($team),
+            isCurrent: $currentTeam?->is($team) ?? $this->isCurrentTeam($team),
         );
     }
 

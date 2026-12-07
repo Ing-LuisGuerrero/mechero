@@ -16,6 +16,24 @@ test('login screen can be rendered', function () {
     $response->assertOk();
 });
 
+test('signed-in users visiting login reach the restaurant selector after their preferred membership is revoked', function () {
+    $user = User::factory()->create();
+    $accessible = $user->currentTeam;
+    $revoked = Team::factory()->create();
+    $revoked->members()->attach($user, ['role' => TeamRole::Member]);
+    $user->switchTeam($revoked);
+    $revoked->members()->detach($user);
+
+    $redirect = $this->actingAs($user)->get(route('login'));
+    $redirect->assertRedirectToRoute('teams.index');
+
+    $this->get($redirect->headers->get('Location'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('teams/index')
+            ->where('currentTeam', null)
+            ->has('teams', 1)
+            ->where('teams.0.id', $accessible->id));
+});
+
 test('login screen includes team invitation context', function () {
     $owner = User::factory()->create();
     $team = Team::factory()->create(['name' => 'Laravel Team']);
