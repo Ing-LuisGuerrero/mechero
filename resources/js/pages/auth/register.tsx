@@ -1,12 +1,11 @@
 import { Form, Head } from '@inertiajs/react';
+import AuthSubmitButton from '@/components/auth-submit-button';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import TeamInvitationAlert from '@/components/team-invitation-alert';
 import TextLink from '@/components/text-link';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Spinner } from '@/components/ui/spinner';
 import { login } from '@/routes';
 import { store } from '@/routes/register';
 import type { TeamInvitationContext } from '@/types';
@@ -23,7 +22,6 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
             <Form
                 {...store.form()}
                 resetOnSuccess={['password', 'password_confirmation']}
-                disableWhileProcessing
                 className="flex flex-col gap-6"
             >
                 {({ processing, errors }) => (
@@ -35,7 +33,7 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                             />
                         )}
 
-                        <div className="grid gap-6">
+                        <fieldset disabled={processing} className="grid gap-5">
                             <div className="grid gap-2">
                                 <Label htmlFor="name">Name</Label>
                                 <Input
@@ -43,14 +41,18 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                                     type="text"
                                     required
                                     autoFocus
-                                    tabIndex={1}
+                                    aria-invalid={!!errors.name}
+                                    aria-describedby={
+                                        errors.name ? 'name-error' : undefined
+                                    }
                                     autoComplete="name"
                                     name="name"
                                     placeholder="Full name"
                                 />
                                 <InputError
+                                    id="name-error"
+                                    role="alert"
                                     message={errors.name}
-                                    className="mt-2"
                                 />
                             </div>
 
@@ -60,12 +62,19 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                                     id="email"
                                     type="email"
                                     required
-                                    tabIndex={2}
+                                    aria-invalid={!!errors.email}
+                                    aria-describedby={
+                                        errors.email ? 'email-error' : undefined
+                                    }
                                     autoComplete="email"
                                     name="email"
                                     placeholder="email@example.com"
                                 />
-                                <InputError message={errors.email} />
+                                <InputError
+                                    id="email-error"
+                                    role="alert"
+                                    message={errors.email}
+                                />
                             </div>
 
                             <div className="grid gap-2">
@@ -73,13 +82,22 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                                 <PasswordInput
                                     id="password"
                                     required
-                                    tabIndex={3}
+                                    aria-invalid={!!errors.password}
+                                    aria-describedby={
+                                        errors.password
+                                            ? 'password-error'
+                                            : undefined
+                                    }
                                     autoComplete="new-password"
                                     name="password"
                                     placeholder="Password"
                                     passwordrules={passwordRules}
                                 />
-                                <InputError message={errors.password} />
+                                <InputError
+                                    id="password-error"
+                                    role="alert"
+                                    message={errors.password}
+                                />
                             </div>
 
                             <div className="grid gap-2">
@@ -89,27 +107,34 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                                 <PasswordInput
                                     id="password_confirmation"
                                     required
-                                    tabIndex={4}
+                                    aria-invalid={
+                                        !!errors.password_confirmation
+                                    }
+                                    aria-describedby={
+                                        errors.password_confirmation
+                                            ? 'confirmation-error'
+                                            : undefined
+                                    }
                                     autoComplete="new-password"
                                     name="password_confirmation"
                                     placeholder="Confirm password"
                                     passwordrules={passwordRules}
                                 />
                                 <InputError
+                                    id="confirmation-error"
+                                    role="alert"
                                     message={errors.password_confirmation}
                                 />
                             </div>
 
-                            <Button
-                                type="submit"
-                                className="mt-2 w-full"
-                                tabIndex={5}
+                            <AuthSubmitButton
+                                processing={processing}
+                                pendingLabel="Creating account"
                                 data-test="register-user-button"
                             >
-                                {processing && <Spinner />}
                                 Create account
-                            </Button>
-                        </div>
+                            </AuthSubmitButton>
+                        </fieldset>
 
                         <div className="text-center text-sm text-muted-foreground">
                             Already have an account?{' '}
@@ -125,9 +150,8 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
                                         : login()
                                 }
                                 data-test="team-invitation-login-link"
-                                tabIndex={6}
                             >
-                                Log in
+                                Sign in
                             </TextLink>
                         </div>
                     </>
@@ -139,5 +163,5 @@ export default function Register({ passwordRules, teamInvitation }: Props) {
 
 Register.layout = {
     title: 'Create an account',
-    description: 'Enter your details below to create your account',
+    description: 'Use your name and email to get started with Mechero.',
 };

@@ -19,8 +19,8 @@ type Props = {
 
 export default function PasskeyVerify({
     routes,
-    label,
-    loadingLabel,
+    label = 'Sign in with a passkey',
+    loadingLabel = 'Verifying passkey',
     separator,
 }: Props = {}) {
     const { verify, isLoading, error, isSupported } = usePasskeyVerify({
@@ -45,29 +45,37 @@ export default function PasskeyVerify({
                 <Button
                     type="button"
                     variant="outline"
-                    className="w-full"
+                    className="min-h-11 w-full"
                     onClick={verify}
                     disabled={isLoading}
+                    aria-label={label}
                 >
-                    {isLoading ? <Spinner /> : <KeyRound className="h-4 w-4" />}
-                    {isLoading
-                        ? (loadingLabel ?? 'Authenticating...')
-                        : (label ?? 'Sign in with a passkey')}
+                    {isLoading ? (
+                        <Spinner
+                            aria-hidden="true"
+                            className="motion-reduce:animate-none"
+                        />
+                    ) : (
+                        <KeyRound className="h-4 w-4" />
+                    )}
+                    {isLoading ? loadingLabel : label}
                 </Button>
+                <span role="status" className="sr-only">
+                    {isLoading ? loadingLabel : ''}
+                </span>
                 {error && (
-                    <InputError message={error} className="text-center" />
+                    <InputError
+                        role="alert"
+                        message={error}
+                        className="text-center"
+                    />
                 )}
             </div>
 
-            <div className="relative my-6">
-                <div className="absolute inset-0 flex items-center">
-                    <Separator className="w-full" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-background px-2 text-muted-foreground">
-                        {separator ?? 'Or continue with email'}
-                    </span>
-                </div>
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <Separator className="min-w-0 flex-1" />
+                {separator ?? 'Or continue with email'}
+                <Separator className="min-w-0 flex-1" />
             </div>
         </>
     );
