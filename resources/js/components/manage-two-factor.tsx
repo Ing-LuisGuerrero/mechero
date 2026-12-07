@@ -1,6 +1,7 @@
 import { Form } from '@inertiajs/react';
 import { ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import PendingActionButton from '@/components/pending-action-button';
 import { Badge } from '@/components/ui/badge';
 import TwoFactorRecoveryCodes from '@/components/two-factor-recovery-codes';
 import TwoFactorSetupModal from '@/components/two-factor-setup-modal';
@@ -71,13 +72,15 @@ export default function ManageTwoFactor(props: Props) {
                 <div className="space-y-4">
                     <Form {...disable.form()}>
                         {({ processing }) => (
-                            <Button
+                            <PendingActionButton
                                 variant="destructive"
                                 type="submit"
-                                disabled={processing}
+                                processing={processing}
+                                pendingLabel="Disabling"
+                                status="Disabling two-factor authentication."
                             >
                                 Disable 2FA
-                            </Button>
+                            </PendingActionButton>
                         )}
                     </Form>
                     <TwoFactorRecoveryCodes
@@ -100,13 +103,15 @@ export default function ManageTwoFactor(props: Props) {
                     onSuccess={() => setShowSetupModal(true)}
                 >
                     {({ processing }) => (
-                        <Button
+                        <PendingActionButton
                             variant="outline"
                             type="submit"
-                            disabled={processing}
+                            processing={processing}
+                            pendingLabel="Enabling"
+                            status="Starting two-factor setup."
                         >
                             Enable 2FA
-                        </Button>
+                        </PendingActionButton>
                     )}
                 </Form>
             )}

@@ -1,7 +1,8 @@
-import { Form, Head, Link, usePage } from '@inertiajs/react';
+import { Form, Head, useForm, usePage } from '@inertiajs/react';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
 import DeleteUser from '@/components/delete-user';
 import InputError from '@/components/input-error';
+import PendingActionButton from '@/components/pending-action-button';
 import SaveButton from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,6 +22,7 @@ export default function Profile({
     status?: string;
 }) {
     const { auth } = usePage<PageProps>().props;
+    const verification = useForm({});
 
     return (
         <>
@@ -108,28 +110,41 @@ export default function Profile({
                                         <div className="space-y-2 rounded-md border bg-muted p-3 text-sm">
                                             <p>
                                                 Your email address is not
-                                                verified.{' '}
-                                                <Link
-                                                    href={send()}
-                                                    as="button"
-                                                    type="button"
-                                                    className="rounded-sm font-medium underline underline-offset-4 focus-visible:outline-ring"
-                                                >
-                                                    Resend verification email
-                                                </Link>
+                                                verified.
                                             </p>
+                                            <PendingActionButton
+                                                type="button"
+                                                variant="outline"
+                                                className="w-48 max-w-full"
+                                                processing={
+                                                    verification.processing
+                                                }
+                                                pendingLabel="Sending"
+                                                status="Sending verification email."
+                                                onClick={() =>
+                                                    verification.submit(
+                                                        send(),
+                                                        {
+                                                            preserveScroll: true,
+                                                        },
+                                                    )
+                                                }
+                                            >
+                                                Resend verification email
+                                            </PendingActionButton>
 
-                                            {status ===
-                                                'verification-link-sent' && (
-                                                <div
-                                                    role="status"
-                                                    className="text-muted-foreground"
-                                                >
-                                                    A new verification link has
-                                                    been sent to your email
-                                                    address.
-                                                </div>
-                                            )}
+                                            {!verification.processing &&
+                                                status ===
+                                                    'verification-link-sent' && (
+                                                    <div
+                                                        role="status"
+                                                        className="text-muted-foreground"
+                                                    >
+                                                        A new verification link
+                                                        has been sent to your
+                                                        email address.
+                                                    </div>
+                                                )}
                                         </div>
                                     )}
 

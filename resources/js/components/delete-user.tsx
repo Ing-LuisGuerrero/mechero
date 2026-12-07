@@ -1,9 +1,11 @@
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form } from '@inertiajs/react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -18,6 +20,8 @@ import { Label } from '@/components/ui/label';
 
 export default function DeleteUser() {
     const passwordInput = useRef<HTMLInputElement>(null);
+    const form = useRef<FormComponentRef>(null);
+    const [open, setOpen] = useState(false);
 
     return (
         <section
@@ -29,7 +33,12 @@ export default function DeleteUser() {
                 title="Delete account"
                 description="Permanently delete your account and its data. This cannot be undone."
             />
-            <Dialog>
+            <Dialog
+                open={open}
+                onOpenChange={(next) => {
+                    if (!form.current?.processing) setOpen(next);
+                }}
+            >
                 <DialogTrigger asChild>
                     <Button variant="outline" data-test="delete-user-button">
                         Delete account
@@ -43,6 +52,7 @@ export default function DeleteUser() {
                     </DialogDescription>
 
                     <Form
+                        ref={form}
                         {...ProfileController.destroy.form()}
                         options={{
                             preserveScroll: true,
@@ -59,6 +69,7 @@ export default function DeleteUser() {
                                     <PasswordInput
                                         id="password"
                                         name="password"
+                                        readOnly={processing}
                                         ref={passwordInput}
                                         aria-invalid={!!errors.password}
                                         aria-describedby={
@@ -80,6 +91,7 @@ export default function DeleteUser() {
                                         <Button
                                             type="button"
                                             variant="secondary"
+                                            disabled={processing}
                                             onClick={() =>
                                                 resetAndClearErrors()
                                             }
@@ -88,14 +100,16 @@ export default function DeleteUser() {
                                         </Button>
                                     </DialogClose>
 
-                                    <Button
+                                    <PendingActionButton
                                         variant="destructive"
-                                        disabled={processing}
+                                        processing={processing}
+                                        pendingLabel="Deleting"
+                                        status="Deleting your account."
                                         type="submit"
                                         data-test="confirm-delete-user-button"
                                     >
                                         Delete account
-                                    </Button>
+                                    </PendingActionButton>
                                 </DialogFooter>
                             </>
                         )}

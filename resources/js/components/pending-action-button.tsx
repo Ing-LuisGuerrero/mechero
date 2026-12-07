@@ -1,17 +1,24 @@
 import type { ComponentProps } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
 
 export default function PendingActionButton({
     processing,
     pendingLabel,
     status,
     disabled,
+    className,
     children,
     ...props
 }: Pick<
     ComponentProps<typeof Button>,
-    'variant' | 'type' | 'onClick' | 'disabled'
+    | 'variant'
+    | 'type'
+    | 'onClick'
+    | 'disabled'
+    | 'className'
+    | 'aria-describedby'
 > & {
     processing: boolean;
     pendingLabel: string;
@@ -24,9 +31,11 @@ export default function PendingActionButton({
                 {...props}
                 disabled={processing || disabled}
                 aria-label={children}
-                className={
-                    processing ? 'min-w-36 disabled:opacity-100' : 'min-w-36'
-                }
+                className={cn(
+                    'min-w-36',
+                    processing && 'disabled:opacity-100',
+                    className,
+                )}
             >
                 {processing ? pendingLabel : children}
                 {processing && (

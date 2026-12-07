@@ -1,9 +1,18 @@
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form } from '@inertiajs/react';
 import { REGEXP_ONLY_DIGITS } from 'input-otp';
 import { Check, Copy, ScanLine } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type RefObject,
+} from 'react';
 import AlertError from '@/components/alert-error';
 import InputError from '@/components/input-error';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -89,7 +98,7 @@ function TwoFactorSetupStep({
                                         }}
                                     />
                                 ) : (
-                                    <Spinner />
+                                    <Spinner className="motion-reduce:animate-none" />
                                 )}
                             </div>
                         </div>
@@ -112,7 +121,7 @@ function TwoFactorSetupStep({
                         <div className="flex w-full items-stretch overflow-hidden rounded-xl border border-border">
                             {!manualSetupKey ? (
                                 <div className="flex h-full w-full items-center justify-center bg-muted p-3">
-                                    <Spinner />
+                                    <Spinner className="motion-reduce:animate-none" />
                                 </div>
                             ) : (
                                 <>
@@ -139,9 +148,11 @@ function TwoFactorSetupStep({
 }
 
 function TwoFactorVerificationStep({
+    form,
     onClose,
     onBack,
 }: {
+    form: RefObject<FormComponentRef | null>;
     onClose: () => void;
     onBack: () => void;
 }) {
@@ -156,9 +167,11 @@ function TwoFactorVerificationStep({
 
     return (
         <Form
+            ref={form}
             {...confirm.form()}
+            className="w-full"
             onSuccess={() => onClose()}
-            resetOnError
+            onError={() => setCode('')}
             resetOnSuccess
         >
             {({
@@ -177,6 +190,7 @@ function TwoFactorVerificationStep({
                             <InputOTP
                                 id="otp"
                                 name="code"
+                                value={code}
                                 maxLength={OTP_MAX_LENGTH}
                                 onChange={setCode}
                                 disabled={processing}
@@ -202,25 +216,25 @@ function TwoFactorVerificationStep({
                             />
                         </div>
 
-                        <div className="flex w-full space-x-5">
+                        <div className="grid grid-cols-2 gap-3">
                             <Button
                                 type="button"
                                 variant="outline"
-                                className="flex-1"
                                 onClick={onBack}
                                 disabled={processing}
                             >
                                 Back
                             </Button>
-                            <Button
+                            <PendingActionButton
                                 type="submit"
-                                className="flex-1"
-                                disabled={
-                                    processing || code.length < OTP_MAX_LENGTH
-                                }
+                                className="min-w-0"
+                                processing={processing}
+                                pendingLabel="Verifying"
+                                status="Verifying authentication code."
+                                disabled={code.length < OTP_MAX_LENGTH}
                             >
                                 Confirm
-                            </Button>
+                            </PendingActionButton>
                         </div>
                     </div>
                 </>
@@ -254,6 +268,7 @@ export default function TwoFactorSetupModal({
 }: Props) {
     const [showVerificationStep, setShowVerificationStep] =
         useState<boolean>(false);
+    const form = useRef<FormComponentRef>(null);
 
     const modalConfig = useMemo<{
         title: string;
@@ -323,7 +338,12 @@ export default function TwoFactorSetupModal({
     }, [isOpen, qrCodeSvg]);
 
     return (
-        <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+        <Dialog
+            open={isOpen}
+            onOpenChange={(open) => {
+                if (!open && !form.current?.processing) handleClose();
+            }}
+        >
             <DialogContent className="sm:max-w-md">
                 <DialogHeader className="flex items-center justify-center">
                     <GridScanIcon />
@@ -336,6 +356,7 @@ export default function TwoFactorSetupModal({
                 <div className="flex flex-col items-center space-y-5">
                     {showVerificationStep ? (
                         <TwoFactorVerificationStep
+                            form={form}
                             onClose={handleClose}
                             onBack={() => setShowVerificationStep(false)}
                         />

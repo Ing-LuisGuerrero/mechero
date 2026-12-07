@@ -1,7 +1,8 @@
 import { Form } from '@inertiajs/react';
-import { Eye, EyeOff, LockKeyhole, RefreshCw } from 'lucide-react';
+import { Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AlertError from '@/components/alert-error';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -24,6 +25,7 @@ export default function TwoFactorRecoveryCodes({
     errors,
 }: Props) {
     const [codesAreVisible, setCodesAreVisible] = useState<boolean>(false);
+    const [regenerating, setRegenerating] = useState(false);
     const codesSectionRef = useRef<HTMLDivElement | null>(null);
     const canRegenerateCodes = recoveryCodesList.length > 0 && codesAreVisible;
 
@@ -68,6 +70,7 @@ export default function TwoFactorRecoveryCodes({
                 <div className="flex flex-col gap-3 select-none sm:flex-row sm:items-center sm:justify-between">
                     <Button
                         onClick={toggleCodesVisibility}
+                        disabled={regenerating}
                         className="w-fit"
                         aria-expanded={codesAreVisible}
                         aria-controls="recovery-codes-section"
@@ -83,18 +86,21 @@ export default function TwoFactorRecoveryCodes({
                         <Form
                             {...regenerateRecoveryCodes.form()}
                             options={{ preserveScroll: true }}
+                            onStart={() => setRegenerating(true)}
                             onSuccess={fetchRecoveryCodes}
+                            onFinish={() => setRegenerating(false)}
                         >
-                            {({ processing }) => (
-                                <Button
-                                    variant="secondary"
-                                    type="submit"
-                                    disabled={processing}
-                                    aria-describedby="regenerate-warning"
-                                >
-                                    <RefreshCw /> Regenerate codes
-                                </Button>
-                            )}
+                            <PendingActionButton
+                                variant="secondary"
+                                type="submit"
+                                className="w-40"
+                                processing={regenerating}
+                                pendingLabel="Regenerating"
+                                status="Regenerating recovery codes."
+                                aria-describedby="regenerate-warning"
+                            >
+                                Regenerate codes
+                            </PendingActionButton>
                         </Form>
                     )}
                 </div>
@@ -114,7 +120,8 @@ export default function TwoFactorRecoveryCodes({
                                     role="list"
                                     aria-label="Recovery codes"
                                 >
-                                    {recoveryCodesList.length ? (
+                                    {recoveryCodesList.length &&
+                                    !regenerating ? (
                                         recoveryCodesList.map((code, index) => (
                                             <div
                                                 key={index}
@@ -134,7 +141,7 @@ export default function TwoFactorRecoveryCodes({
                                                 (_, index) => (
                                                     <div
                                                         key={index}
-                                                        className="h-4 animate-pulse rounded bg-muted-foreground/20"
+                                                        className="h-4 animate-pulse rounded bg-muted-foreground/20 motion-reduce:animate-none"
                                                         aria-hidden="true"
                                                     />
                                                 ),
