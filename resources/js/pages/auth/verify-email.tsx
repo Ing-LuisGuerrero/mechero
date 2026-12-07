@@ -1,8 +1,6 @@
-// Components
 import { Form, Head } from '@inertiajs/react';
+import AuthSubmitButton from '@/components/auth-submit-button';
 import TextLink from '@/components/text-link';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { logout } from '@/routes';
 import { send } from '@/routes/verification';
 
@@ -12,35 +10,33 @@ export default function VerifyEmail({ status }: { status?: string }) {
             <Head title="Email verification" />
 
             {status === 'verification-link-sent' && (
-                <div className="mb-4 text-center text-sm font-medium text-green-600">
-                    A new verification link has been sent to the email address
-                    you provided during registration.
+                <div
+                    role="status"
+                    className="rounded-md border bg-muted p-3 text-sm text-foreground"
+                >
+                    A new verification link has been sent to your email address.
                 </div>
             )}
 
-            <Form {...send.form()} className="space-y-6 text-center">
+            <Form {...send.form()}>
                 {({ processing }) => (
-                    <>
-                        <Button disabled={processing} variant="secondary">
-                            {processing && <Spinner />}
-                            Resend verification email
-                        </Button>
-
-                        <TextLink
-                            href={logout()}
-                            className="mx-auto block text-sm"
-                        >
-                            Log out
-                        </TextLink>
-                    </>
+                    <AuthSubmitButton
+                        processing={processing}
+                        pendingLabel="Sending verification email"
+                        data-test="resend-verification-button"
+                    >
+                        Resend verification email
+                    </AuthSubmitButton>
                 )}
             </Form>
+            <div className="text-center text-sm">
+                <TextLink href={logout()}>Sign out</TextLink>
+            </div>
         </>
     );
 }
 
 VerifyEmail.layout = {
-    title: 'Email verification',
-    description:
-        'Please verify your email address by clicking on the link we just emailed to you.',
+    title: 'Verify your email',
+    description: 'Open the link we emailed you to verify your Mechero account.',
 };
