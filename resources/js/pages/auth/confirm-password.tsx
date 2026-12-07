@@ -1,9 +1,8 @@
 import { Form, Head } from '@inertiajs/react';
+import AuthSubmitButton from '@/components/auth-submit-button';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Spinner } from '@/components/ui/spinner';
 import { store } from '@/routes/password/confirm';
 import {
     index as confirmOptions,
@@ -22,7 +21,7 @@ export default function ConfirmPassword() {
                     submit: confirmStore(),
                 }}
                 label="Confirm with passkey"
-                loadingLabel="Confirming..."
+                loadingLabel="Confirming with passkey"
                 separator="Or confirm with password"
             />
 
@@ -37,21 +36,29 @@ export default function ConfirmPassword() {
                                 placeholder="Password"
                                 autoComplete="current-password"
                                 autoFocus
+                                required
+                                aria-invalid={!!errors.password}
+                                aria-describedby={
+                                    errors.password
+                                        ? 'password-error'
+                                        : undefined
+                                }
                             />
 
-                            <InputError message={errors.password} />
+                            <InputError
+                                id="password-error"
+                                role="alert"
+                                message={errors.password}
+                            />
                         </div>
 
-                        <div className="flex items-center">
-                            <Button
-                                className="w-full"
-                                disabled={processing}
-                                data-test="confirm-password-button"
-                            >
-                                {processing && <Spinner />}
-                                Confirm password
-                            </Button>
-                        </div>
+                        <AuthSubmitButton
+                            pendingLabel="Confirming password"
+                            processing={processing}
+                            data-test="confirm-password-button"
+                        >
+                            Confirm password
+                        </AuthSubmitButton>
                     </div>
                 )}
             </Form>
@@ -60,7 +67,6 @@ export default function ConfirmPassword() {
 }
 
 ConfirmPassword.layout = {
-    title: 'Confirm password',
-    description:
-        'This is a secure area of the application. Please confirm your password before continuing.',
+    title: 'Confirm your identity',
+    description: 'Confirm it’s you before continuing to this secure area.',
 };
