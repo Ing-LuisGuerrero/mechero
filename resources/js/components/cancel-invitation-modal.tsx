@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import InvitationActionButton from '@/components/invitation-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -41,7 +42,12 @@ export default function CancelInvitationModal({
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+                if (!processing) onOpenChange(nextOpen);
+            }}
+        >
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Cancel invitation</DialogTitle>
@@ -53,17 +59,20 @@ export default function CancelInvitationModal({
 
                 <DialogFooter className="gap-2">
                     <DialogClose asChild>
-                        <Button variant="secondary">Keep invitation</Button>
+                        <Button variant="secondary" disabled={processing}>
+                            Keep invitation
+                        </Button>
                     </DialogClose>
 
-                    <Button
+                    <InvitationActionButton
                         variant="destructive"
                         data-test="cancel-invitation-confirm"
-                        disabled={processing}
+                        processing={processing}
+                        pendingLabel="Cancelling"
                         onClick={cancelInvitation}
                     >
                         Cancel invitation
-                    </Button>
+                    </InvitationActionButton>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

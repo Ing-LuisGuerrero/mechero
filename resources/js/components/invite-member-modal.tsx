@@ -1,6 +1,8 @@
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form } from '@inertiajs/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import InputError from '@/components/input-error';
+import InvitationActionButton from '@/components/invitation-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -37,8 +39,10 @@ export default function InviteMemberModal({
     onOpenChange,
 }: Props) {
     const [inviteRole, setInviteRole] = useState<RoleOption['value']>('member');
+    const form = useRef<FormComponentRef>(null);
 
     const handleOpenChange = (nextOpen: boolean) => {
+        if (!nextOpen && form.current?.processing) return;
         onOpenChange(nextOpen);
 
         if (!nextOpen) {
@@ -50,6 +54,7 @@ export default function InviteMemberModal({
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent>
                 <Form
+                    ref={form}
                     key={String(open)}
                     {...storeInvitation.form(team.slug)}
                     className="space-y-6"
@@ -110,16 +115,23 @@ export default function InviteMemberModal({
 
                             <DialogFooter className="gap-2">
                                 <DialogClose asChild>
-                                    <Button variant="secondary">Cancel</Button>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        disabled={processing}
+                                    >
+                                        Cancel
+                                    </Button>
                                 </DialogClose>
 
-                                <Button
+                                <InvitationActionButton
                                     type="submit"
                                     data-test="invite-submit"
-                                    disabled={processing}
+                                    processing={processing}
+                                    pendingLabel="Sending"
                                 >
                                     Send invitation
-                                </Button>
+                                </InvitationActionButton>
                             </DialogFooter>
                         </>
                     )}
