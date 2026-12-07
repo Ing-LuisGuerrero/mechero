@@ -29,7 +29,8 @@ export default function SaveButton({
                 )}
             </Button>
             <span
-                role="status"
+                aria-live="polite"
+                aria-atomic="true"
                 className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
             >
                 {processing ? (
