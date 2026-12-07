@@ -1,5 +1,5 @@
-import { Head } from '@inertiajs/react';
-import { useState } from 'react';
+import { Head, usePage } from '@inertiajs/react';
+import { useLayoutEffect, useState } from 'react';
 import PendingInvitationsModal from '@/components/pending-invitations-modal';
 import { dashboard } from '@/routes';
 import type { DashboardInvitation } from '@/types';
@@ -9,9 +9,29 @@ type Props = {
 };
 
 export default function Dashboard({ pendingInvitations = [] }: Props) {
+    const signedIn = usePage().flash?.signedIn === true;
     const [showInvitations, setShowInvitations] = useState(
         pendingInvitations.length > 0,
     );
+
+    useLayoutEffect(() => {
+        if (
+            !signedIn ||
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+            return;
+        }
+
+        const mark = document.querySelector<SVGSVGElement>(
+            '[data-sidebar="sidebar"] [data-burner-mark]',
+        );
+        if (!mark?.getClientRects().length) {
+            return;
+        }
+
+        mark.classList.add('burner-igniting');
+        return () => mark.classList.remove('burner-igniting');
+    }, [signedIn]);
 
     return (
         <>

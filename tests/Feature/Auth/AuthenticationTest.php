@@ -65,6 +65,9 @@ test('users can authenticate using the login screen', function () {
 
     $this->assertAuthenticated();
     $response->assertRedirect(route('dashboard'));
+
+    $this->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->hasFlash('signedIn', true));
+    $this->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->missingFlash('signedIn'));
 });
 
 test('passkey login response redirects to the current team dashboard', function () {

@@ -117,6 +117,86 @@
     --sidebar: #302923;
 }
 
+.burner-igniting {
+    overflow: visible;
+
+    & [data-burner-flame],
+    & .burner-core,
+    & .burner-ember {
+        transform-box: fill-box;
+        transform-origin: center bottom;
+    }
+    & [data-burner-flame] {
+        animation: burner-catch 360ms ease-in-out;
+    }
+    & .burner-core {
+        animation: burner-heat 408ms 60ms ease-out;
+    }
+    & .burner-ember {
+        --drift: -6px;
+        animation: burner-rise 384ms 114ms ease-out;
+    }
+    & circle.burner-ember {
+        --drift: 7px;
+        animation-delay: 186ms;
+    }
+}
+
+@keyframes burner-catch {
+    from {
+        opacity: 0;
+        transform: scale(0.35, 0.12);
+    }
+    40% {
+        opacity: 1;
+        transform: scale(0.85, 0.94);
+        d: path(
+            'M10 2C12 8 20 11 19 16Q22 14 22 11C27 17 24 22 19 23Q20 21 18 18Q18 20 15 22L14 23C9 22 8 18 10 15Q10 17 13 18C14 12 10 9 10 2Z'
+        );
+    }
+    72% {
+        transform: scale(1.02, 1);
+        d: path(
+            'M20 0C18 7 22 9 21 14Q25 12 25 9C29 17 26 22 19 23Q21 20 18 16Q18 19 15 21L14 23C7 22 6 16 8 11Q8 15 11 16C10 10 19 7 20 0Z'
+        );
+    }
+}
+
+@keyframes burner-heat {
+    from {
+        opacity: 0;
+        transform: scale(0.4, 0.2);
+    }
+    40% {
+        opacity: 1;
+        transform: skewX(8deg) scale(0.9, 0.83);
+    }
+    70% {
+        opacity: 0.86;
+        transform: skewX(-5deg);
+    }
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes burner-rise {
+    from {
+        opacity: 0;
+        transform: scale(0.5);
+    }
+    24% {
+        opacity: 1;
+    }
+    55% {
+        transform: translate(calc(var(--drift) * 0.3), -10px);
+    }
+    to {
+        opacity: 0;
+        transform: translate(var(--drift), -17px) scale(0.42);
+    }
+}
+
 @layer base {
     * {
         @apply border-border outline-ring/50;
