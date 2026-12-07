@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Spinner } from '@/components/ui/spinner';
 import {
     Tooltip,
     TooltipContent,
@@ -52,6 +53,7 @@ export default function TeamEdit({
     availableRoles,
 }: Props) {
     const getInitials = useInitials();
+    const [updatingRole, setUpdatingRole] = useState<TeamMember | null>(null);
 
     const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -76,6 +78,8 @@ export default function TeamEdit({
         router.visit(updateMember([team.slug, member.id]), {
             data: { role: newRole },
             preserveScroll: true,
+            onStart: () => setUpdatingRole(member),
+            onFinish: () => setUpdatingRole(null),
         });
     };
 
@@ -204,10 +208,27 @@ export default function TeamEdit({
                                                     variant="outline"
                                                     size="sm"
                                                     data-test="member-role-trigger"
+                                                    className="min-w-28 disabled:opacity-100"
+                                                    disabled={
+                                                        updatingRole !== null
+                                                    }
                                                     aria-label={`${member.name}: ${member.role_label}. Change role`}
                                                 >
-                                                    {member.role_label}
-                                                    <ChevronDown className="ml-2 h-4 w-4 opacity-50" />
+                                                    {updatingRole?.id ===
+                                                    member.id ? (
+                                                        <>
+                                                            Updating{' '}
+                                                            <Spinner
+                                                                aria-hidden="true"
+                                                                className="motion-reduce:animate-none"
+                                                            />
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            {member.role_label}
+                                                            <ChevronDown className="ml-2 h-4 w-4 opacity-50" />
+                                                        </>
+                                                    )}
                                                 </Button>
                                             </DropdownMenuTrigger>
                                             <DropdownMenuContent>
@@ -242,6 +263,10 @@ export default function TeamEdit({
                                                         variant="ghost"
                                                         size="sm"
                                                         data-test="member-remove-button"
+                                                        disabled={
+                                                            updatingRole?.id ===
+                                                            member.id
+                                                        }
                                                         aria-label={`Remove ${member.name} from team`}
                                                         onClick={() =>
                                                             confirmRemoveMember(
@@ -262,6 +287,11 @@ export default function TeamEdit({
                             </div>
                         ))}
                     </div>
+                    <span role="status" className="sr-only">
+                        {updatingRole
+                            ? `Updating role for ${updatingRole.name}`
+                            : ''}
+                    </span>
                 </section>
 
                 {invitations.length > 0 ? (

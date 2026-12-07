@@ -1,7 +1,9 @@
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form } from '@inertiajs/react';
 import type { PropsWithChildren } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import InputError from '@/components/input-error';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -19,12 +21,19 @@ import { store } from '@/routes/teams';
 
 export default function CreateTeamModal({ children }: PropsWithChildren) {
     const [open, setOpen] = useState(false);
+    const form = useRef<FormComponentRef>(null);
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+                if (!form.current?.processing) setOpen(nextOpen);
+            }}
+        >
             <DialogTrigger asChild>{children}</DialogTrigger>
             <DialogContent>
                 <Form
+                    ref={form}
                     key={String(open)}
                     {...store.form()}
                     className="space-y-6"
@@ -47,6 +56,7 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
                                     name="name"
                                     data-test="create-team-name"
                                     placeholder="My team"
+                                    readOnly={processing}
                                     required
                                 />
                                 <InputError message={errors.name} />
@@ -54,16 +64,24 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
 
                             <DialogFooter className="gap-2">
                                 <DialogClose asChild>
-                                    <Button variant="secondary">Cancel</Button>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        disabled={processing}
+                                    >
+                                        Cancel
+                                    </Button>
                                 </DialogClose>
 
-                                <Button
+                                <PendingActionButton
                                     type="submit"
                                     data-test="create-team-submit"
-                                    disabled={processing}
+                                    processing={processing}
+                                    pendingLabel="Creating"
+                                    status="Creating team"
                                 >
                                     Create team
-                                </Button>
+                                </PendingActionButton>
                             </DialogFooter>
                         </>
                     )}

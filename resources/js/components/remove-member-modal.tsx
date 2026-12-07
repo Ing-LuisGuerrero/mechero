@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -41,7 +42,12 @@ export default function RemoveMemberModal({
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+                if (!processing) onOpenChange(nextOpen);
+            }}
+        >
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Remove team member</DialogTitle>
@@ -53,17 +59,21 @@ export default function RemoveMemberModal({
 
                 <DialogFooter className="gap-2">
                     <DialogClose asChild>
-                        <Button variant="secondary">Cancel</Button>
+                        <Button variant="secondary" disabled={processing}>
+                            Cancel
+                        </Button>
                     </DialogClose>
 
-                    <Button
+                    <PendingActionButton
                         variant="destructive"
                         data-test="remove-member-confirm"
-                        disabled={processing}
+                        processing={processing}
+                        pendingLabel="Removing"
+                        status={`Removing ${member?.name} from ${team.name}`}
                         onClick={removeMember}
                     >
                         Remove member
-                    </Button>
+                    </PendingActionButton>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

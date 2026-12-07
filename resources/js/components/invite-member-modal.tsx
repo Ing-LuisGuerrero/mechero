@@ -2,7 +2,7 @@ import type { FormComponentRef } from '@inertiajs/core';
 import { Form } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import InputError from '@/components/input-error';
-import InvitationActionButton from '@/components/invitation-action-button';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -124,14 +124,15 @@ export default function InviteMemberModal({
                                     </Button>
                                 </DialogClose>
 
-                                <InvitationActionButton
+                                <PendingActionButton
                                     type="submit"
                                     data-test="invite-submit"
                                     processing={processing}
                                     pendingLabel="Sending"
+                                    status="Sending invitation"
                                 >
                                     Send invitation
-                                </InvitationActionButton>
+                                </PendingActionButton>
                             </DialogFooter>
                         </>
                     )}

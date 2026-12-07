@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
-import InvitationActionButton from '@/components/invitation-action-button';
+import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -64,15 +64,16 @@ export default function CancelInvitationModal({
                         </Button>
                     </DialogClose>
 
-                    <InvitationActionButton
+                    <PendingActionButton
                         variant="destructive"
                         data-test="cancel-invitation-confirm"
                         processing={processing}
                         pendingLabel="Cancelling"
+                        status="Cancelling invitation"
                         onClick={cancelInvitation}
                     >
                         Cancel invitation
-                    </InvitationActionButton>
+                    </PendingActionButton>
                 </DialogFooter>
             </DialogContent>
         </Dialog>
