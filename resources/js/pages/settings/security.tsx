@@ -4,7 +4,7 @@ import SecurityController from '@/actions/App/Http/Controllers/Settings/Security
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
-import { Button } from '@/components/ui/button';
+import SaveButton from '@/components/save-button';
 import { Label } from '@/components/ui/label';
 import { edit } from '@/routes/security';
 import type { Props as ManagePasskeysProps } from '@/components/manage-passkeys';
@@ -112,12 +112,10 @@ export default function Security(props: Props) {
                             </div>
 
                             <div className="flex items-center gap-4">
-                                <Button
-                                    disabled={processing}
+                                <SaveButton
+                                    processing={processing}
                                     data-test="update-password-button"
-                                >
-                                    Save
-                                </Button>
+                                />
                             </div>
                         </>
                     )}

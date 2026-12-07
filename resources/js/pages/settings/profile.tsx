@@ -4,7 +4,7 @@ import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileCo
 import DeleteUser from '@/components/delete-user';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
-import { Button } from '@/components/ui/button';
+import SaveButton from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { edit } from '@/routes/profile';
@@ -111,12 +111,10 @@ export default function Profile({
                                 )}
 
                             <div className="flex items-center gap-4">
-                                <Button
-                                    disabled={processing}
+                                <SaveButton
+                                    processing={processing}
                                     data-test="update-profile-button"
-                                >
-                                    Save
-                                </Button>
+                                />
                             </div>
                         </>
                     )}

@@ -7,6 +7,7 @@ import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import InviteMemberModal from '@/components/invite-member-modal';
 import RemoveMemberModal from '@/components/remove-member-modal';
+import SaveButton from '@/components/save-button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -125,13 +126,10 @@ export default function TeamEdit({
                                         </div>
 
                                         <div className="flex items-center gap-4">
-                                            <Button
-                                                type="submit"
+                                            <SaveButton
                                                 data-test="team-save-button"
-                                                disabled={processing}
-                                            >
-                                                Save
-                                            </Button>
+                                                processing={processing}
+                                            />
                                         </div>
                                     </>
                                 )}
