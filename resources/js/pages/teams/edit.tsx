@@ -93,57 +93,59 @@ export default function TeamEdit({
         <>
             <Head title={pageTitle} />
 
-            <h1 className="sr-only">{pageTitle}</h1>
+            <div className="space-y-4">
+                <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
+                    {team.name}
+                </h1>
+                {permissions.canUpdateTeam && (
+                    <section
+                        aria-label="Team details"
+                        className="space-y-5 rounded-xl border bg-card p-5 sm:p-6"
+                    >
+                        <Heading variant="small" title="Team details" />
 
-            <div className="flex flex-col space-y-10">
-                <div className="space-y-6">
-                    {permissions.canUpdateTeam ? (
-                        <>
-                            <Heading
-                                variant="small"
-                                title="Team settings"
-                                description="Update your team name and settings"
-                            />
+                        <Form {...update.form(team.slug)} className="space-y-6">
+                            {({ errors, processing }) => (
+                                <>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="name">Team name</Label>
+                                        <Input
+                                            id="name"
+                                            name="name"
+                                            className="h-11"
+                                            aria-invalid={!!errors.name}
+                                            aria-describedby={
+                                                errors.name
+                                                    ? 'team-name-error'
+                                                    : undefined
+                                            }
+                                            data-test="team-name-input"
+                                            defaultValue={team.name}
+                                            required
+                                        />
+                                        <InputError
+                                            id="team-name-error"
+                                            message={errors.name}
+                                        />
+                                    </div>
 
-                            <Form
-                                {...update.form(team.slug)}
-                                className="space-y-6"
-                            >
-                                {({ errors, processing }) => (
-                                    <>
-                                        <div className="grid gap-2">
-                                            <Label htmlFor="name">
-                                                Team name
-                                            </Label>
-                                            <Input
-                                                id="name"
-                                                name="name"
-                                                data-test="team-name-input"
-                                                defaultValue={team.name}
-                                                required
-                                            />
-                                            <InputError message={errors.name} />
-                                        </div>
+                                    <div className="flex items-center border-t pt-4">
+                                        <SaveButton
+                                            data-test="team-save-button"
+                                            processing={processing}
+                                        />
+                                    </div>
+                                </>
+                            )}
+                        </Form>
+                    </section>
+                )}
 
-                                        <div className="flex items-center gap-4">
-                                            <SaveButton
-                                                data-test="team-save-button"
-                                                processing={processing}
-                                            />
-                                        </div>
-                                    </>
-                                )}
-                            </Form>
-                        </>
-                    ) : (
-                        <>
-                            <Heading variant="small" title={team.name} />
-                        </>
-                    )}
-                </div>
-
-                <div className="space-y-6">
-                    <div className="flex items-center justify-between">
+                <section
+                    aria-label="Team members"
+                    className="space-y-4 rounded-xl border bg-card p-5 sm:p-6"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                         <Heading
                             variant="small"
                             title="Team members"
@@ -164,14 +166,14 @@ export default function TeamEdit({
                         ) : null}
                     </div>
 
-                    <div className="space-y-3">
+                    <div className="divide-y border-t">
                         {members.map((member) => (
                             <div
                                 key={member.id}
                                 data-test="member-row"
-                                className="flex items-center justify-between rounded-lg border p-4"
+                                className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0"
                             >
-                                <div className="flex items-center gap-4">
+                                <div className="flex min-w-0 items-center gap-3">
                                     <Avatar className="h-10 w-10">
                                         {member.avatar ? (
                                             <AvatarImage
@@ -183,7 +185,7 @@ export default function TeamEdit({
                                             {getInitials(member.name)}
                                         </AvatarFallback>
                                     </Avatar>
-                                    <div>
+                                    <div className="min-w-0 wrap-anywhere">
                                         <div className="font-medium">
                                             {member.name}
                                         </div>
@@ -202,6 +204,7 @@ export default function TeamEdit({
                                                     variant="outline"
                                                     size="sm"
                                                     data-test="member-role-trigger"
+                                                    aria-label={`${member.name}: ${member.role_label}. Change role`}
                                                 >
                                                     {member.role_label}
                                                     <ChevronDown className="ml-2 h-4 w-4 opacity-50" />
@@ -239,6 +242,7 @@ export default function TeamEdit({
                                                         variant="ghost"
                                                         size="sm"
                                                         data-test="member-remove-button"
+                                                        aria-label={`Remove ${member.name} from team`}
                                                         onClick={() =>
                                                             confirmRemoveMember(
                                                                 member,
@@ -258,28 +262,31 @@ export default function TeamEdit({
                             </div>
                         ))}
                     </div>
-                </div>
+                </section>
 
                 {invitations.length > 0 ? (
-                    <div className="space-y-6">
+                    <section
+                        aria-label="Pending invitations"
+                        className="space-y-4 rounded-xl border bg-card p-5 sm:p-6"
+                    >
                         <Heading
                             variant="small"
                             title="Pending invitations"
                             description="Invitations that haven't been accepted yet"
                         />
 
-                        <div className="space-y-3">
+                        <div className="divide-y border-t">
                             {invitations.map((invitation) => (
                                 <div
                                     key={invitation.code}
                                     data-test="invitation-row"
-                                    className="flex items-center justify-between rounded-lg border p-4"
+                                    className="flex items-center justify-between gap-2 py-3 last:pb-0"
                                 >
-                                    <div className="flex items-center gap-4">
-                                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted">
+                                    <div className="flex min-w-0 items-center gap-3">
+                                        <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted">
                                             <Mail className="h-5 w-5 text-muted-foreground" />
                                         </div>
-                                        <div>
+                                        <div className="min-w-0 wrap-anywhere">
                                             <div className="font-medium">
                                                 {invitation.email}
                                             </div>
@@ -297,6 +304,7 @@ export default function TeamEdit({
                                                         variant="ghost"
                                                         size="sm"
                                                         data-test="invitation-cancel-button"
+                                                        aria-label={`Cancel invitation to ${invitation.email}`}
                                                         onClick={() =>
                                                             confirmCancelInvitation(
                                                                 invitation,
@@ -315,33 +323,27 @@ export default function TeamEdit({
                                 </div>
                             ))}
                         </div>
-                    </div>
+                    </section>
                 ) : null}
 
                 {permissions.canDeleteTeam && !team.isPersonal ? (
-                    <div className="space-y-6">
+                    <section
+                        aria-label="Delete team"
+                        className="space-y-4 rounded-xl border bg-card p-5 sm:p-6"
+                    >
                         <Heading
                             variant="small"
                             title="Delete team"
-                            description="Permanently delete your team"
+                            description="Permanently delete this team. This cannot be undone."
                         />
-                        <div className="space-y-4 rounded-lg border border-red-100 bg-red-50 p-4 dark:border-red-200/10 dark:bg-red-700/10">
-                            <div className="relative space-y-0.5 text-red-600 dark:text-red-100">
-                                <p className="font-medium">Warning</p>
-                                <p className="text-sm">
-                                    Please proceed with caution, this cannot be
-                                    undone.
-                                </p>
-                            </div>
-                            <Button
-                                variant="destructive"
-                                data-test="delete-team-button"
-                                onClick={() => setDeleteDialogOpen(true)}
-                            >
-                                Delete team
-                            </Button>
-                        </div>
-                    </div>
+                        <Button
+                            variant="outline"
+                            data-test="delete-team-button"
+                            onClick={() => setDeleteDialogOpen(true)}
+                        >
+                            Delete team
+                        </Button>
+                    </section>
                 ) : null}
             </div>
 
