@@ -9,7 +9,15 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
 import type { DashboardInvitation } from '@/types';
+
+const responses = {
+    decline: { label: 'Decline', pending: 'Declining', variant: 'secondary' },
+    accept: { label: 'Accept', pending: 'Accepting', variant: 'default' },
+} as const;
+
+type ResponseAction = keyof typeof responses;
 
 type Props = {
     invitations: DashboardInvitation[];
@@ -22,21 +30,20 @@ export default function PendingInvitationsModal({
     open,
     onOpenChange,
 }: Props) {
-    const [processingCode, setProcessingCode] = useState<string | null>(null);
+    const [pending, setPending] = useState<{
+        invitation: DashboardInvitation;
+        action: ResponseAction;
+    } | null>(null);
 
-    const acceptInvitation = (invitation: DashboardInvitation) => {
-        router.visit(TeamInvitationController.accept(invitation), {
-            onStart: () => setProcessingCode(invitation.code),
-            onFinish: () => setProcessingCode(null),
-        });
-    };
-
-    const declineInvitation = (invitation: DashboardInvitation) => {
-        router.visit(TeamInvitationController.decline(invitation), {
-            onStart: () => setProcessingCode(invitation.code),
-            onFinish: () => setProcessingCode(null),
+    const respond = (
+        invitation: DashboardInvitation,
+        action: ResponseAction,
+    ) => {
+        router.visit(TeamInvitationController[action](invitation), {
+            onStart: () => setPending({ invitation, action }),
+            onFinish: () => setPending(null),
             onSuccess: () => {
-                if (invitations.length === 1) {
+                if (action === 'decline' && invitations.length === 1) {
                     onOpenChange(false);
                 }
             },
@@ -45,7 +52,10 @@ export default function PendingInvitationsModal({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent data-test="pending-invitations-modal">
+            <DialogContent
+                data-test="pending-invitations-modal"
+                className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+            >
                 <DialogHeader>
                     <DialogTitle>Pending team invitations</DialogTitle>
                     <DialogDescription>
@@ -71,33 +81,51 @@ export default function PendingInvitationsModal({
                                 </p>
                             </div>
 
-                            <div className="mt-4 flex justify-end gap-2">
-                                <Button
-                                    variant="secondary"
-                                    data-test="pending-invitation-decline"
-                                    disabled={
-                                        processingCode === invitation.code
-                                    }
-                                    onClick={() =>
-                                        declineInvitation(invitation)
-                                    }
-                                >
-                                    Decline
-                                </Button>
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                                {(['decline', 'accept'] as const).map(
+                                    (action) => {
+                                        const {
+                                            label,
+                                            pending: pendingLabel,
+                                            variant,
+                                        } = responses[action];
+                                        const active =
+                                            pending?.invitation.code ===
+                                                invitation.code &&
+                                            pending.action === action;
 
-                                <Button
-                                    data-test="pending-invitation-accept"
-                                    disabled={
-                                        processingCode === invitation.code
-                                    }
-                                    onClick={() => acceptInvitation(invitation)}
-                                >
-                                    Accept
-                                </Button>
+                                        return (
+                                            <Button
+                                                key={action}
+                                                variant={variant}
+                                                data-test={`pending-invitation-${action}`}
+                                                className="min-w-30 data-[pending=true]:opacity-100"
+                                                data-pending={active}
+                                                disabled={pending !== null}
+                                                aria-label={`${label} invitation to ${invitation.team.name}`}
+                                                onClick={() =>
+                                                    respond(invitation, action)
+                                                }
+                                            >
+                                                {active ? pendingLabel : label}
+                                                {active && (
+                                                    <Spinner
+                                                        aria-hidden="true"
+                                                        className="motion-reduce:animate-none"
+                                                    />
+                                                )}
+                                            </Button>
+                                        );
+                                    },
+                                )}
                             </div>
                         </div>
                     ))}
                 </div>
+                <span role="status" className="sr-only">
+                    {pending &&
+                        `${responses[pending.action].pending} invitation to ${pending.invitation.team.name}`}
+                </span>
             </DialogContent>
         </Dialog>
     );
