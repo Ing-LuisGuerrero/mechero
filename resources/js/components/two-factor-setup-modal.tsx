@@ -81,8 +81,8 @@ function TwoFactorSetupStep({
                 <AlertError errors={errors} />
             ) : (
                 <>
-                    <div className="mx-auto flex max-w-md overflow-hidden">
-                        <div className="mx-auto aspect-square w-64 rounded-lg border border-border">
+                    <div className="mx-auto w-full max-w-64">
+                        <div className="aspect-square rounded-lg border border-border">
                             <div className="z-10 flex h-full w-full items-center justify-center p-5">
                                 {qrCodeSvg ? (
                                     <div
@@ -112,9 +112,12 @@ function TwoFactorSetupStep({
 
                     <div className="relative flex w-full items-center justify-center">
                         <div className="absolute inset-0 top-1/2 h-px w-full bg-border" />
-                        <span className="relative bg-card px-2 py-1">
-                            or, enter the code manually
-                        </span>
+                        <label
+                            htmlFor="manual-setup-key"
+                            className="relative bg-card px-2 py-1"
+                        >
+                            Manual setup key
+                        </label>
                     </div>
 
                     <div className="flex w-full space-x-2">
@@ -126,12 +129,15 @@ function TwoFactorSetupStep({
                             ) : (
                                 <>
                                     <input
+                                        id="manual-setup-key"
                                         type="text"
                                         readOnly
                                         value={manualSetupKey}
-                                        className="h-full w-full bg-background p-3 text-foreground outline-none"
+                                        className="min-w-0 flex-1 bg-background p-3 text-foreground focus-visible:-outline-offset-2 focus-visible:outline-ring"
                                     />
                                     <button
+                                        type="button"
+                                        aria-label="Copy setup key"
                                         onClick={() => copy(manualSetupKey)}
                                         className="border-l border-border px-3 hover:bg-muted"
                                     >
@@ -169,18 +175,13 @@ function TwoFactorVerificationStep({
         <Form
             ref={form}
             {...confirm.form()}
+            errorBag="confirmTwoFactorAuthentication"
             className="w-full"
             onSuccess={() => onClose()}
             onError={() => setCode('')}
             resetOnSuccess
         >
-            {({
-                processing,
-                errors,
-            }: {
-                processing: boolean;
-                errors?: { confirmTwoFactorAuthentication?: { code?: string } };
-            }) => (
+            {({ processing, errors }) => (
                 <>
                     <div
                         ref={pinInputContainerRef}
@@ -191,6 +192,11 @@ function TwoFactorVerificationStep({
                                 id="otp"
                                 name="code"
                                 value={code}
+                                aria-label="Authentication code"
+                                aria-invalid={!!errors.code}
+                                aria-describedby={
+                                    errors.code ? 'otp-error' : undefined
+                                }
                                 maxLength={OTP_MAX_LENGTH}
                                 onChange={setCode}
                                 disabled={processing}
@@ -210,9 +216,9 @@ function TwoFactorVerificationStep({
                                 </InputOTPGroup>
                             </InputOTP>
                             <InputError
-                                message={
-                                    errors?.confirmTwoFactorAuthentication?.code
-                                }
+                                id="otp-error"
+                                role="alert"
+                                message={errors.code}
                             />
                         </div>
 
@@ -344,7 +350,7 @@ export default function TwoFactorSetupModal({
                 if (!open && !form.current?.processing) handleClose();
             }}
         >
-            <DialogContent className="sm:max-w-md">
+            <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-md">
                 <DialogHeader className="flex items-center justify-center">
                     <GridScanIcon />
                     <DialogTitle>{modalConfig.title}</DialogTitle>
