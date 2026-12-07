@@ -1,6 +1,7 @@
 import { KeyRound, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import {
     Dialog,
     DialogClose,
@@ -27,13 +28,13 @@ export default function PasskeyItem({ passkey, onDelete }: Props) {
 
     return (
         <div className="flex items-center justify-between border-b p-4 last:border-b-0">
-            <div className="flex items-center gap-4">
+            <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted">
                     <KeyRound className="h-5 w-5 text-muted-foreground" />
                 </div>
-                <div className="space-y-1">
-                    <div className="flex items-center gap-2.5">
-                        <p className="font-medium tracking-tight">
+                <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium tracking-tight wrap-anywhere">
                             {passkey.name}
                         </p>
                         {passkey.authenticator && (
@@ -58,18 +59,14 @@ export default function PasskeyItem({ passkey, onDelete }: Props) {
 
             <Dialog>
                 <DialogTrigger asChild>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    >
+                    <Button variant="ghost" size="sm" className="shrink-0">
                         <Trash2 className="h-4 w-4" />
-                        <span className="sr-only">Remove</span>
+                        <span className="sr-only">Remove {passkey.name}</span>
                     </Button>
                 </DialogTrigger>
                 <DialogContent>
                     <DialogTitle>Remove passkey</DialogTitle>
-                    <DialogDescription>
+                    <DialogDescription className="wrap-anywhere">
                         Are you sure you want to remove the "{passkey.name}"
                         passkey? You will no longer be able to use it to sign
                         in.
@@ -80,12 +77,22 @@ export default function PasskeyItem({ passkey, onDelete }: Props) {
                         </DialogClose>
                         <Button
                             variant="destructive"
+                            className="min-w-36"
                             onClick={handleDelete}
                             disabled={isDeleting}
                         >
-                            {isDeleting ? 'Removing...' : 'Remove passkey'}
+                            {isDeleting ? 'Removing' : 'Remove passkey'}
+                            {isDeleting && (
+                                <Spinner
+                                    aria-hidden="true"
+                                    className="motion-reduce:animate-none"
+                                />
+                            )}
                         </Button>
                     </DialogFooter>
+                    <span role="status" className="sr-only">
+                        {isDeleting ? 'Removing passkey' : ''}
+                    </span>
                 </DialogContent>
             </Dialog>
         </div>

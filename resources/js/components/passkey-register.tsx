@@ -4,6 +4,7 @@ import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Spinner } from '@/components/ui/spinner';
 
 type Props = {
     onSuccess: () => void;
@@ -85,24 +86,41 @@ export default function PasskeyRegistration({ onSuccess }: Props) {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g., MacBook Pro, iPhone"
-                    className="mt-1 block w-full border-foreground/20"
+                    className="h-11 bg-card"
+                    aria-describedby="passkey-name-hint"
                     autoFocus
                 />
-                <p className="text-xs text-muted-foreground">
+                <p
+                    id="passkey-name-hint"
+                    className="text-sm text-muted-foreground"
+                >
                     A name helps you identify this passkey later.
                 </p>
             </div>
 
             {error && <InputError message={error} />}
 
-            <div className="flex gap-2">
-                <Button type="submit" disabled={isLoading || !name.trim()}>
-                    {isLoading ? 'Registering...' : 'Register passkey'}
+            <div className="flex flex-wrap gap-2">
+                <Button
+                    type="submit"
+                    className="min-w-36"
+                    disabled={isLoading || !name.trim()}
+                >
+                    {isLoading ? 'Registering' : 'Register passkey'}
+                    {isLoading && (
+                        <Spinner
+                            aria-hidden="true"
+                            className="motion-reduce:animate-none"
+                        />
+                    )}
                 </Button>
                 <Button type="button" variant="ghost" onClick={handleCancel}>
                     Cancel
                 </Button>
             </div>
+            <span role="status" className="sr-only">
+                {isLoading ? 'Registering passkey' : ''}
+            </span>
         </form>
     );
 }
