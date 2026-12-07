@@ -47,12 +47,13 @@ export default function Profile({
 
                     <Form
                         {...ProfileController.update.form()}
+                        setDefaultsOnSuccess
                         options={{
                             preserveScroll: true,
                         }}
                         className="space-y-6"
                     >
-                        {({ processing, errors }) => (
+                        {({ processing, errors, wasSuccessful, isDirty }) => (
                             <>
                                 <div className="grid gap-2">
                                     <Label htmlFor="name">Name</Label>
@@ -67,6 +68,7 @@ export default function Profile({
                                                 : undefined
                                         }
                                         defaultValue={auth.user.name}
+                                        readOnly={processing}
                                         name="name"
                                         required
                                         autoComplete="name"
@@ -93,6 +95,7 @@ export default function Profile({
                                                 : undefined
                                         }
                                         defaultValue={auth.user.email}
+                                        readOnly={processing}
                                         name="email"
                                         required
                                         autoComplete="username"
@@ -148,9 +151,14 @@ export default function Profile({
                                         </div>
                                     )}
 
-                                <div className="flex items-center border-t pt-4">
+                                <div className="flex flex-wrap items-center gap-3 border-t pt-4">
                                     <SaveButton
                                         processing={processing}
+                                        successMessage={
+                                            wasSuccessful && !isDirty
+                                                ? 'Profile saved.'
+                                                : undefined
+                                        }
                                         data-test="update-profile-button"
                                     />
                                 </div>

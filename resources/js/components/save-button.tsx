@@ -1,11 +1,14 @@
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 export default function SaveButton({
     processing,
+    successMessage,
     ...props
 }: {
     processing: boolean;
+    successMessage?: string;
     'data-test': string;
 }) {
     return (
@@ -25,8 +28,18 @@ export default function SaveButton({
                     />
                 )}
             </Button>
-            <span className="sr-only" role="status">
-                {processing ? 'Saving' : ''}
+            <span
+                role="status"
+                className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
+            >
+                {processing ? (
+                    <span className="sr-only">Saving</span>
+                ) : successMessage ? (
+                    <>
+                        <Check aria-hidden="true" className="size-4 shrink-0" />
+                        {successMessage}
+                    </>
+                ) : null}
             </span>
         </>
     );

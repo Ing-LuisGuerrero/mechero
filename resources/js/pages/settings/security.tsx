@@ -53,6 +53,7 @@ export default function Security(props: Props) {
                             'current_password',
                         ]}
                         resetOnSuccess
+                        setDefaultsOnSuccess
                         onError={(errors) => {
                             if (errors.password) {
                                 passwordInput.current?.focus();
@@ -64,7 +65,7 @@ export default function Security(props: Props) {
                         }}
                         className="space-y-6"
                     >
-                        {({ errors, processing }) => (
+                        {({ errors, processing, wasSuccessful, isDirty }) => (
                             <>
                                 <div className="grid gap-2">
                                     <Label htmlFor="current_password">
@@ -75,6 +76,7 @@ export default function Security(props: Props) {
                                         id="current_password"
                                         ref={currentPasswordInput}
                                         name="current_password"
+                                        readOnly={processing}
                                         className="h-11"
                                         aria-invalid={!!errors.current_password}
                                         aria-describedby={
@@ -100,6 +102,7 @@ export default function Security(props: Props) {
                                         id="password"
                                         ref={passwordInput}
                                         name="password"
+                                        readOnly={processing}
                                         className="h-11"
                                         aria-invalid={!!errors.password}
                                         aria-describedby={
@@ -125,6 +128,7 @@ export default function Security(props: Props) {
                                     <PasswordInput
                                         id="password_confirmation"
                                         name="password_confirmation"
+                                        readOnly={processing}
                                         className="h-11"
                                         aria-invalid={
                                             !!errors.password_confirmation
@@ -144,9 +148,14 @@ export default function Security(props: Props) {
                                     />
                                 </div>
 
-                                <div className="flex items-center border-t pt-4">
+                                <div className="flex flex-wrap items-center gap-3 border-t pt-4">
                                     <SaveButton
                                         processing={processing}
+                                        successMessage={
+                                            wasSuccessful && !isDirty
+                                                ? 'Password updated.'
+                                                : undefined
+                                        }
                                         data-test="update-password-button"
                                     />
                                 </div>
