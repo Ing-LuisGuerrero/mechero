@@ -56,6 +56,7 @@ export function TeamSwitcher({ inHeader = false }: TeamSwitcherProps) {
             <DropdownMenuTrigger asChild>
                 <Button
                     variant="ghost"
+                    aria-label={`Switch restaurant: ${currentTeam?.name ?? 'Select team'}`}
                     data-test="team-switcher-trigger"
                     className={
                         inHeader
