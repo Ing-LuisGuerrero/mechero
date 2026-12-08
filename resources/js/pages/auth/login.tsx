@@ -38,7 +38,7 @@ export default function Login({
             <PasskeyVerify />
 
             <Form
-                {...store.form()}
+                {...store.form({ query: { invitation: teamInvitation?.code } })}
                 resetOnSuccess={['password']}
                 className="flex flex-col gap-6"
             >

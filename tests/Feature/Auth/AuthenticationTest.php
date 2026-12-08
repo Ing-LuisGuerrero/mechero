@@ -106,16 +106,16 @@ test('users with two factor enabled are redirected to two factor challenge', fun
     $this->assertGuest();
 });
 
-test('users can not authenticate with invalid password', function () {
+test('invalid credentials return to the login form with its invitation context', function (array $query) {
     $user = User::factory()->create();
 
-    $this->post(route('login.store'), [
+    $this->from(route('home'))->post(route('login.store', $query), [
         'email' => $user->email,
         'password' => 'wrong-password',
-    ]);
+    ])->assertRedirectToRoute('login', $query)->assertSessionHasErrors('email');
 
     $this->assertGuest();
-});
+})->with([[[]], [['invitation' => 'test-invitation']]]);
 
 test('users can logout', function () {
     $user = User::factory()->create();
