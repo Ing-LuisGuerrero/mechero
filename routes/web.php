@@ -1,16 +1,30 @@
 <?php
 
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ProductController;
+use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Middleware\EnsureTeamMembership;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
 
+Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');
+
 Route::prefix('{current_team}')
     ->middleware(['auth', 'verified', EnsureTeamMembership::class])
     ->group(function () {
         Route::get('dashboard', DashboardController::class)->name('dashboard');
+        Route::prefix('products')->name('products.')->scopeBindings()->controller(ProductController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::get('new', 'create')->name('create');
+            Route::post('/', 'store')->name('store');
+            Route::post('categories', 'storeCategory')->name('categories.store');
+            Route::get('{product}', 'edit')->name('edit');
+            Route::put('{product}', 'update')->name('update');
+            Route::post('{product}/publish', 'publish')->name('publish');
+            Route::delete('{product}/publication', 'unpublish')->name('unpublish');
+        });
     });
 
 Route::middleware(['auth'])->group(function () {

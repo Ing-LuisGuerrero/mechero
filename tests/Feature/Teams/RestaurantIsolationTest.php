@@ -11,8 +11,13 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
 
-test('all routes naming a restaurant require the membership boundary', function () {
+test('only the read-only public menu bypasses restaurant membership', function () {
     foreach (Route::getRoutes() as $route) {
+        if ($route->named('menu.show')) {
+            expect($route->methods())->toBe(['GET', 'HEAD']);
+
+            continue;
+        }
         if (array_intersect(['team', 'current_team'], $route->parameterNames())) {
             expect($route->gatherMiddleware())->toContain(EnsureTeamMembership::class);
         }

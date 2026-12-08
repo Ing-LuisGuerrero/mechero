@@ -7,6 +7,12 @@ Apply these standards to the code in scope. Use the application's existing struc
 - Use English for technical artifacts in the repository regardless of the language of prompts, sources of truth, or knowledge bases. This applies to code identifiers (including variable, function, and class names), comments, docblocks, test descriptions, ADRs, and other technical documentation. Use the project's established English domain vocabulary.
 - Follow the target locale for user-facing strings and preserve the original wording of verbatim quotes and external values the application must retain.
 
+## Dashboard form design
+
+- Use the shared `SaveButton` for Save submissions. It keeps a stable width, shows “Saving” with a trailing spinner, prevents repeat submission, and announces the pending state without relying on motion. Pass the pending state of the save request itself. If another action temporarily blocks Save, disable it without showing “Saving”.
+- Use `PendingActionButton` for other dashboard actions that submit changes. Give the submitting button a verb-specific label and status announcement. Sibling buttons may be disabled, but only the action in progress shows a spinner. Local controls that open or cancel a form need no loading state.
+- If a write response can replace the form values, lock the affected fields while the request is pending. Make text and number inputs read-only and disable selectors. Restore editing when the request finishes, including after validation errors. A disabled submit button alone does not protect edits typed after submission.
+
 ## Entry points and business rules
 
 - Validate external input at the entry point. Use Laravel validation for input shape, including required fields, types, lengths, and formats. Use a Form Request where appropriate and share reusable input rules through the existing validation mechanisms.
@@ -29,8 +35,13 @@ Apply these standards to the code in scope. Use the application's existing struc
 - Follow [ADR 0002](docs/adr/0002-explicit-restaurant-context-resolution.md), [ADR 0001](docs/adr/0001-explicit-branch-context-resolution.md), and [ADR 0007](docs/adr/0007-slugs-in-restaurant-and-branch-routes.md). Resolve the restaurant explicitly at the entry point. Resolve a required branch within that restaurant. Web routes identify the required scopes by slug. Jobs carry the required IDs and resolve restaurant before branch. Treat the last selection as a navigation preference. Check access and operation-specific permissions independently of context resolution.
 - Keep the context requirement visible to architecture tests through a typed signature or an explicit contract. If a convention is chosen for automatic enforcement, test the declaration with an architecture test and test resolution, missing context, and cross-restaurant branch access through the applicable runtime paths.
 
+## Database migrations
+
+- Use one migration file per new table. Its `up()` creates that table and its `down()` drops only that table. Order files so referenced tables exist before their foreign keys are created.
+
 ## Atomic operations and locks
 
+- When an action applies data someone reviewed, send the revision they saw. The server must check that revision and apply the change atomically. Cover every field the action will apply: for a basic product, a change to the name or category invalidates the review just as a price change does. On a mismatch, leave the public version untouched, show the latest draft, and require a new explicit confirmation.
 - Prefer a datastore's native atomic operation when it can enforce the full invariant. For example, apply an increment in the database, or use a conditional update that changes a record only if it is still in the expected state. Check the operation's result so a concurrent change is handled explicitly. Use database constraints to protect invariants such as uniqueness across all writers.
 - Use explicit locks only when a concrete race condition requires coordination beyond what atomic operations, constraints, or transaction isolation already provide. When locks are justified, give the workflow one clear owner for lock coordination and keep SQL and Redis lock acquisition at a consistent level across operations that share resources.
 - Define a consistent acquisition order across paths that share locks. Make the affected resources, SQL row selection and ordering, Redis keys, and acquisition sequence visible at the coordination point. Acquire SQL row locks inside the transaction that uses them. For Redis locks, define the lease and wait limits and ensure ownership is released on failure. Keep the protected work within the effective lock lifetime.
@@ -46,6 +57,12 @@ Apply these standards to the code in scope. Use the application's existing struc
 
 - Use names that express business intent. Give a complex condition a descriptive boolean name when that makes its meaning visible. Extract a method or class when naming it gives the reader a clearer responsibility or a reusable operation.
 - Use enums for closed sets of domain values, named constants for fixed values with domain meaning, configuration for deployment-dependent settings, and a policy or method for values derived from business rules. Keep simple literals inline when their meaning is clear and they carry no shared rule.
+
+## Regression tests
+
+- Test each independent reason to reject an action by changing one input at a time. For stale publication, keep the other fields fixed, assert that the public menu still shows the previous values after rejection, then verify that reviewing and publishing the new draft updates the menu.
+- Make timing tests deterministic. Hold the write request open while checking the pending controls, then release it and check the resulting state. Use two tabs for stale-review scenarios so the test exercises what each person actually saw.
+- Give each browser test run its own disposable database. The runner that outlives the web server must own cleanup of the database and its side files. Verify cleanup after both a successful run and a forced failure; the runner may stop the server before the server's exit handler runs.
 
 ## Review before finishing
 

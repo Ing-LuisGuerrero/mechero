@@ -15,6 +15,7 @@ export default function PendingActionButton({
     ComponentProps<typeof Button>,
     | 'variant'
     | 'type'
+    | 'form'
     | 'onClick'
     | 'disabled'
     | 'className'

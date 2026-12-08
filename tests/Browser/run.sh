@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+# The runner outlives the web server, including when Playwright stops it by signal.
+database_dir=$(mktemp -d)
+trap 'rm -rf "$database_dir"' EXIT
+export MECHERO_BROWSER_DATABASE="$database_dir/catalog.sqlite"
+touch "$MECHERO_BROWSER_DATABASE"
+playwright test --config tests/Browser/playwright.config.ts "$@"

@@ -86,6 +86,24 @@ class Team extends Model
         return $this->hasMany(Membership::class);
     }
 
+    /** @return HasMany<Product, $this> */
+    public function products(): HasMany
+    {
+        return $this->hasMany(Product::class, 'restaurant_id');
+    }
+
+    /** @return HasMany<Category, $this> */
+    public function categories(): HasMany
+    {
+        return $this->hasMany(Category::class, 'restaurant_id');
+    }
+
+    /** @return HasMany<Branch, $this> */
+    public function branches(): HasMany
+    {
+        return $this->hasMany(Branch::class, 'restaurant_id');
+    }
+
     /**
      * Get all invitations for this team.
      *

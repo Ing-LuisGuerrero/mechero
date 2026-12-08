@@ -4,10 +4,12 @@ import { Spinner } from '@/components/ui/spinner';
 
 export default function SaveButton({
     processing,
+    disabled,
     successMessage,
     ...props
 }: {
     processing: boolean;
+    disabled?: boolean;
     successMessage?: string;
     'data-test': string;
 }) {
@@ -17,7 +19,7 @@ export default function SaveButton({
                 {...props}
                 type="submit"
                 aria-label="Save"
-                disabled={processing}
+                disabled={processing || disabled}
                 className="min-w-24 disabled:opacity-100"
             >
                 {processing ? 'Saving' : 'Save'}

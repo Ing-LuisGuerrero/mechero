@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\SaveProductRequest;
+use App\Models\Product;
+use App\Models\Team;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class ProductController extends Controller
+{
+    public function index(Team $current_team): Response
+    {
+        return Inertia::render('products/index', [
+            'products' => $current_team->products()->orderBy('name')->get(['id', 'name', 'price', 'published']),
+            'branches' => $current_team->branches()->where('is_active', true)->orderBy('name')->get(['name', 'slug']),
+        ]);
+    }
+
+    public function create(Team $current_team): Response
+    {
+        return $this->form($current_team, null);
+    }
+
+    public function edit(Team $current_team, Product $product): Response
+    {
+        return $this->form($current_team, $product);
+    }
+
+    private function form(Team $restaurant, ?Product $product): Response
+    {
+        return Inertia::render('products/form', [
+            'product' => $product,
+            'draftRevision' => $product?->draftRevision(),
+            'categories' => $restaurant->categories()->orderBy('name')->get(['id', 'name']),
+        ]);
+    }
+
+    public function store(SaveProductRequest $request, Team $current_team): RedirectResponse
+    {
+        $product = $current_team->products()->create($request->validated());
+
+        return to_route('products.edit', [$current_team, $product]);
+    }
+
+    public function update(SaveProductRequest $request, Team $current_team, Product $product): RedirectResponse
+    {
+        $product->update($request->validated());
+
+        return to_route('products.edit', [$current_team, $product]);
+    }
+
+    public function storeCategory(Request $request, Team $current_team): RedirectResponse
+    {
+        $values = $request->validate(['category' => ['required', 'string', 'max:255']]);
+        $category = $current_team->categories()->firstOrCreate(['name' => $values['category']]);
+        Inertia::flash('selectedCategory', $category->id);
+
+        return back();
+    }
+
+    public function publish(Request $request, Team $current_team, Product $product): RedirectResponse
+    {
+        $request->validate(['reviewed_draft' => ['required', 'string', 'size:64']]);
+        $missing = $product->publish((string) $request->string('reviewed_draft'));
+        $response = to_route('products.edit', [$current_team, $product]);
+
+        return $missing === [] ? $response : $response->withErrors($missing);
+    }
+
+    public function unpublish(Team $current_team, Product $product): RedirectResponse
+    {
+        $product->unpublish();
+
+        return to_route('products.edit', [$current_team, $product]);
+    }
+}
