@@ -11,6 +11,7 @@ import { index, publish, store, unpublish, update } from '@/routes/products';
 import { store as storeCategory } from '@/routes/products/categories';
 
 type Props = {
+    status: 'Unpublished' | 'Published' | 'Unpublished changes' | null;
     draftRevision: string | null;
     product: {
         id: number;
@@ -18,18 +19,13 @@ type Props = {
         description: string | null;
         category_id: number | null;
         price: string | null;
-        published: {
-            name: string;
-            description?: string | null;
-            category: string;
-            price: string;
-        } | null;
     } | null;
     categories: { id: number; name: string }[];
 };
 
 export default function ProductForm({
     product,
+    status,
     categories,
     draftRevision,
 }: Props) {
@@ -47,19 +43,8 @@ export default function ProductForm({
     const [action, setAction] = useState<
         'save' | 'publish' | 'unpublish' | null
     >(null);
-    const publication = product?.published;
-    const pending =
-        publication &&
-        (publication.name !== product.name ||
-            (publication.description ?? null) !== product.description ||
-            publication.price !== product.price ||
-            publication.category !==
-                categories.find((c) => c.id === product.category_id)?.name);
-    const status = pending
-        ? 'Unpublished changes'
-        : publication
-          ? 'Published'
-          : 'Unpublished';
+    const publication =
+        status === 'Published' || status === 'Unpublished changes';
     const title = product ? 'Edit product' : 'New product';
     const busy = form.processing || category.processing;
 
@@ -267,7 +252,7 @@ export default function ProductForm({
                                 busy ||
                                 adding ||
                                 form.isDirty ||
-                                (!!publication && !pending)
+                                status === 'Published'
                             }
                             onClick={() =>
                                 form.submit(publish([restaurant, product.id]), {

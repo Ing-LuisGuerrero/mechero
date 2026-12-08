@@ -18,7 +18,8 @@ test('both branch menus change only on explicit publication', function () {
     $product = $restaurant->products()->sole();
     $url = "$base/$product->id";
     $review = fn () => ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')];
-    $this->get($base)->assertInertia(fn (Assert $page) => $page->where('products.0.name', 'Street taco'));
+    $status = fn () => $this->get($base)->inertiaProps('products.0.status');
+    $this->get($base)->assertInertia(fn (Assert $page) => $page->where('products.0.name', 'Street taco')->where('products.0.status', 'Unpublished'));
     $this->post("$url/publish", $review())->assertSessionHasErrors(['category_id', 'price']);
     $this->post("$base/categories", ['category' => 'Tacos'])->assertSessionHasNoErrors();
     $category = $restaurant->categories()->sole();
@@ -29,6 +30,14 @@ test('both branch menus change only on explicit publication', function () {
 
     $previousReview = $review();
     $this->post("$url/publish", $previousReview)->assertSessionHasNoErrors();
+    expect($status())->toBe('Published');
+    $saved = ['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50'];
+    foreach (['price' => '0', 'description' => 'With onion', 'name' => 'Sampler', 'category_id' => null] as $field => $value) {
+        $this->put($url, array_replace($saved, [$field => $value]))->assertSessionHasNoErrors();
+        expect($status())->toBe('Unpublished changes');
+        $this->put($url, $saved + ['description' => null])->assertSessionHasNoErrors();
+        expect($status())->toBe('Published');
+    }
     $other = $restaurant->categories()->create(['name' => 'Specials']);
     $this->put($url, ['name' => 'Taco sampler', 'category_id' => $other->id, 'price' => '0'])->assertSessionHasNoErrors();
     $this->get($url)->assertInertia(fn (Assert $page) => $page->where('product.price', '0.00'));
@@ -37,10 +46,12 @@ test('both branch menus change only on explicit publication', function () {
         $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', '$25.50'])->assertDontSee('Taco sampler')->assertDontSee('Specials');
     }
     $this->post("$url/publish", $review())->assertSessionHasNoErrors();
+    expect($status())->toBe('Published');
     foreach ($menus as $menu) {
         $this->get($menu)->assertSeeInOrder(['Specials', 'Taco sampler', '$0.00'])->assertDontSee('Street taco');
     }
     $this->delete("$url/publication")->assertRedirect();
+    expect($status())->toBe('Unpublished');
     foreach ($menus as $menu) {
         $this->get($menu)->assertDontSee('Taco sampler');
     }

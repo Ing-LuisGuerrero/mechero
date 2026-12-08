@@ -15,7 +15,13 @@ class ProductController extends Controller
     public function index(Team $current_team): Response
     {
         return Inertia::render('products/index', [
-            'products' => $current_team->products()->orderBy('name')->get(['id', 'name', 'price', 'published']),
+            'products' => $current_team->products()->with('category:id,name')->orderBy('name')->get()
+                ->map(fn (Product $product) => [
+                    'id' => $product->id,
+                    'name' => $product->name,
+                    'price' => $product->price,
+                    'status' => $product->publicationStatus(),
+                ]),
             'branches' => $current_team->branches()->where('is_active', true)->orderBy('name')->get(['name', 'slug']),
         ]);
     }
@@ -34,6 +40,7 @@ class ProductController extends Controller
     {
         return Inertia::render('products/form', [
             'product' => $product,
+            'status' => $product?->publicationStatus(),
             'draftRevision' => $product?->draftRevision(),
             'categories' => $restaurant->categories()->orderBy('name')->get(['id', 'name']),
         ]);

@@ -29,6 +29,21 @@ class Product extends Model
         return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->price], JSON_THROW_ON_ERROR));
     }
 
+    public function publicationStatus(): string
+    {
+        $published = $this->published;
+        if ($published === null) {
+            return 'Unpublished';
+        }
+
+        return $published['name'] === $this->name
+            && ($published['description'] ?? null) === $this->description
+            && $published['category'] === $this->category?->name
+            && $published['price'] === $this->price
+                ? 'Published'
+                : 'Unpublished changes';
+    }
+
     /** @return array<string, string> Reasons publication was rejected. */
     public function publish(string $reviewedDraft): array
     {

@@ -1,6 +1,9 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowUpRight, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { show } from '@/routes/menu';
 import { create, edit } from '@/routes/products';
 
@@ -9,13 +12,17 @@ type Props = {
         id: number;
         name: string;
         price: string | null;
-        published: object | null;
+        status: string;
     }[];
     branches: { name: string; slug: string }[];
 };
 
 export default function Products({ products, branches }: Props) {
     const restaurant = usePage().props.currentTeam!.slug;
+    const [changesOnly, setChangesOnly] = useState(false);
+    const visibleProducts = changesOnly
+        ? products.filter((product) => product.status === 'Unpublished changes')
+        : products;
     return (
         <main className="w-full max-w-4xl space-y-8 p-6 md:p-10">
             <Head title="Products" />
@@ -36,12 +43,26 @@ export default function Products({ products, branches }: Props) {
                 </Button>
             </header>
             <div className="divide-y rounded-lg border bg-card">
-                {products.length === 0 && (
+                <div className="flex items-center gap-2 px-5 py-3">
+                    <Checkbox
+                        id="changes-only"
+                        checked={changesOnly}
+                        onCheckedChange={(checked) =>
+                            setChangesOnly(checked === true)
+                        }
+                    />
+                    <Label htmlFor="changes-only">
+                        Unpublished changes only
+                    </Label>
+                </div>
+                {visibleProducts.length === 0 && (
                     <p className="p-6 text-muted-foreground">
-                        Your catalog is empty. Add a product to get started.
+                        {changesOnly
+                            ? 'No products with unpublished changes'
+                            : 'Your catalog is empty. Add a product to get started.'}
                     </p>
                 )}
-                {products.map((product) => (
+                {visibleProducts.map((product) => (
                     <Link
                         key={product.id}
                         href={edit([restaurant, product.id])}
@@ -52,9 +73,7 @@ export default function Products({ products, branches }: Props) {
                                 {product.name}
                             </p>
                             <p className="text-sm text-muted-foreground">
-                                {product.published
-                                    ? 'Published'
-                                    : 'Unpublished'}
+                                {product.status}
                             </p>
                         </div>
                         <span className="shrink-0 text-sm tabular-nums">
