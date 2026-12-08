@@ -8,9 +8,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * @property string|null $price
- * @property array{name: string, category: string, price: string}|null $published
+ * @property array{name: string, description?: string|null, category: string, price: string}|null $published
  */
-#[Fillable(['name', 'category_id', 'price'])]
+#[Fillable(['name', 'description', 'category_id', 'price'])]
 class Product extends Model
 {
     /** @return BelongsTo<Category, $this> */
@@ -26,7 +26,7 @@ class Product extends Model
 
     public function draftRevision(): string
     {
-        return hash('sha256', json_encode([$this->name, $this->category_id, $this->price], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->price], JSON_THROW_ON_ERROR));
     }
 
     /** @return array<string, string> Reasons publication was rejected. */
@@ -56,7 +56,7 @@ class Product extends Model
             return $missing;
         }
 
-        $this->published = ['name' => $this->name, 'category' => $this->category->name, 'price' => $this->price];
+        $this->published = ['name' => $this->name, 'description' => $this->description, 'category' => $this->category->name, 'price' => $this->price];
         $this->save();
 
         return [];

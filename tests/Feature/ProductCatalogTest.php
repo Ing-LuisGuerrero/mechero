@@ -73,6 +73,42 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
     $this->get($menu)->assertSee($newLabel)->assertSee('$25.50');
 })->with(['name' => 'name', 'category' => 'category_id']);
 
+test('description edits and removals reach both branch menus only after publishing the reviewed draft', function () {
+    $user = User::factory()->create();
+    $restaurant = $user->currentTeam;
+    $menus = [];
+    foreach (['centro', 'norte'] as $slug) {
+        $restaurant->branches()->create(['name' => ucfirst($slug), 'slug' => $slug, 'is_active' => true]);
+        $menus[] = "/$restaurant->slug/menu/$slug";
+    }
+    $base = "/$restaurant->slug/products";
+    $draft = ['name' => 'Taco al pastor', 'price' => '25', 'category_id' => $restaurant->categories()->create(['name' => 'Tacos'])->id];
+    $original = 'Pork and pineapple';
+    $edited = 'Pork, pineapple, and onion';
+    $this->actingAs($user)->post($base, $draft + ['description' => $original])->assertSessionHasNoErrors();
+    $url = $base.'/'.$restaurant->products()->sole()->id;
+    $review = fn () => ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')];
+    $previous = $review();
+    $this->post("$url/publish", $previous)->assertSessionHasNoErrors();
+
+    $this->put($url, $draft + ['description' => $edited])->assertSessionHasNoErrors();
+    $this->get($url)->assertInertia(fn (Assert $page) => $page->where('product.description', $edited));
+    $this->post("$url/publish", $previous)->assertSessionHasErrors('publication');
+    foreach ($menus as $menu) {
+        $this->get($menu)->assertSee($original)->assertDontSee($edited);
+    }
+    $this->post("$url/publish", $review())->assertSessionHasNoErrors();
+    $this->put($url, $draft + ['description' => " \t "])->assertSessionHasNoErrors();
+    $this->get($url)->assertInertia(fn (Assert $page) => $page->where('product.description', null));
+    foreach ($menus as $menu) {
+        $this->get($menu)->assertSee($edited)->assertDontSee($original);
+    }
+    $this->post("$url/publish", $review())->assertSessionHasNoErrors();
+    foreach ($menus as $menu) {
+        $this->get($menu)->assertSee('Taco al pastor')->assertDontSee($edited);
+    }
+});
+
 test('catalog and public branch lookups stay inside the restaurant', function () {
     $user = User::factory()->create();
     $own = $user->currentTeam;

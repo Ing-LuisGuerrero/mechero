@@ -16,6 +16,7 @@ class SaveProductRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string'],
             'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('restaurant_id', $restaurant->id)],
             'price' => ['nullable', 'numeric', 'decimal:0,2', 'between:0,9999999999.99'],
         ];

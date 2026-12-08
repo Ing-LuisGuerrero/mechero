@@ -18,7 +18,15 @@
                 <h2 class="text-xl font-semibold">{{ $category }}</h2>
                 <ul class="mt-2 divide-y divide-border">
                     @foreach ($products as $product)
-                        <li class="flex items-baseline justify-between gap-4 py-4"><span class="min-w-0 break-words">{{ $product['name'] }}</span><span class="font-medium tabular-nums">${{ $product['price'] }}</span></li>
+                        <li class="flex items-baseline justify-between gap-4 py-4">
+                            <div class="min-w-0 break-words">
+                                <span>{{ $product['name'] }}</span>
+                                @isset($product['description'])
+                                    <p class="mt-1 whitespace-pre-line text-sm text-muted-foreground">{{ $product['description'] }}</p>
+                                @endisset
+                            </div>
+                            <span class="font-medium tabular-nums">${{ $product['price'] }}</span>
+                        </li>
                     @endforeach
                 </ul>
             </section>

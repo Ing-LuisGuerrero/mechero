@@ -15,9 +15,15 @@ type Props = {
     product: {
         id: number;
         name: string;
+        description: string | null;
         category_id: number | null;
         price: string | null;
-        published: { name: string; category: string; price: string } | null;
+        published: {
+            name: string;
+            description?: string | null;
+            category: string;
+            price: string;
+        } | null;
     } | null;
     categories: { id: number; name: string }[];
 };
@@ -32,6 +38,7 @@ export default function ProductForm({
     const form = useForm({
         reviewed_draft: draftRevision,
         name: product?.name ?? '',
+        description: product?.description ?? '',
         category_id: String(product?.category_id ?? ''),
         price: product?.price ?? '',
     });
@@ -44,6 +51,7 @@ export default function ProductForm({
     const pending =
         publication &&
         (publication.name !== product.name ||
+            (publication.description ?? null) !== product.description ||
             publication.price !== product.price ||
             publication.category !==
                 categories.find((c) => c.id === product.category_id)?.name);
@@ -112,6 +120,18 @@ export default function ProductForm({
                         onChange={(e) => change('name', e.target.value)}
                     />
                     <InputError message={form.errors.name} />
+                </div>
+                <div className="grid gap-2">
+                    <Label htmlFor="description">Description (optional)</Label>
+                    <textarea
+                        id="description"
+                        className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs focus-visible:outline-ring md:text-sm"
+                        rows={3}
+                        readOnly={form.processing}
+                        value={form.data.description}
+                        onChange={(e) => change('description', e.target.value)}
+                    />
+                    <InputError message={form.errors.description} />
                 </div>
                 <div className="grid gap-2">
                     <Label htmlFor="category">Category</Label>
