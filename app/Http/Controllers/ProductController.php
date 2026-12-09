@@ -19,9 +19,15 @@ class ProductController extends Controller
                 ->map(fn (Product $product) => [
                     'id' => $product->id,
                     'name' => $product->name,
+                    'description' => $product->description,
+                    'category_id' => $product->category_id,
+                    'category' => $product->category?->name,
                     'price' => $product->price,
                     'status' => $product->publicationStatus(),
+                    'published' => $product->published,
+                    'draftRevision' => $product->draftRevision(),
                 ]),
+            'categories' => $current_team->categories()->orderBy('name')->get(['id', 'name']),
             'branches' => $current_team->branches()->where('is_active', true)->orderBy('name')->get(['name', 'slug']),
         ]);
     }
@@ -55,9 +61,19 @@ class ProductController extends Controller
 
     public function update(SaveProductRequest $request, Team $current_team, Product $product): RedirectResponse
     {
-        $product->update($request->validated());
+        $attributes = $request->safe()->except(['return_to', 'save_and_publish', 'reviewed_draft']);
+        $missing = [];
+        if ($request->boolean('save_and_publish')) {
+            $missing = $product->saveAndPublish($attributes, (string) $request->string('reviewed_draft'));
+        } else {
+            $product->update($attributes);
+        }
 
-        return to_route('products.edit', [$current_team, $product]);
+        $response = $request->input('return_to') === 'catalog'
+            ? to_route('products.index', $current_team)
+            : to_route('products.edit', [$current_team, $product]);
+
+        return $missing === [] ? $response : $response->withErrors($missing);
     }
 
     public function storeCategory(Request $request, Team $current_team): RedirectResponse
@@ -71,9 +87,14 @@ class ProductController extends Controller
 
     public function publish(Request $request, Team $current_team, Product $product): RedirectResponse
     {
-        $request->validate(['reviewed_draft' => ['required', 'string', 'size:64']]);
+        $request->validate([
+            'reviewed_draft' => ['required', 'string', 'size:64'],
+            'return_to' => ['nullable', 'in:catalog'],
+        ]);
         $missing = $product->publish((string) $request->string('reviewed_draft'));
-        $response = to_route('products.edit', [$current_team, $product]);
+        $response = $request->input('return_to') === 'catalog'
+            ? to_route('products.index', $current_team)
+            : to_route('products.edit', [$current_team, $product]);
 
         return $missing === [] ? $response : $response->withErrors($missing);
     }

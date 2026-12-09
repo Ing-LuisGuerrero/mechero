@@ -57,6 +57,24 @@ class Product extends Model
         }, 3);
     }
 
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, string>
+     */
+    public function saveAndPublish(array $attributes, string $reviewedDraft): array
+    {
+        return $this->getConnection()->transaction(function () use ($attributes, $reviewedDraft) {
+            $draft = self::query()->lockForUpdate()->findOrFail($this->id);
+            if ($draft->draftRevision() !== $reviewedDraft) {
+                return ['publication' => 'The draft changed. Review the latest values and publish again. This action did not save your edits or update the menu.'];
+            }
+
+            $draft->fill($attributes)->save();
+
+            return $draft->publishReviewedDraft();
+        }, 3);
+    }
+
     /** @return array<string, string> */
     private function publishReviewedDraft(): array
     {

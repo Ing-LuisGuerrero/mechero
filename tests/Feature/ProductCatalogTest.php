@@ -133,6 +133,61 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
     $this->get("/$own->slug/menu/inactive")->assertNotFound();
     $this->post("/$own->slug/products", ['name' => 'Guest product'])->assertRedirect(route('login'));
     $this->actingAs($user)->get("/$other->slug/products")->assertForbidden();
+    $this->get("/$own->slug/products")->assertInertia(fn (Assert $page) => $page->has('categories', 0)->has('products', 0));
     $this->post("/$own->slug/products/$product->id/publish")->assertNotFound();
+    $this->put("/$own->slug/products/$product->id", ['name' => 'Other product', 'save_and_publish' => true, 'reviewed_draft' => $product->draftRevision(), 'return_to' => 'catalog'])->assertNotFound();
     $this->post("/$own->slug/products", ['name' => 'Invalid', 'category_id' => $category->id, 'price' => '-1'])->assertSessionHasErrors(['category_id', 'price']);
+});
+
+test('save and publish rejects a review after only the :dataset changes without overwriting either version', function (string $field) {
+    $user = User::factory()->create();
+    $restaurant = $user->currentTeam;
+    $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
+    $tacos = $restaurant->categories()->create(['name' => 'Tacos']);
+    $specials = $restaurant->categories()->create(['name' => 'Specials']);
+    $original = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50', 'description' => 'Pork and pineapple'];
+    $product = $restaurant->products()->create($original);
+    $base = "/$restaurant->slug/products";
+    $url = "$base/$product->id";
+    $menu = "/$restaurant->slug/menu/centro";
+    $this->actingAs($user)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()])->assertSessionHasNoErrors();
+    $this->get($base)->assertInertia(fn (Assert $page) => $page
+        ->where('products.0.description', 'Pork and pineapple')
+        ->where('products.0.category', 'Tacos')
+        ->where('products.0.published.price', '25.50')
+        ->where('products.0.draftRevision', $product->draftRevision())
+        ->has('categories', 2));
+    $reviewed = $product->draftRevision();
+    $concurrent = array_replace($original, [$field => match ($field) {
+        'name' => 'Taco sampler',
+        'category_id' => $specials->id,
+        'price' => '27.00',
+        'description' => 'With onion',
+    }]);
+    $this->put($url, $concurrent)->assertSessionHasNoErrors();
+    $candidate = ['name' => 'House taco', 'category_id' => $specials->id, 'price' => '31.25', 'description' => 'Grilled pork'];
+    $request = $candidate + ['save_and_publish' => true, 'reviewed_draft' => $reviewed, 'return_to' => 'catalog'];
+    $this->put($url, $request)->assertRedirect($base)->assertSessionHasErrors('publication');
+    expect($product->fresh()->only(array_keys($original)))->toBe($concurrent);
+    $this->get($menu)->assertSee('Street taco')->assertSee('$25.50')->assertDontSee('House taco');
+
+    $request['reviewed_draft'] = $this->get($base)->inertiaProps('products.0.draftRevision');
+    $this->put($url, $request)->assertRedirect($base)->assertSessionHasNoErrors();
+    $this->get($menu)->assertSeeInOrder(['Specials', 'House taco', 'Grilled pork', '$31.25'])->assertDontSee('Street taco');
+})->with(['name' => 'name', 'category' => 'category_id', 'price' => 'price', 'description' => 'description']);
+
+test('an incomplete combined save keeps its draft and leaves the published version intact', function () {
+    $user = User::factory()->create();
+    $restaurant = $user->currentTeam;
+    $category = $restaurant->categories()->create(['name' => 'Tacos']);
+    $product = $restaurant->products()->create(['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50']);
+    $url = "/$restaurant->slug/products/$product->id";
+    $this->actingAs($user)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()]);
+    $this->put($url, ['name' => 'Incomplete brief', 'save_and_publish' => true])->assertSessionHasErrors('reviewed_draft');
+    $this->put($url, ['name' => 'Incomplete brief', 'category_id' => null, 'price' => null, 'save_and_publish' => true, 'reviewed_draft' => $product->draftRevision(), 'return_to' => 'catalog'])->assertSessionHasErrors(['category_id', 'price']);
+    expect($product->fresh()->name)->toBe('Incomplete brief');
+    expect($product->fresh()->published['name'])->toBe('Street taco');
+    expect($product->fresh()->published['price'])->toBe('25.50');
+    $this->put($url, ['name' => 'Still incomplete', 'return_to' => 'catalog'])->assertRedirect("/$restaurant->slug/products")->assertSessionHasNoErrors();
+    expect($product->fresh()->published['name'])->toBe('Street taco');
 });
