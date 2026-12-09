@@ -12,6 +12,10 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    container:
+      # Match playwright-core in package-lock.json; Playwright reports mismatches on launch.
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --init --ipc=host
 
     steps:
       - name: Checkout code
@@ -38,6 +42,4 @@ jobs:
         run: composer ci:check
 
       - name: Run browser regressions
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:browser
+        run: npm run test:browser
