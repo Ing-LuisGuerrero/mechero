@@ -125,13 +125,36 @@ class RoleAdministration
         });
     }
 
-    public function delegationRevision(Team $restaurant, User $owner, User $administrator): string
+    /**
+     * Read the selected snapshots and their revision together; this reserves no authority.
+     *
+     * @return array{
+     *     restaurant: array{id: int, name: string}, administrator: array{membership_id: int, name: string},
+     *     revision: string, branches: array<int, string>,
+     *     roles: list<array{id: int, name: string, template: string, grants: array<string, array{scope: string, branch_ids: list<int>}>}>
+     * }
+     */
+    public function delegationList(Team $restaurant, User $owner, User $administrator): array
     {
-        $restaurant = $restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.');
-        $this->requireOwner($restaurant, $owner);
-        $employment = $this->requireEmployment($restaurant, $administrator);
+        return DB::transaction(function () use ($restaurant, $owner, $administrator) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            $this->requireOwner($restaurant, $owner);
+            $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
+            $employment->load('user:id,name');
 
-        return $this->listRevision($employment);
+            return [
+                'restaurant' => ['id' => $restaurant->id, 'name' => $restaurant->name],
+                'administrator' => ['membership_id' => $employment->id, 'name' => $employment->user->name],
+                'revision' => $this->listRevision($employment),
+                'branches' => $restaurant->branches()->orderBy('id')->pluck('name', 'id')->all(),
+                'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
+                    ->whereIn('id', DB::table('role_delegations')->select('role_snapshot_id')
+                        ->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id))
+                    ->orderBy('id')->get()->map(fn (RoleSnapshot $role) => [
+                        'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $role->grants,
+                    ])->all()),
+            ];
+        });
     }
 
     /** @param list<int> $roleIds The complete owner-reviewed delegation list. */
@@ -141,10 +164,7 @@ class RoleAdministration
             $restaurant = $this->lockRestaurant($restaurant);
             $this->requireOwner($restaurant, $owner);
             $this->requireNewGrantsAllowed($restaurant);
-            $employment = $this->requireEmployment($restaurant, $administrator);
-            if ($restaurant->owner_id === $administrator->id || ! $this->permissions->isPersonnelAdministrator($restaurant, $administrator)) {
-                throw new DomainException('Select a non-owner personnel administrator.');
-            }
+            $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
             if ($this->listRevision($employment) !== $reviewedRevision) {
                 throw new DomainException('The delegation list changed. Review it again.');
             }
@@ -267,6 +287,16 @@ class RoleAdministration
     {
         return $this->permissions->activeEmployment($restaurant, $employee)
             ?? throw new DomainException('Ordinary role changes require active employment.');
+    }
+
+    private function requireDelegationAdministrator(Team $restaurant, User $administrator): Membership
+    {
+        $employment = $this->requireEmployment($restaurant, $administrator);
+        if ($restaurant->owner_id === $administrator->id || ! $this->permissions->isPersonnelAdministrator($restaurant, $administrator)) {
+            throw new DomainException('Select a non-owner personnel administrator.');
+        }
+
+        return $employment;
     }
 
     private function requireNewGrantsAllowed(Team $restaurant): void
