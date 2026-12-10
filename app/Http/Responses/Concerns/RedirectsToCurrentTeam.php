@@ -11,22 +11,21 @@ trait RedirectsToCurrentTeam
     protected function redirectPathForCurrentTeam(Request $request, string $redirect): string
     {
         $team = $this->currentTeam($request);
+        if ($team === null) {
+            return route('teams.index');
+        }
 
         URL::defaults(['current_team' => $team->slug]);
 
         return "/{$team->slug}{$redirect}";
     }
 
-    protected function currentTeam(Request $request): Team
+    protected function currentTeam(Request $request): ?Team
     {
         $user = $request->user();
 
         abort_if(! $user, 403);
 
-        $team = $user->preferredTeam() ?? $user->personalTeam();
-
-        abort_if(! $team, 403);
-
-        return $team;
+        return $user->preferredTeam() ?? $user->personalTeam();
     }
 }

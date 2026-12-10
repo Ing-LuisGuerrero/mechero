@@ -44,5 +44,8 @@ test('new users can register', function () {
     $this->assertAuthenticated();
 
     $user = User::where('email', 'test@example.com')->first();
-    $response->assertRedirect(route('dashboard'));
+    $response->assertRedirect(route('teams.index'));
+    expect($user->teams()->count())->toBe(0)
+        ->and($user->current_team_id)->toBeNull();
+    $this->assertDatabaseCount('teams', 0);
 });

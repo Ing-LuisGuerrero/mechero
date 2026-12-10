@@ -1,0 +1,198 @@
+<?php
+
+namespace App\Services;
+
+use App\Data\RoleDefinition;
+use App\Enums\AccessPermission;
+use App\Enums\PermissionScope;
+use App\Models\Membership;
+use App\Models\RoleSnapshot;
+use App\Models\Team;
+use App\Models\User;
+use DomainException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/** Internal use cases. HTTP callers must additionally enforce the approved area/assurance boundary. */
+class RoleAdministration
+{
+    public function __construct(private EffectivePermissions $permissions) {}
+
+    /** @return Collection<int, RoleSnapshot> */
+    public function matchingSnapshots(Team $restaurant, User $owner, RoleDefinition $definition): Collection
+    {
+        $this->requireOwner($restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.'), $owner);
+        $this->validateDefinition($restaurant, $definition);
+
+        return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()
+            ->filter(fn (RoleSnapshot $role) => $role->name === $definition->name || $role->grants === $definition->grants)->values();
+    }
+
+    public function create(Team $restaurant, User $owner, RoleDefinition $definition, string $reviewedRevision, string $attempt): RoleSnapshot
+    {
+        if (! Str::isUuid($attempt)) {
+            throw new \InvalidArgumentException('A creation attempt must be a UUID.');
+        }
+
+        return DB::transaction(function () use ($restaurant, $owner, $definition, $reviewedRevision, $attempt) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            $this->requireOwner($restaurant, $owner);
+            if ($definition->restaurantId !== $restaurant->id || $definition->revision() !== $reviewedRevision) {
+                throw new DomainException('The definition changed. Review the complete role again.');
+            }
+
+            $existing = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->where('creation_attempt', $attempt)->first();
+            if ($existing !== null) {
+                if ($existing->reviewed_revision !== $reviewedRevision) {
+                    throw new DomainException('This attempt already created a different reviewed role.');
+                }
+
+                return $existing;
+            }
+
+            $this->requireNewGrantsAllowed($restaurant);
+            $this->validateDefinition($restaurant, $definition);
+
+            return RoleSnapshot::query()->create([
+                'restaurant_id' => $restaurant->id,
+                'name' => $definition->name,
+                'template' => $definition->template,
+                'grants' => $definition->grants,
+                'creation_attempt' => $attempt,
+                'reviewed_revision' => $reviewedRevision,
+            ]);
+        });
+    }
+
+    public function delegationRevision(Team $restaurant, User $owner, User $administrator): string
+    {
+        $restaurant = $restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.');
+        $this->requireOwner($restaurant, $owner);
+        $employment = $this->requireEmployment($restaurant, $administrator);
+
+        return $this->listRevision($employment);
+    }
+
+    /** @param list<int> $roleIds The complete owner-reviewed delegation list. */
+    public function setDelegationList(Team $restaurant, User $owner, User $administrator, array $roleIds, string $reviewedRevision): void
+    {
+        DB::transaction(function () use ($restaurant, $owner, $administrator, $roleIds, $reviewedRevision) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            $this->requireOwner($restaurant, $owner);
+            $this->requireNewGrantsAllowed($restaurant);
+            $employment = $this->requireEmployment($restaurant, $administrator);
+            if ($restaurant->owner_id === $administrator->id || ! $this->permissions->isPersonnelAdministrator($restaurant, $administrator)) {
+                throw new DomainException('Select a non-owner personnel administrator.');
+            }
+            if ($this->listRevision($employment) !== $reviewedRevision) {
+                throw new DomainException('The delegation list changed. Review it again.');
+            }
+            $roleIds = array_values(array_unique($roleIds));
+            if (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereIn('id', $roleIds)->count() !== count($roleIds)) {
+                throw new DomainException('Every delegated role must belong to this restaurant.');
+            }
+
+            DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
+            foreach ($roleIds as $roleId) {
+                DB::table('role_delegations')->insert([
+                    'restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $roleId,
+                ]);
+            }
+        });
+    }
+
+    public function assign(Team $restaurant, User $actor, User $employee, RoleSnapshot $role): void
+    {
+        $this->changeAssignment($restaurant, $actor, $employee, $role, AccessPermission::AssignRoles);
+    }
+
+    public function remove(Team $restaurant, User $actor, User $employee, RoleSnapshot $role): void
+    {
+        $this->changeAssignment($restaurant, $actor, $employee, $role, AccessPermission::RemoveRoles);
+    }
+
+    private function changeAssignment(Team $restaurant, User $actor, User $employee, RoleSnapshot $role, AccessPermission $action): void
+    {
+        DB::transaction(function () use ($restaurant, $actor, $employee, $role, $action) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            $employment = $this->requireEmployment($restaurant, $employee);
+            $role = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->findOrFail($role->id);
+            if (! $this->permissions->canDelegate($restaurant, $actor, $role, $action)
+                || ($restaurant->owner_id !== $actor->id && ($actor->is($employee)
+                    || $restaurant->owner_id === $employee->id
+                    || $this->permissions->isPersonnelAdministrator($restaurant, $employee)))) {
+                throw new AuthorizationException('This role change is not permitted.');
+            }
+
+            $assignment = ['restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id];
+            if ($action === AccessPermission::RemoveRoles) {
+                DB::table('role_assignments')->where($assignment)->delete();
+                if (! $this->permissions->isPersonnelAdministrator($restaurant, $employee)) {
+                    DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
+                }
+
+                return;
+            }
+
+            $this->requireNewGrantsAllowed($restaurant);
+            $this->validateBranches($restaurant, $role->grants);
+            DB::table('role_assignments')->upsert([$assignment], ['membership_id', 'role_snapshot_id']);
+        });
+    }
+
+    private function lockRestaurant(Team $restaurant): Team
+    {
+        // All mutations in this kernel lock the restaurant first. This serializes
+        // delegation/assignment revocation with writes relying on that authority.
+        return Team::query()->where('is_personal', false)->lockForUpdate()->findOrFail($restaurant->id);
+    }
+
+    private function listRevision(Membership $employment): string
+    {
+        $ids = DB::table('role_delegations')->where('restaurant_id', $employment->team_id)
+            ->where('membership_id', $employment->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
+
+        return hash('sha256', json_encode([$employment->team_id, $employment->id, $ids], JSON_THROW_ON_ERROR));
+    }
+
+    private function requireOwner(Team $restaurant, User $owner): void
+    {
+        if ($restaurant->is_personal || $restaurant->owner_id !== $owner->id || $this->permissions->activeEmployment($restaurant, $owner) === null) {
+            throw new AuthorizationException('Only the active restaurant owner may perform this action.');
+        }
+    }
+
+    private function requireEmployment(Team $restaurant, User $employee): Membership
+    {
+        return $this->permissions->activeEmployment($restaurant, $employee)
+            ?? throw new DomainException('Ordinary role changes require active employment.');
+    }
+
+    private function requireNewGrantsAllowed(Team $restaurant): void
+    {
+        if ($restaurant->withdrawn_at !== null) {
+            throw new DomainException('A withdrawn restaurant cannot create new access grants.');
+        }
+    }
+
+    private function validateDefinition(Team $restaurant, RoleDefinition $definition): void
+    {
+        if ($definition->restaurantId !== $restaurant->id) {
+            throw new DomainException('The reviewed role belongs to a different restaurant.');
+        }
+        $this->validateBranches($restaurant, $definition->grants);
+    }
+
+    /** @param array<string, array{scope: string, branch_ids: list<int>}> $grants */
+    private function validateBranches(Team $restaurant, array $grants): void
+    {
+        foreach ($grants as $grant) {
+            if ($grant['scope'] === PermissionScope::NamedBranches->value
+                && $restaurant->branches()->whereIn('id', $grant['branch_ids'])->whereNull('permanently_closed_at')->count() !== count($grant['branch_ids'])) {
+                throw new DomainException('Every named branch must be selectable in this restaurant.');
+            }
+        }
+    }
+}

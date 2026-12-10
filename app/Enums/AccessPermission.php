@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Enums;
+
+enum AccessPermission: string
+{
+    case AccessDashboard = 'dashboard:access';
+    case AccessService = 'service:access';
+    case ViewRoles = 'roles:view';
+    case ViewEmployees = 'employees:view';
+    case InviteEmployees = 'employees:invite';
+    case ViewInvitations = 'invitations:view';
+    case AdministerInvitations = 'invitations:administer';
+    case AssignRoles = 'roles:assign';
+    case RemoveRoles = 'roles:remove';
+    case ViewTerminals = 'terminals:view';
+    case AuthorizeTerminals = 'terminals:authorize';
+    case RevokeTerminals = 'terminals:revoke';
+
+    public function isBranchScoped(): bool
+    {
+        return in_array($this, [self::AccessService, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
+    }
+
+    public function isPersonnelAdministration(): bool
+    {
+        return in_array($this, [self::InviteEmployees, self::AdministerInvitations, self::AssignRoles, self::RemoveRoles], true);
+    }
+
+    public function isGrantedToOwner(): bool
+    {
+        // An explicit catalog, not an allow-all fallback for future permissions.
+        return in_array($this, [
+            self::AccessDashboard, self::AccessService,
+            self::ViewRoles, self::ViewEmployees, self::InviteEmployees,
+            self::ViewInvitations, self::AdministerInvitations, self::AssignRoles, self::RemoveRoles,
+            self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals,
+        ], true);
+    }
+}

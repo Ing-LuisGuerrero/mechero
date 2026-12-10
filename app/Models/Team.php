@@ -17,9 +17,11 @@ use LogicException;
 
 /**
  * @property int $id
+ * @property int $owner_id
  * @property string $name
  * @property string $slug
  * @property bool $is_personal
+ * @property Carbon|null $withdrawn_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
@@ -27,7 +29,7 @@ use LogicException;
  * @property-read Collection<int, Membership> $memberships
  * @property-read Collection<int, User> $members
  */
-#[Fillable(['name', 'slug', 'is_personal'])]
+#[Fillable(['owner_id', 'name', 'slug', 'is_personal', 'withdrawn_at'])]
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */
@@ -123,6 +125,7 @@ class Team extends Model
     {
         return [
             'is_personal' => 'boolean',
+            'withdrawn_at' => 'datetime',
         ];
     }
 

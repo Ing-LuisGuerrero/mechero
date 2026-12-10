@@ -70,6 +70,18 @@ test('users can authenticate using the login screen', function () {
     $this->get(route('dashboard'))->assertInertia(fn (Assert $page) => $page->missingFlash('signedIn'));
 });
 
+test('a global account without a restaurant can sign in and reach the empty selector', function () {
+    $user = User::factory()->make();
+    $user->save();
+
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])
+        ->assertRedirectToRoute('teams.index');
+    $this->assertAuthenticatedAs($user);
+    $this->get(route('teams.index'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('teams/index')->has('teams', 0));
+    $this->assertDatabaseCount('teams', 0);
+});
+
 test('passkey login response redirects to the current team dashboard', function () {
     $user = User::factory()->create();
 

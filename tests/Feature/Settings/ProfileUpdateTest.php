@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
 use App\Models\User;
 
 test('profile page is displayed', function () {
@@ -92,7 +93,8 @@ test('email verification status is unchanged when the email address is unchanged
 });
 
 test('user can delete their account', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->make();
+    $user->save();
 
     $response = $this
         ->actingAs($user)
@@ -123,4 +125,20 @@ test('correct password must be provided to delete account', function () {
         ->assertRedirect(route('profile.edit'));
 
     expect($user->fresh())->not->toBeNull();
+});
+
+test('an owner cannot delete their account even without an ordinary owner role label', function () {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Protected restaurant');
+    $restaurant->memberships()->where('user_id', $owner->id)->update(['role' => 'member']);
+
+    $this->actingAs($owner)->from(route('profile.edit'))->delete(route('profile.destroy'), ['password' => 'password'])
+        ->assertRedirect(route('profile.edit'))
+        ->assertSessionHasErrors(['password' => 'You cannot delete your account while you own a restaurant.']);
+
+    $this->assertAuthenticatedAs($owner);
+    expect($restaurant->fresh()->owner_id)->toBe($owner->id)
+        ->and($restaurant->memberships()->count())->toBe(1)
+        ->and($owner->fresh())->not->toBeNull();
 });

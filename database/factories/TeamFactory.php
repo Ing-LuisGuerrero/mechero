@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\Team;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
 
@@ -21,6 +22,12 @@ class TeamFactory extends Factory
         $name = fake()->unique()->company();
 
         return [
+            'owner_id' => function () {
+                $owner = User::factory()->make();
+                $owner->save();
+
+                return $owner->id;
+            },
             'name' => $name,
             'slug' => Str::slug($name),
             'is_personal' => false,

@@ -1,0 +1,367 @@
+<?php
+
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\AccessPermission as Permission;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope as Scope;
+use App\Enums\RoleTemplate as Template;
+use App\Enums\TeamRole;
+use App\Models\Membership;
+use App\Models\RoleSnapshot;
+use App\Models\Team;
+use App\Models\User;
+use App\Services\EffectivePermissions;
+use App\Services\RoleAdministration;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+function employeeAt(Team $restaurant): User
+{
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Member]);
+
+    return $user;
+}
+
+beforeEach(function () {
+    $this->owner = User::factory()->make();
+    $this->owner->save();
+    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Mechero');
+    $this->north = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $this->south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $this->employee = employeeAt($this->restaurant);
+    $this->roles = app(RoleAdministration::class);
+    $this->permissions = app(EffectivePermissions::class);
+    $this->createRole = function (Template $template, Scope $scope, array $ids = [], string $name = 'Role'): RoleSnapshot {
+        $definition = new RoleDefinition($this->restaurant->id, $name, $template, $scope, $ids);
+
+        return $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    };
+});
+
+test('restaurant creation establishes independent ownership and one active owner employment without an invitation', function () {
+    expect($this->restaurant->owner_id)->toBe($this->owner->id)
+        ->and($this->restaurant->memberships()->where('user_id', $this->owner->id)->count())->toBe(1)
+        ->and($this->permissions->activeEmployment($this->restaurant, $this->owner)->status)->toBe(EmploymentStatus::Active);
+    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('role_assignments', 0);
+
+    // The starter-kit role label is not the source of protected ownership.
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['role' => TeamRole::Member->value]);
+    expect($this->permissions->has($this->restaurant, $this->owner, Permission::AccessDashboard))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse();
+});
+
+test('service north and terminal south compose without exchanging permissions or scopes', function () {
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $terminals = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->south))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::ViewTerminals, $this->north))->toBeFalse();
+
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $terminals);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeTrue();
+    foreach ([Permission::ViewTerminals, Permission::AuthorizeTerminals, Permission::RevokeTerminals] as $permission) {
+        expect($this->permissions->has($this->restaurant, $this->employee, $permission, $this->south))->toBeTrue()
+            ->and($this->permissions->has($this->restaurant, $this->employee, $permission, $this->north))->toBeFalse();
+    }
+
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $terminals);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeTrue();
+});
+
+test('additive removal retains only overlapping permission scopes and leaves snapshots listed', function () {
+    $both = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $both);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $both);
+
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->south))->toBeTrue()
+        ->and(RoleSnapshot::count())->toBe(2)
+        ->and($both->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id, $this->south->id]);
+});
+
+test('only all-branches scopes and protected owner entry expand to future branches', function () {
+    $named = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $other = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $named);
+    $this->roles->assign($this->restaurant, $this->owner, $other, $all);
+    $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future']);
+
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $future))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $other, Permission::AccessService, $future))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->owner, Permission::AccessService, $future))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $other, Permission::ViewTerminals, $future))->toBeFalse();
+});
+
+test('terminal and personnel templates preserve their exact approved allocations', function () {
+    $terminal = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    expect($terminal->grants)->toBe([
+        'dashboard:access' => ['scope' => 'restaurant', 'branch_ids' => []],
+        'terminals:view' => ['scope' => 'named_branches', 'branch_ids' => [$this->south->id]],
+        'terminals:authorize' => ['scope' => 'named_branches', 'branch_ids' => [$this->south->id]],
+        'terminals:revoke' => ['scope' => 'named_branches', 'branch_ids' => [$this->south->id]],
+    ]);
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    expect(array_keys($personnel->grants))->toBe([
+        'dashboard:access', 'roles:view', 'employees:view', 'employees:invite',
+        'invitations:view', 'invitations:administer', 'roles:assign', 'roles:remove',
+    ]);
+    foreach ($personnel->grants as $grant) {
+        expect($grant)->toBe(['scope' => 'restaurant', 'branch_ids' => []]);
+    }
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+test('creation retries return one result while deliberate duplicate definitions remain distinct', function () {
+    $definition = new RoleDefinition($this->restaurant->id, '  North  ', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $attempt = (string) Str::uuid();
+    $first = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), $attempt);
+    $retry = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), $attempt);
+    expect($retry->id)->toBe($first->id)->and($first->name)->toBe('North');
+    $second = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    expect($second->id)->not->toBe($first->id)
+        ->and($this->roles->matchingSnapshots($this->restaurant, $this->owner, $definition)->modelKeys())->toBe([$first->id, $second->id]);
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+test('changing only the reviewed name template or scope rejects creation', function (string $field) {
+    $reviewed = new RoleDefinition($this->restaurant->id, 'North', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    $changed = new RoleDefinition(
+        $this->restaurant->id, $field === 'name' ? 'Renamed' : 'North',
+        $field === 'template' ? Template::TerminalAdministrator : Template::ServiceAccess,
+        $field === 'mode' ? Scope::AllBranches : Scope::NamedBranches,
+        $field === 'mode' ? [] : ($field === 'branches' ? [$this->north->id] : [$this->north->id, $this->south->id]),
+    );
+    expect(fn () => $this->roles->create($this->restaurant, $this->owner, $changed, $reviewed->revision(), (string) Str::uuid()))->toThrow(DomainException::class);
+    $this->assertDatabaseCount('role_snapshots', 0);
+})->with(['name', 'template', 'mode', 'branches']);
+
+test('role names reject blank multiline markup and over-limit input', function (string $name) {
+    expect(fn () => new RoleDefinition($this->restaurant->id, $name, Template::ServiceAccess, Scope::AllBranches))->toThrow(InvalidArgumentException::class);
+})->with([' ', "Line\nBreak", '<b>Owner</b>', str_repeat('a', 101)]);
+
+test('a 100-character name is valid and names never grant protected authority', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches, [], str_repeat('a', 100));
+    expect(mb_strlen($role->name))->toBe(100);
+    $ownerNamed = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches, [], 'Owner');
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $ownerNamed);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse();
+});
+
+test('branch templates require explicit valid scope and personnel scope cannot be edited', function (Template $template, Scope $scope, array $ids) {
+    expect(fn () => new RoleDefinition($this->restaurant->id, 'Invalid', $template, $scope, $ids))->toThrow(InvalidArgumentException::class);
+})->with([
+    [Template::ServiceAccess, Scope::NamedBranches, []],
+    [Template::TerminalAdministrator, Scope::Restaurant, []],
+    [Template::ServiceAccess, Scope::AllBranches, [1]],
+    [Template::EmployeeAdministrator, Scope::NamedBranches, [1]],
+    [Template::EmployeeAdministrator, Scope::Restaurant, [1]],
+]);
+
+test('foreign or permanently closed branches reject the entire named definition', function (string $case) {
+    $branch = $case === 'foreign'
+        ? Team::factory()->create()->branches()->create(['name' => 'Foreign', 'slug' => 'foreign'])
+        : $this->south;
+    if ($case === 'closed') {
+        DB::table('branches')->where('id', $branch->id)->update(['permanently_closed_at' => now()]);
+    }
+    $definition = new RoleDefinition($this->restaurant->id, 'Mixed', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $branch->id]);
+    expect(fn () => $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid()))->toThrow(DomainException::class);
+    $this->assertDatabaseCount('role_snapshots', 0);
+})->with(['foreign', 'closed']);
+
+test('snapshots reject editing renaming and deletion after creation', function (string $operation) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    expect(fn () => $operation === 'delete' ? $role->delete() : $role->update(['name' => 'Changed']))->toThrow(LogicException::class);
+    expect($role->fresh()->name)->toBe('Role');
+})->with(['rename', 'delete']);
+
+test('delegation starts empty stays personal and confers no operational grants', function () {
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $adminA = employeeAt($this->restaurant);
+    $adminB = employeeAt($this->restaurant);
+    foreach ([$adminA, $adminB] as $admin) {
+        $this->roles->assign($this->restaurant, $this->owner, $admin, $adminRole);
+        expect($this->permissions->canDelegate($this->restaurant, $admin, $north, Permission::AssignRoles))->toBeFalse();
+    }
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $adminA, [$north->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $adminA));
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $adminB, [$south->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $adminB));
+
+    foreach ([Permission::AssignRoles, Permission::RemoveRoles, Permission::InviteEmployees] as $action) {
+        expect($this->permissions->canDelegate($this->restaurant, $adminA, $north, $action))->toBeTrue()
+            ->and($this->permissions->canDelegate($this->restaurant, $adminA, $south, $action))->toBeFalse()
+            ->and($this->permissions->canDelegate($this->restaurant, $adminB, $south, $action))->toBeTrue()
+            ->and($this->permissions->canDelegate($this->restaurant, $adminB, $north, $action))->toBeFalse();
+    }
+    $this->roles->assign($this->restaurant, $adminA, $this->employee, $north);
+    expect($this->permissions->has($this->restaurant, $adminA, Permission::AccessService, $this->north))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $adminA, Permission::ViewEmployees))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeTrue();
+    expect(fn () => $this->roles->assign($this->restaurant, $adminA, $this->employee, $south))->toThrow(AuthorizationException::class);
+    $this->roles->remove($this->restaurant, $adminA, $this->employee, $north);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse();
+});
+
+test('only owners may create snapshots or edit an administrators delegation list', function () {
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $adminRole);
+    $definition = new RoleDefinition($this->restaurant->id, 'New', Template::ServiceAccess, Scope::AllBranches);
+    expect(fn () => $this->roles->create($this->restaurant, $this->employee, $definition, $definition->revision(), (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->setDelegationList($this->restaurant, $this->employee, $this->employee, [], 'stale'))->toThrow(AuthorizationException::class);
+});
+
+test('administrators cannot change their own roles another administrators roles or grant personnel powers', function (string $case) {
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant, [], 'Unassuming name');
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $actor = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $actor, $adminRole);
+    $this->roles->assign($this->restaurant, $this->owner, $actor, $service);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $actor, [$service->id, $adminRole->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $actor));
+    $target = $case === 'self' ? $actor : $this->employee;
+    if ($case === 'other administrator') {
+        $this->roles->assign($this->restaurant, $this->owner, $target, $adminRole);
+    }
+    $role = $case === 'promotion' ? $adminRole : $service;
+    $this->roles->assign($this->restaurant, $this->owner, $target, $service);
+    expect(fn () => $this->roles->assign($this->restaurant, $actor, $target, $role))->toThrow(AuthorizationException::class);
+    if ($case !== 'promotion') {
+        expect(fn () => $this->roles->remove($this->restaurant, $actor, $target, $service))->toThrow(AuthorizationException::class);
+    }
+    expect($this->permissions->canDelegate($this->restaurant, $actor, $adminRole, Permission::InviteEmployees))->toBeFalse();
+})->with(['self', 'other administrator', 'promotion']);
+
+test('the owner can manage ordinary own assignments without changing protected ownership', function () {
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->owner, $adminRole);
+    $this->roles->remove($this->restaurant, $this->owner, $this->owner, $adminRole);
+    expect($this->permissions->roles($this->restaurant, $this->owner))->toHaveCount(0)
+        ->and($this->restaurant->fresh()->owner_id)->toBe($this->owner->id)
+        ->and($this->permissions->has($this->restaurant, $this->owner, Permission::AccessService, $this->north))->toBeTrue();
+});
+
+test('current employment and delegation are rechecked despite stale model instances', function () {
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $admin = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $admin, $adminRole);
+    $emptyRevision = $this->roles->delegationRevision($this->restaurant, $this->owner, $admin);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $emptyRevision);
+    expect(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $emptyRevision))->toThrow(DomainException::class);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $this->roles->delegationRevision($this->restaurant, $this->owner, $admin));
+    expect(fn () => $this->roles->assign($this->restaurant, $admin, $this->employee, $service))->toThrow(AuthorizationException::class);
+
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service);
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
+        ->and(fn () => $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service))->toThrow(DomainException::class);
+});
+
+test('removing the final personnel grant does not resurrect former delegation on a new assignment', function () {
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [$service->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $this->employee));
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $admin);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    expect($this->permissions->canDelegate($this->restaurant, $this->employee, $service, Permission::AssignRoles))->toBeFalse();
+});
+
+test('restaurant and branch identity isolation is enforced independently of the navigation preference', function () {
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $foreignBranch = $other->branches()->create(['name' => 'Elsewhere', 'slug' => 'elsewhere']);
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $foreignBranch))->toBeFalse()
+        ->and($this->permissions->has($other, $this->employee, Permission::AccessService, $foreignBranch))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService))->toBeFalse();
+});
+
+test('withdrawal and permanent closure block new grants while removal remains available', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    $other = employeeAt($this->restaurant);
+    expect(fn () => $this->roles->assign($this->restaurant, $this->owner, $other, $role))->toThrow(DomainException::class);
+    $this->restaurant->update(['withdrawn_at' => now()]);
+    expect(fn () => ($this->createRole)(Template::ServiceAccess, Scope::AllBranches))->toThrow(DomainException::class);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->roles($this->restaurant, $this->employee))->toHaveCount(0);
+});
+
+test('the database prevents duplicate employment and cross-restaurant role assignments', function (string $case) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $employment = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    expect(fn () => DB::transaction(function () use ($case, $role, $employment) {
+        if ($case === 'duplicate employment') {
+            Membership::create(['team_id' => $this->restaurant->id, 'user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+        } else {
+            $other = Team::factory()->create();
+            DB::table('role_assignments')->insert(['restaurant_id' => $other->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id]);
+        }
+    }))->toThrow(QueryException::class);
+})->with(['duplicate employment', 'foreign assignment']);
+
+test('analytical personnel grants classify administrators and retain independent action checks', function (Permission $action) {
+    // Hypothetical persisted grants test the authorization contract. No MVP
+    // template or creation control can produce this permission subset.
+    $analytical = RoleSnapshot::create([
+        'restaurant_id' => $this->restaurant->id,
+        'name' => 'Analytical fixture',
+        'template' => Template::EmployeeAdministrator,
+        'grants' => [
+            'dashboard:access' => ['scope' => 'restaurant', 'branch_ids' => []],
+            $action->value => ['scope' => 'restaurant', 'branch_ids' => []],
+        ],
+        'creation_attempt' => (string) Str::uuid(),
+        'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $analytical);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [$service->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $this->employee));
+
+    expect($this->permissions->isPersonnelAdministrator($this->restaurant, $this->employee))->toBeTrue();
+    foreach ([Permission::InviteEmployees, Permission::AssignRoles, Permission::RemoveRoles] as $candidate) {
+        expect($this->permissions->canDelegate($this->restaurant, $this->employee, $service, $candidate))->toBe($candidate === $action);
+    }
+})->with([Permission::InviteEmployees, Permission::RemoveRoles, Permission::AssignRoles, Permission::AdministerInvitations]);
+
+test('a stale owner cannot create a role after ownership changes', function () {
+    $definition = new RoleDefinition($this->restaurant->id, 'Reviewed', Template::ServiceAccess, Scope::AllBranches);
+    // Ownership transfer is not a product workflow in this slice. Change the
+    // authoritative fixture directly to exercise confirmation-time rechecking.
+    DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]);
+    expect(fn () => $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid()))->toThrow(AuthorizationException::class);
+    $this->assertDatabaseCount('role_snapshots', 0);
+});
+
+test('an attempt cannot be reused for a different confirmed definition', function () {
+    $first = new RoleDefinition($this->restaurant->id, 'First', Template::ServiceAccess, Scope::AllBranches);
+    $second = new RoleDefinition($this->restaurant->id, 'Second', Template::ServiceAccess, Scope::AllBranches);
+    $attempt = (string) Str::uuid();
+    $this->roles->create($this->restaurant, $this->owner, $first, $first->revision(), $attempt);
+    expect(fn () => $this->roles->create($this->restaurant, $this->owner, $second, $second->revision(), $attempt))->toThrow(DomainException::class);
+    $this->assertDatabaseCount('role_snapshots', 1);
+});
+
+test('a personal starter-kit fixture cannot be used as a verified restaurant', function () {
+    $fixture = $this->owner->personalTeam();
+    $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
+    $personal->members()->attach($this->owner, ['role' => TeamRole::Owner->value]);
+    expect($fixture)->toBeNull()
+        ->and($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
+});

@@ -45,6 +45,7 @@ class UserFactory extends Factory
     {
         return $this->afterCreating(function ($user) {
             $team = Team::factory()->personal()->create([
+                'owner_id' => $user->id,
                 'name' => $user->name."'s Team",
             ]);
 

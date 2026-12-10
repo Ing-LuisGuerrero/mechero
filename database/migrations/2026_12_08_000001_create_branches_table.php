@@ -14,6 +14,7 @@ return new class extends Migration
             $table->string('name');
             $table->string('slug');
             $table->boolean('is_active')->default(false);
+            $table->timestamp('permanently_closed_at')->nullable();
             $table->unique(['restaurant_id', 'slug']);
         });
     }

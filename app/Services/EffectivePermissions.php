@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\AccessPermission;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope;
+use App\Models\Branch;
+use App\Models\Membership;
+use App\Models\RoleSnapshot;
+use App\Models\Team;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+
+/** Grant evaluation only. Session, device and establishment availability checks remain separate. */
+class EffectivePermissions
+{
+    public function has(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch = null): bool
+    {
+        $restaurant = Team::query()->where('is_personal', false)->find($restaurant->id);
+        if ($restaurant === null || $this->activeEmployment($restaurant, $user) === null) {
+            return false;
+        }
+
+        if ($permission->isBranchScoped()) {
+            if ($branch === null || ! $restaurant->branches()->whereKey($branch->getKey())->exists()) {
+                return false;
+            }
+        }
+
+        if ($restaurant->owner_id === $user->id && $permission->isGrantedToOwner()) {
+            return true;
+        }
+
+        foreach ($this->roles($restaurant, $user) as $role) {
+            $grant = $role->grants[$permission->value] ?? null;
+            if ($grant === null) {
+                continue;
+            }
+            if (! $permission->isBranchScoped()) {
+                if ($grant['scope'] === PermissionScope::Restaurant->value) {
+                    return true;
+                }
+            } elseif ($grant['scope'] === PermissionScope::AllBranches->value
+                || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function activeEmployment(Team $restaurant, User $user): ?Membership
+    {
+        return $restaurant->memberships()->where('user_id', $user->id)
+            ->where('status', EmploymentStatus::Active)->first();
+    }
+
+    public function isPersonnelAdministrator(Team $restaurant, User $user): bool
+    {
+        foreach ($this->roles($restaurant, $user) as $role) {
+            if ($this->grantsPersonnelAdministration($role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function grantsPersonnelAdministration(RoleSnapshot $role): bool
+    {
+        foreach (array_keys($role->grants) as $permission) {
+            if (AccessPermission::from($permission)->isPersonnelAdministration()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The shared eligibility check for assignment, removal and initial invitation selection. */
+    public function canDelegate(Team $restaurant, User $actor, RoleSnapshot $role, AccessPermission $action): bool
+    {
+        if (! in_array($action, [AccessPermission::AssignRoles, AccessPermission::RemoveRoles, AccessPermission::InviteEmployees], true)) {
+            throw new \InvalidArgumentException('This action does not select an existing role.');
+        }
+
+        $current = Team::query()->where('is_personal', false)->find($restaurant->id);
+        $role = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->find($role->id);
+        if ($current === null || $role === null || ($employment = $this->activeEmployment($current, $actor)) === null) {
+            return false;
+        }
+        if ($current->owner_id === $actor->id) {
+            return true;
+        }
+
+        return $this->has($current, $actor, AccessPermission::AccessDashboard)
+            && $this->has($current, $actor, $action)
+            && ! $this->grantsPersonnelAdministration($role)
+            && DB::table('role_delegations')->where('restaurant_id', $current->id)
+                ->where('membership_id', $employment->id)->where('role_snapshot_id', $role->id)->exists();
+    }
+
+    /** @return Collection<int, RoleSnapshot> */
+    public function roles(Team $restaurant, User $user): Collection
+    {
+        $employment = $this->activeEmployment($restaurant, $user);
+
+        return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
+            ->whereIn('id', DB::table('role_assignments')->select('role_snapshot_id')
+                ->where('restaurant_id', $restaurant->id)->where('membership_id', $employment?->id))
+            ->get();
+    }
+}
