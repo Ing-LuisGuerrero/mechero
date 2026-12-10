@@ -12,6 +12,7 @@ use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\EffectivePermissions;
+use App\Services\EmployeeAccessDirectory;
 use App\Services\RoleAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -365,3 +366,132 @@ test('a personal starter-kit fixture cannot be used as a verified restaurant', f
     expect($fixture)->toBeNull()
         ->and($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
 });
+
+test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {
+    $directory = app(EmployeeAccessDirectory::class);
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $southEmployee = employeeAt($this->restaurant);
+    $noEntry = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $southEmployee, $south);
+    $before = $directory->employees($this->restaurant, $this->employee);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [$north->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $this->employee));
+
+    expect($directory->employees($this->restaurant, $this->employee))->toBe($before)
+        ->and(array_column($before, 'name'))->toContain($southEmployee->name, $noEntry->name)
+        ->and(array_column($directory->catalog($this->restaurant, $this->employee)['roles'], 'id'))->toBe([$admin->id, $north->id, $south->id])
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse();
+    $row = collect($before)->firstWhere('name', $southEmployee->name);
+    expect(array_keys($row))->toBe(['membership_id', 'name', 'status', 'role_state', 'roles'])
+        ->and($row['role_state'])->toBe('current')
+        ->and($row['roles'])->toBe([[
+            'id' => $south->id, 'name' => $south->name, 'template' => 'service_access',
+            'grants' => ['service:access' => ['scope' => 'named_branches', 'branches' => [['id' => $this->south->id, 'name' => 'South']]]],
+        ]]);
+    // Exact projection excludes email, account/security fields and private profile data.
+    expect(json_encode($before))->not->toContain($southEmployee->email, 'password', 'two_factor', 'pin', 'reason');
+});
+
+test('inactive and terminated directory roles are historical references without effective access', function (EmploymentStatus $status) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    // Lifecycle transitions remain outside this slice; set up their persisted result.
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => $status->value]);
+    $row = collect(app(EmployeeAccessDirectory::class)->employees($this->restaurant, $this->owner))->firstWhere('name', $this->employee->name);
+
+    expect($row['status'])->toBe($status->value)
+        ->and($row['role_state'])->toBe('historical')
+        ->and(array_column($row['roles'], 'id'))->toBe([$role->id])
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse();
+})->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
+
+test('catalog distinguishes duplicate unused snapshots and preserves named and future scope modes', function () {
+    $directory = app(EmployeeAccessDirectory::class);
+    $named = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->north->id], 'Same name');
+    $all = ($this->createRole)(Template::TerminalAdministrator, Scope::AllBranches, [], 'Same name');
+    $duplicate = ($this->createRole)(Template::TerminalAdministrator, Scope::AllBranches, [], 'Same name');
+    $before = $directory->catalog($this->restaurant, $this->owner);
+    $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future']);
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    $catalog = $directory->catalog($this->restaurant, $this->owner);
+
+    expect($catalog)->toBe($before)
+        ->and(array_column($catalog['roles'], 'id'))->toBe([$named->id, $all->id, $duplicate->id])
+        ->and(array_column($catalog['templates'], 'template'))->toBe(['service_access', 'terminal_administrator', 'employee_administrator'])
+        ->and($catalog['templates'][0]['permissions'])->toBe([['permission' => 'service:access', 'branch_scoped' => true]])
+        ->and($catalog['templates'][1]['permissions'])->toBe([
+            ['permission' => 'dashboard:access', 'branch_scoped' => false],
+            ['permission' => 'terminals:view', 'branch_scoped' => true],
+            ['permission' => 'terminals:authorize', 'branch_scoped' => true],
+            ['permission' => 'terminals:revoke', 'branch_scoped' => true],
+        ])
+        ->and($catalog['roles'][0]['grants']['dashboard:access'])->toBe(['scope' => 'restaurant', 'branches' => []])
+        ->and($catalog['roles'][0]['grants']['terminals:view'])->toBe(['scope' => 'named_branches', 'branches' => [['id' => $this->north->id, 'name' => 'North']]])
+        ->and($catalog['roles'][1]['grants']['terminals:view'])->toBe(['scope' => 'all_branches', 'branches' => []]);
+    $this->assertDatabaseCount('role_assignments', 0);
+    expect(array_keys($catalog['roles'][0]))->toBe(['id', 'name', 'template', 'grants']);
+});
+
+test('service and terminal access never imply directory or catalog visibility', function (Template $template, Scope $scope) {
+    $role = ($this->createRole)($template, $scope);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $directory = app(EmployeeAccessDirectory::class);
+    expect(fn () => $directory->employees($this->restaurant, $this->employee))->toThrow(AuthorizationException::class)
+        ->and(fn () => $directory->catalog($this->restaurant, $this->employee))->toThrow(AuthorizationException::class);
+})->with([[Template::ServiceAccess, Scope::AllBranches], [Template::TerminalAdministrator, Scope::AllBranches]]);
+
+test('directory reads recheck revoked roles and inactive employment with stale actor instances', function (string $change) {
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $directory = app(EmployeeAccessDirectory::class);
+    expect($directory->employees($this->restaurant, $this->employee))->not->toBeEmpty();
+    if ($change === 'roles') {
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    } else {
+        $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    }
+    expect(fn () => $directory->employees($this->restaurant, $this->employee))->toThrow(AuthorizationException::class)
+        ->and(fn () => $directory->catalog($this->restaurant, $this->employee))->toThrow(AuthorizationException::class);
+})->with(['roles', 'employment']);
+
+test('directory and catalog cannot cross restaurants or admit personal fixtures', function () {
+    $foreignOwner = User::factory()->make();
+    $foreignOwner->save();
+    $other = app(CreateTeam::class)->handle($foreignOwner, 'Other');
+    $definition = new RoleDefinition($other->id, 'Foreign snapshot', Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->create($other, $foreignOwner, $definition, $definition->revision(), (string) Str::uuid());
+    $directory = app(EmployeeAccessDirectory::class);
+
+    expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->not->toContain($foreignOwner->name)
+        ->and($directory->catalog($this->restaurant, $this->owner)['roles'])->toBe([])
+        ->and(fn () => $directory->employees($other, $this->owner))->toThrow(AuthorizationException::class)
+        ->and(fn () => $directory->catalog($other, $this->owner))->toThrow(AuthorizationException::class);
+    $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
+    $personal->members()->attach($this->owner, ['role' => TeamRole::Owner->value]);
+    expect(fn () => $directory->employees($personal, $this->owner))->toThrow(AuthorizationException::class)
+        ->and(fn () => $directory->catalog($personal, $this->owner))->toThrow(AuthorizationException::class);
+});
+
+test('analytical read permissions require Dashboard entry and remain independent', function (bool $dashboard, Permission $view) {
+    // Isolated authorization-contract input, not an additional configurable MVP template.
+    $grants = [$view->value => ['scope' => 'restaurant', 'branch_ids' => []]];
+    if ($dashboard) {
+        $grants['dashboard:access'] = ['scope' => 'restaurant', 'branch_ids' => []];
+    }
+    $role = RoleSnapshot::create([
+        'restaurant_id' => $this->restaurant->id, 'name' => 'Analytical read fixture',
+        'template' => Template::EmployeeAdministrator, 'grants' => $grants,
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $directory = app(EmployeeAccessDirectory::class);
+    foreach (['employees' => Permission::ViewEmployees, 'catalog' => Permission::ViewRoles] as $method => $required) {
+        if ($dashboard && $view === $required) {
+            expect($directory->$method($this->restaurant, $this->employee))->not->toBeEmpty();
+        } else {
+            expect(fn () => $directory->$method($this->restaurant, $this->employee))->toThrow(AuthorizationException::class);
+        }
+    }
+})->with([[true, Permission::ViewEmployees], [true, Permission::ViewRoles], [false, Permission::ViewEmployees], [false, Permission::ViewRoles]]);

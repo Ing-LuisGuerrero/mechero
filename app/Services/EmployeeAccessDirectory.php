@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\AccessPermission;
+use App\Enums\EmploymentStatus;
+use App\Enums\RoleTemplate;
+use App\Models\RoleSnapshot;
+use App\Models\Team;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Internal read use cases. Callers must also enforce Dashboard session/assurance requirements.
+ *
+ * @phpstan-type RoleView array{id: int, name: string, template: string, grants: array<string, array{scope: string, branches: list<array{id: int, name: string}>}>}
+ */
+class EmployeeAccessDirectory
+{
+    public function __construct(private EffectivePermissions $permissions) {}
+
+    /**
+     * Inactive/terminated assignments are reference only, never effective grants.
+     *
+     * @return list<array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>}>
+     */
+    public function employees(Team $restaurant, User $actor): array
+    {
+        return DB::transaction(function () use ($restaurant, $actor) {
+            $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
+            $branches = $restaurant->branches()->pluck('name', 'id')->all();
+            $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id');
+            $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
+                ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
+
+            return array_values($restaurant->memberships()->with('user:id,name')->orderBy('id')->get()
+                ->map(function ($employment) use ($branches, $roles, $assignments) {
+                    $assignedRoles = [];
+                    foreach ($assignments->get($employment->id, []) as $assignment) {
+                        $assignedRoles[] = $this->roleView($roles->get($assignment->role_snapshot_id), $branches);
+                    }
+
+                    return [
+                        'membership_id' => $employment->id,
+                        'name' => $employment->user->name,
+                        'status' => $employment->status->value,
+                        'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
+                        'roles' => $assignedRoles,
+                    ];
+                })->all());
+        });
+    }
+
+    /**
+     * @return array{templates: list<array{template: string, permissions: list<array{permission: string, branch_scoped: bool}>}>, roles: list<RoleView>}
+     */
+    public function catalog(Team $restaurant, User $actor): array
+    {
+        return DB::transaction(function () use ($restaurant, $actor) {
+            $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
+            $branches = $restaurant->branches()->pluck('name', 'id')->all();
+
+            return [
+                'templates' => array_map(fn (RoleTemplate $template) => [
+                    'template' => $template->value,
+                    'permissions' => array_map(fn (AccessPermission $permission) => [
+                        'permission' => $permission->value, 'branch_scoped' => $permission->isBranchScoped(),
+                    ], $template->permissions()),
+                ], RoleTemplate::cases()),
+                'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
+                    ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches))->all()),
+            ];
+        });
+    }
+
+    private function requireView(Team $restaurant, User $actor, AccessPermission $permission): void
+    {
+        // Match the mutation kernel's restaurant-first lock order. Parallel
+        // readers may share this lock; assignments/delegation cannot change
+        // between authorization and materializing the complete read result.
+        $restaurant = Team::query()->where('is_personal', false)->sharedLock()->find($restaurant->id);
+        if ($restaurant === null) {
+            throw new AuthorizationException('This directory is not available to this account.');
+        }
+        if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)
+            || ! $this->permissions->has($restaurant, $actor, $permission)) {
+            throw new AuthorizationException('This directory is not available to this account.');
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $branches
+     * @return RoleView
+     */
+    private function roleView(RoleSnapshot $role, array $branches): array
+    {
+        $grants = [];
+        foreach ($role->grants as $permission => $grant) {
+            $grants[$permission] = [
+                'scope' => $grant['scope'],
+                'branches' => array_map(fn (int $id) => ['id' => $id, 'name' => $branches[$id]], $grant['branch_ids']),
+            ];
+        }
+
+        return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $grants];
+    }
+}

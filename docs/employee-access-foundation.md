@@ -1,6 +1,6 @@
 # Employee access foundation
 
-This slice implements an internal role and delegation kernel. It does not enable the employee/access MVP on web routes, and the existing starter-kit membership policies are not the new authorization contract.
+The foundation implements an internal role/delegation kernel and permission-checked employee-directory/catalog reads. It does not enable the employee/access MVP on web routes, and the existing starter-kit membership policies are not the new authorization contract.
 
 ## Approved contracts and local implementation choices are separate
 
@@ -34,9 +34,21 @@ Grant evaluation is not complete Service/Dashboard authorization: session mode, 
 
 `withdrawn_at` and `permanently_closed_at` record the narrow C1 grant-preparation exclusions. New named definitions/assignments reject an entire set containing a closed branch. Withdrawal blocks new snapshots/assignments; ordinary removal remains available. These columns do not implement establishment state transitions, withdrawal execution, Service availability or session invalidation.
 
+## Directory reads expose only access-administration data
+
+`EmployeeAccessDirectory::employees` requires current active employment, Dashboard entry and the independent View employees grant in the explicit restaurant. It returns restaurant-wide membership references, identification names, employment state and assigned snapshot names/origins/grants/scopes. Delegation-list membership and branch coverage do not filter visibility. Employees with no role or no reference branch are included. It never serializes an account/profile model or returns private contacts, credentials, PIN state or internal reasons, including to the owner through this minimal interface.
+
+`role_state` marks assignments as current for active employment and historical for inactive/terminated employment. It does not certify Service availability, sessions or effective area entry. Historical references come from retained assignments; this is not a lifecycle event ledger and supplies no new retention policy. Lifecycle writers must preserve the approved historical reference and exact-set return rules when they are implemented.
+
+`catalog` separately requires Dashboard entry and View roles. It returns the three offered templates with permission scope classifications and every restaurant-owned snapshot, including unused and identically named/defined snapshots with distinct IDs. Stored grants retain restaurant/named/all-branches scope modes. Named branches include IDs and names, even after permanent closure; all-branches grants remain explicit current/future scopes, never a list frozen at read time. The future UI must render the approved “Includes current and future branches.” notice. Owner authority is not synthesized as a fourth template or ordinary assignment. Neither read method grants delegation or changes access.
+
+These are internal backend use cases, not protected HTTP endpoints or a UI. Dashboard session/account assurance remains a caller obligation. The read projection, stable ID ordering and shared SQL lock are local implementation choices, not additional product approvals.
+
 ## All included mutations share one lock order
 
 Each `RoleAdministration` mutation starts a SQL transaction and locks the explicit restaurant row before checking current ownership, employment, assignments or delegation. The check and write therefore share the same serialization point. Delegation-list replacement additionally rejects a stale reviewed list revision. Uniqueness and composite foreign keys reject duplicate employment/assignments/attempts and cross-restaurant assignment/delegation records.
+
+Directory/catalog reads take a shared lock on that same restaurant row inside their transaction before authorization and materializing the projection. Readers can run together, while included role writers cannot revoke authority or change assignments midway through a read. This coordinates the included kernel only; future lifecycle and branch writers must join the same protocol. It does not choose session invalidation or a system-wide locking architecture.
 
 Future ownership, employment, establishment, branch-availability, offer and credential writers must coordinate their conflicting changes with this protocol or replace it with a reviewed protocol. Existing starter-kit writers do not implement it. The kernel must not be exposed as a complete access system before those writers and protected entry points are integrated. Pending-offer cancellation on authority loss, even after restoration, is still unimplemented.
 
@@ -45,5 +57,7 @@ Future ownership, employment, establishment, branch-availability, offer and cred
 `EmployeeAccessTest` covers MEC-25 template allocations, Service/North + Terminals/South composition, partial overlap/removal, future branches, immutable definitions, deliberate duplicates versus retries, stale review, invalid names/scopes, owner creation/list authority, distinct delegation lists without operational access, protected targets, current employment, owner self-management, and C1 preparation exclusions. Hypothetical independent-grant fixtures are explicitly labeled analytical; the product cannot create their permission subsets. Registration and account-deletion tests cover the affected account boundaries.
 
 The full PHP suite was exercised on disposable SQLite and PostgreSQL 17 databases. A separate two-connection PostgreSQL validation observed a waiting assignment's SQL lock, committed delegation revocation, then verified denial with no assignment; an assignment committed before revocation remained. Two concurrent confirmations of one creation attempt returned the same snapshot. This evidence covers the included kernel's ordering, not offer/session/credential races or PostgreSQL 18 deployment validation.
+
+Directory/catalog scenarios cover MEC-25 R3a's empty/North-only delegation with restaurant-wide viewing, Service/terminal denials, independent viewing permissions and Dashboard prerequisite, exact privacy projections, inactive/terminated historical roles, duplicate/unused snapshot references, scope preservation and cross-restaurant isolation. The full suite passes 175 tests and 1,200 assertions on each disposable SQLite and PostgreSQL 17 database. A separate two-process PostgreSQL probe observed a read waiting on the restaurant lock, committed the actor's role revocation, then verified that the waiting read denied access; the pre-revocation read succeeded. The probe and test databases were removed afterward.
 
 Remaining integration work includes replacing the starter-kit membership paths, review/directory/scope/removal-note UI, area authentication and configured-MFA assurance (A1), invitation/reactivation/lifecycle workflows, availability enforcement, PIN/device sessions, confidential notification delivery, and reviewed deletion/retention handling. No deployment, push, legacy-data transition, or general audit logging accompanies this slice.
