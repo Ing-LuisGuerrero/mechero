@@ -13,7 +13,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
-/** Grant evaluation only. Session, device and establishment availability checks remain separate. */
+/** Grant evaluation and administrative staffing only. Session, device and establishment availability checks remain separate. */
 class EffectivePermissions
 {
     public function has(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch = null): bool
@@ -55,6 +55,33 @@ class EffectivePermissions
     {
         return $restaurant->memberships()->where('user_id', $user->id)
             ->where('status', EmploymentStatus::Active)->first();
+    }
+
+    /**
+     * Checks for an active owner or an active employee with Dashboard access and personnel-management permission.
+     * This staffing check does not activate branches or authorize Dashboard or Service entry.
+     */
+    public function hasAdministrativeEmployee(Team $restaurant): bool
+    {
+        return DB::transaction(function () use ($restaurant) {
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->find($restaurant->id);
+            if ($restaurant === null || ($owner = User::query()->find($restaurant->owner_id)) === null) {
+                return false;
+            }
+
+            if ($this->activeEmployment($restaurant, $owner) !== null) {
+                return true;
+            }
+
+            foreach ($restaurant->memberships()->where('status', EmploymentStatus::Active)->with('user:id')->get() as $employment) {
+                if ($this->has($restaurant, $employment->user, AccessPermission::AccessDashboard)
+                    && $this->isPersonnelAdministrator($restaurant, $employment->user)) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
     }
 
     public function isPersonnelAdministrator(Team $restaurant, User $user): bool

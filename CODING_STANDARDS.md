@@ -60,6 +60,7 @@ Apply these standards to the code in scope. Use the application's existing struc
 
 ## Regression tests
 
+- Write self-explanatory test names that state the expected behavior and its condition, such as “it authorizes a member when they have the required permission.” Use Pest's `it(...)` for behavior tests. Describe the business rule directly instead of relying on specification labels or shorthand.
 - Test each independent reason to reject an action by changing one input at a time. For stale publication, keep the other fields fixed, assert that the public menu still shows the previous values after rejection, then verify that reviewing and publishing the new draft updates the menu.
 - Make timing tests deterministic. Hold the write request open while checking the pending controls, then release it and check the resulting state. Use two tabs for stale-review scenarios so the test exercises what each person actually saw.
 - Give each browser test run its own disposable database. The runner that outlives the web server must own cleanup of the database and its side files. Verify cleanup after both a successful run and a forced failure; the runner may stop the server before the server's exit handler runs.

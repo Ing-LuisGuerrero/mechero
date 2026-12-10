@@ -58,6 +58,120 @@ test('restaurant creation establishes independent ownership and one active owner
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse();
 });
 
+it('counts the owner as an administrator only when their employment is active', function (string $status, bool $qualified) {
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->delete();
+    $employment = $this->restaurant->memberships()->where('user_id', $this->owner->id);
+    if ($status === 'absent') {
+        $employment->delete();
+    } else {
+        $employment->update(['status' => $status, 'role' => TeamRole::Member->value]);
+    }
+
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBe($qualified);
+    $this->assertDatabaseCount('role_assignments', 0);
+})->with([['active', true], ['inactive', false], ['terminated', false], ['absent', false]]);
+
+it('counts an employee as an administrator only when they are active and have Dashboard access and personnel-management permission', function (Template $template, string $status, bool $qualified) {
+    $role = ($this->createRole)($template, $template === Template::EmployeeAdministrator ? Scope::Restaurant : Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => $status]);
+
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBe($qualified)
+        ->and($this->north->fresh()->is_active)->toBeTruthy()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))
+        ->toBe($template === Template::ServiceAccess);
+    $this->assertDatabaseCount('role_assignments', 1);
+    $this->assertDatabaseCount('role_delegations', 0);
+})->with([
+    [Template::EmployeeAdministrator, 'active', true],
+    [Template::EmployeeAdministrator, 'inactive', false],
+    [Template::EmployeeAdministrator, 'terminated', false],
+    [Template::ServiceAccess, 'active', false],
+    [Template::TerminalAdministrator, 'active', false],
+]);
+
+it('counts an employee with personnel-management permission only when Dashboard access is also granted', function (Permission $action) {
+    // Analytical subset only; MVP templates cannot create these partial definitions.
+    $personnel = RoleSnapshot::create([
+        'restaurant_id' => $this->restaurant->id, 'name' => 'Analytical personnel fixture',
+        'template' => Template::EmployeeAdministrator,
+        'grants' => [$action->value => ['scope' => 'restaurant', 'branch_ids' => []]],
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $dashboard = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $personnel);
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse();
+
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Active->value]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $dashboard);
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeTrue();
+    $this->assertDatabaseCount('role_delegations', 0);
+})->with([Permission::InviteEmployees, Permission::AdministerInvitations, Permission::AssignRoles, Permission::RemoveRoles]);
+
+it('does not count an employee as an administrator when they only have viewing permissions', function () {
+    // Analytical read-only fixture, not an additional product template.
+    $readOnly = RoleSnapshot::create([
+        'restaurant_id' => $this->restaurant->id, 'name' => 'Employee administrator',
+        'template' => Template::EmployeeAdministrator,
+        'grants' => [
+            'dashboard:access' => ['scope' => 'restaurant', 'branch_ids' => []],
+            'employees:view' => ['scope' => 'restaurant', 'branch_ids' => []],
+            'roles:view' => ['scope' => 'restaurant', 'branch_ids' => []],
+            'invitations:view' => ['scope' => 'restaurant', 'branch_ids' => []],
+        ],
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $readOnly);
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['role' => TeamRole::Admin->value]);
+    $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
+    $this->employee->switchTeam($other);
+    $this->restaurant->invitations()->create([
+        'email' => 'pending@example.test', 'role' => TeamRole::Admin,
+        'invited_by' => $this->owner->id, 'expires_at' => now()->addDays(3),
+    ]);
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
+
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse()
+        ->and($this->permissions->hasAdministrativeEmployee($other))->toBeTrue()
+        ->and($this->north->fresh()->is_active)->toBeTruthy();
+    $this->assertDatabaseCount('team_invitations', 1);
+});
+
+it('uses current ownership when checking whether the owner is an active administrator', function () {
+    // Ownership transfer remains outside the product; replace the authoritative fixture only.
+    DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]);
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse();
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => EmploymentStatus::Active->value]);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeTrue();
+});
+
+it('reports no administrative employee when the restaurant is personal, deleted or nonexistent', function (string $context) {
+    if ($context === 'personal') {
+        DB::table('teams')->where('id', $this->restaurant->id)->update(['is_personal' => true]);
+    } elseif ($context === 'deleted') {
+        $this->restaurant->delete();
+    } else {
+        $this->restaurant->id = Team::max('id') + 1;
+    }
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse();
+})->with(['personal', 'deleted', 'nonexistent']);
+
+it('still counts the active owner when the last other administrator role is removed', function () {
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeTrue();
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse()
+        ->and($this->north->fresh()->is_active)->toBeTruthy()
+        ->and($this->south->fresh()->is_active)->toBeTruthy();
+    $this->assertDatabaseCount('role_assignments', 0);
+});
+
 test('service north and terminal south compose without exchanging permissions or scopes', function () {
     $service = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $terminals = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
