@@ -15,6 +15,7 @@ use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\RoleAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -83,6 +84,8 @@ test('additive removal retains only overlapping permission scopes and leaves sna
     $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $both);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $both))->toBeTrue();
+    $this->assertDatabaseCount('role_assignments', 2);
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $both);
 
     expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
@@ -233,7 +236,11 @@ test('administrators cannot change their own roles another administrators roles 
     $this->roles->assign($this->restaurant, $this->owner, $actor, $adminRole);
     $this->roles->assign($this->restaurant, $this->owner, $actor, $service);
     $this->roles->setDelegationList($this->restaurant, $this->owner, $actor, [$service->id, $adminRole->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $actor));
-    $target = $case === 'self' ? $actor : $this->employee;
+    $target = match ($case) {
+        'self' => $actor,
+        'owner' => $this->owner,
+        default => $this->employee,
+    };
     if ($case === 'other administrator') {
         $this->roles->assign($this->restaurant, $this->owner, $target, $adminRole);
     }
@@ -241,14 +248,17 @@ test('administrators cannot change their own roles another administrators roles 
     $this->roles->assign($this->restaurant, $this->owner, $target, $service);
     expect(fn () => $this->roles->assign($this->restaurant, $actor, $target, $role))->toThrow(AuthorizationException::class);
     if ($case !== 'promotion') {
-        expect(fn () => $this->roles->remove($this->restaurant, $actor, $target, $service))->toThrow(AuthorizationException::class);
+        expect(fn () => $this->roles->remove($this->restaurant, $actor, $target, $service))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->removalRetainsAccess($this->restaurant, $actor, $target, $service))->toThrow(AuthorizationException::class);
     }
     expect($this->permissions->canDelegate($this->restaurant, $actor, $adminRole, Permission::InviteEmployees))->toBeFalse();
-})->with(['self', 'other administrator', 'promotion']);
+})->with(['self', 'other administrator', 'owner', 'promotion']);
 
 test('the owner can manage ordinary own assignments without changing protected ownership', function () {
     $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->owner, $adminRole);
+    // Protected ownership is not access retained through another ordinary role.
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->owner, $adminRole))->toBeFalse();
     $this->roles->remove($this->restaurant, $this->owner, $this->owner, $adminRole);
     expect($this->permissions->roles($this->restaurant, $this->owner))->toHaveCount(0)
         ->and($this->restaurant->fresh()->owner_id)->toBe($this->owner->id)
@@ -269,6 +279,7 @@ test('current employment and delegation are rechecked despite stale model instan
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service);
     $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => EmploymentStatus::Inactive->value]);
     expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
+        ->and(fn () => $this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $service))->toThrow(DomainException::class)
         ->and(fn () => $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service))->toThrow(DomainException::class);
 });
 
@@ -290,6 +301,9 @@ test('restaurant and branch identity isolation is enforced independently of the 
     expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $foreignBranch))->toBeFalse()
         ->and($this->permissions->has($other, $this->employee, Permission::AccessService, $foreignBranch))->toBeFalse()
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService))->toBeFalse();
+    expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(DomainException::class);
+    $other->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+    expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(ModelNotFoundException::class);
 });
 
 test('withdrawal and permanent closure block new grants while removal remains available', function () {
@@ -338,6 +352,13 @@ test('analytical personnel grants classify administrators and retain independent
     expect($this->permissions->isPersonnelAdministrator($this->restaurant, $this->employee))->toBeTrue();
     foreach ([Permission::InviteEmployees, Permission::AssignRoles, Permission::RemoveRoles] as $candidate) {
         expect($this->permissions->canDelegate($this->restaurant, $this->employee, $service, $candidate))->toBe($candidate === $action);
+    }
+    $target = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $target, $service);
+    if ($action === Permission::RemoveRoles) {
+        expect($this->roles->removalRetainsAccess($this->restaurant, $this->employee, $target, $service))->toBeFalse();
+    } else {
+        expect(fn () => $this->roles->removalRetainsAccess($this->restaurant, $this->employee, $target, $service))->toThrow(AuthorizationException::class);
     }
 })->with([Permission::InviteEmployees, Permission::RemoveRoles, Permission::AssignRoles, Permission::AdministerInvitations]);
 
@@ -495,3 +516,57 @@ test('analytical read permissions require Dashboard entry and remain independent
         }
     }
 })->with([[true, Permission::ViewEmployees], [true, Permission::ViewRoles], [false, Permission::ViewEmployees], [false, Permission::ViewRoles]]);
+
+test('removal preview compares the same permission in overlapping scope rather than role count', function (Scope $removedScope, array $removedBranches, Template $otherTemplate, Scope $otherScope, array $otherBranches, bool $retained) {
+    $branchIds = fn (array $names) => array_map(fn (string $name) => $this->$name->id, $names);
+    $removed = ($this->createRole)(Template::ServiceAccess, $removedScope, $branchIds($removedBranches));
+    $other = ($this->createRole)($otherTemplate, $otherScope, $branchIds($otherBranches));
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $removed);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $other);
+
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $removed))->toBe($retained);
+    $this->assertDatabaseCount('role_assignments', 2);
+})->with([
+    'disjoint named scopes' => [Scope::NamedBranches, ['north'], Template::ServiceAccess, Scope::NamedBranches, ['south'], false],
+    'different permissions in the same branch' => [Scope::NamedBranches, ['north'], Template::TerminalAdministrator, Scope::NamedBranches, ['north'], false],
+    'different permissions even with all branches' => [Scope::AllBranches, [], Template::TerminalAdministrator, Scope::AllBranches, [], false],
+    'identical distinct snapshots' => [Scope::NamedBranches, ['north'], Template::ServiceAccess, Scope::NamedBranches, ['north'], true],
+    'named removal retains all branches' => [Scope::NamedBranches, ['north'], Template::ServiceAccess, Scope::AllBranches, [], true],
+    'all branches removal retains only south' => [Scope::AllBranches, [], Template::ServiceAccess, Scope::NamedBranches, ['south'], true],
+    'both cover current and future branches' => [Scope::AllBranches, [], Template::ServiceAccess, Scope::AllBranches, [], true],
+]);
+
+test('restaurant-level Dashboard overlap counts even when terminal branch scopes are disjoint', function () {
+    $north = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->north->id]);
+    $south = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    // An unused role and another employee's assignment do not retain this employee's access.
+    $other = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $other, $south);
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $north))->toBeFalse();
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $north))->toBeTrue();
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
+    expect($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::ViewTerminals, $this->north))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::ViewTerminals, $this->south))->toBeTrue()
+        ->and(fn () => $this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $north))->toThrow(DomainException::class);
+});
+
+test('a removal preview does not preserve delegation authority for a subsequent removal', function () {
+    $admin = employeeAt($this->restaurant);
+    $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $duplicate = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $admin, $adminRole);
+    foreach ([$service, $duplicate] as $role) {
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    expect(fn () => $this->roles->removalRetainsAccess($this->restaurant, $admin, $this->employee, $service))->toThrow(AuthorizationException::class);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $this->roles->delegationRevision($this->restaurant, $this->owner, $admin));
+    expect($this->roles->removalRetainsAccess($this->restaurant, $admin, $this->employee, $service))->toBeTrue();
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $this->roles->delegationRevision($this->restaurant, $this->owner, $admin));
+    expect(fn () => $this->roles->removalRetainsAccess($this->restaurant, $admin, $this->employee, $service))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->remove($this->restaurant, $admin, $this->employee, $service))->toThrow(AuthorizationException::class);
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$service->id, $duplicate->id]);
+});
