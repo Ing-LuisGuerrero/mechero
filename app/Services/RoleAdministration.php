@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Data\RoleDefinition;
 use App\Enums\AccessPermission;
 use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
 use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -14,11 +15,69 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 /** Internal use cases. HTTP callers must additionally enforce the approved area/assurance boundary. */
 class RoleAdministration
 {
     public function __construct(private EffectivePermissions $permissions) {}
+
+    /**
+     * Read-only preparation, not a confirmation credential or a reservation.
+     *
+     * @param  list<int>  $branchIds
+     * @return array{
+     *     restaurant: array{id: int, name: string}, definition: RoleDefinition, revision: string,
+     *     suggested_name: string, branches: array<int, string>, all_branches_notice: string|null,
+     *     area_entry: array{dashboard: bool, service: bool},
+     *     consequences: array{read_only: bool, assigns_roles: bool, changes_delegation: bool},
+     *     matches: list<array{id: int, name: string, template: string, grants: array<string, array{scope: string, branch_ids: list<int>}>}>
+     * }
+     */
+    public function reviewCreation(Team $restaurant, User $owner, RoleTemplate $template, PermissionScope $scope, array $branchIds = [], ?string $name = null): array
+    {
+        return DB::transaction(function () use ($restaurant, $owner, $template, $scope, $branchIds, $name) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            $this->requireOwner($restaurant, $owner);
+            $this->requireNewGrantsAllowed($restaurant);
+            $definition = new RoleDefinition($restaurant->id, $name ?? $template->label(), $template, $scope, $branchIds);
+            $this->validateDefinition($restaurant, $definition);
+            $branches = $restaurant->branches()->orderBy('id')->pluck('name', 'id')->all();
+            $selected = array_intersect_key($branches, array_flip($branchIds));
+            $suggestedName = $template->label().match ($scope) {
+                PermissionScope::Restaurant => '',
+                PermissionScope::AllBranches => ' / All branches',
+                PermissionScope::NamedBranches => ' / '.implode(' + ', $selected),
+            };
+            try {
+                $suggested = new RoleDefinition($restaurant->id, $suggestedName, $template, $scope, $branchIds);
+            } catch (InvalidArgumentException) {
+                // Scope/branches already passed validation. A long or non-plain
+                // branch name must not produce an invalid suggested role name.
+                $suggested = new RoleDefinition($restaurant->id, $template->label().' / '.count($selected).' selected '.Str::plural('branch', count($selected)), $template, $scope, $branchIds);
+            }
+            if ($name === null) {
+                $definition = $suggested;
+            }
+
+            return [
+                'restaurant' => ['id' => $restaurant->id, 'name' => $restaurant->name],
+                'definition' => $definition,
+                'revision' => $definition->revision(),
+                'suggested_name' => $suggested->name,
+                'branches' => $branches,
+                'all_branches_notice' => $scope === PermissionScope::AllBranches ? 'Includes current and future branches.' : null,
+                'area_entry' => [
+                    'dashboard' => array_key_exists(AccessPermission::AccessDashboard->value, $definition->grants),
+                    'service' => array_key_exists(AccessPermission::AccessService->value, $definition->grants),
+                ],
+                'consequences' => ['read_only' => true, 'assigns_roles' => false, 'changes_delegation' => false],
+                'matches' => array_values($this->matchingSnapshots($restaurant, $owner, $definition)->map(fn (RoleSnapshot $role) => [
+                    'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $role->grants,
+                ])->all()),
+            ];
+        });
+    }
 
     /** @return Collection<int, RoleSnapshot> */
     public function matchingSnapshots(Team $restaurant, User $owner, RoleDefinition $definition): Collection
@@ -26,14 +85,14 @@ class RoleAdministration
         $this->requireOwner($restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.'), $owner);
         $this->validateDefinition($restaurant, $definition);
 
-        return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()
+        return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
             ->filter(fn (RoleSnapshot $role) => $role->name === $definition->name || $role->grants === $definition->grants)->values();
     }
 
     public function create(Team $restaurant, User $owner, RoleDefinition $definition, string $reviewedRevision, string $attempt): RoleSnapshot
     {
         if (! Str::isUuid($attempt)) {
-            throw new \InvalidArgumentException('A creation attempt must be a UUID.');
+            throw new InvalidArgumentException('A creation attempt must be a UUID.');
         }
 
         return DB::transaction(function () use ($restaurant, $owner, $definition, $reviewedRevision, $attempt) {

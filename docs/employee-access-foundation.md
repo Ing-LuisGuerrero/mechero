@@ -1,10 +1,10 @@
 # Employee access foundation
 
-The foundation implements an internal role/delegation kernel and permission-checked employee-directory/catalog reads. It does not enable the employee/access MVP on web routes, and the existing starter-kit membership policies are not the new authorization contract.
+The foundation implements an internal role/delegation kernel, owner-authorized role-creation reviews, and permission-checked employee-directory/catalog reads. It does not enable the employee/access MVP on web routes, and the existing starter-kit membership policies are not the new authorization contract.
 
 ## Approved contracts and local implementation choices are separate
 
-[MEC-7](https://linear.app/mechero/issue/MEC-7), its MEC-24–29 contracts, and [MEC-5](https://linear.app/mechero/issue/MEC-5) own the approved functional rules and S1–S4/A1–A2 safeguards. The implementation authorization permits bounded work while concrete session, credential, pairing, recovery, abuse-control, delivery/privacy, and retention decisions remain open. The app is undeployed; no production-data conversion is needed or implemented.
+[MEC-7](https://linear.app/mechero/issue/MEC-7), its MEC-24–29 contracts, and [MEC-5](https://linear.app/mechero/issue/MEC-5) own the approved functional rules and S1–S4/A1–A2 safeguards. The implementation authorization permits bounded work while concrete session, credential, pairing, recovery, abuse-control, and delivery choices remain open. P1–P5 approve future account-departure, de-identification and retention behavior; legal applicability and 30-day backup/restoration verification remain open. This slice implements none of those lifecycle or cleanup workflows. The app is undeployed; no production-data conversion is needed or implemented.
 
 Local choices in this slice use Laravel/Eloquent, immutable JSON permission definitions, SHA-256 definition revisions, caller-supplied UUID creation-attempt identifiers, composite foreign keys, and SQL transactions serialized by restaurant. These are implementation choices to review, not additional product approvals or security-confirmation credentials. A revision digest and attempt identifier never substitute for authenticated area entry or operation-specific assurance.
 
@@ -14,7 +14,7 @@ Fresh schema creation requires `teams.owner_id`, separate from the unique `(team
 
 The existing starter-kit `role` column, `TeamRole`, `HasTeams` ownership helpers, and team-management controllers remain pending replacement. They are not inputs to `EffectivePermissions` or `RoleAdministration`. Test factories still construct personal-team fixtures for existing starter-kit regression tests; the new kernel rejects those fixtures as restaurant contexts. This slice does not certify restaurant onboarding or silently convert a personal team.
 
-The account-delete request refuses deletion while `owner_id` identifies the user, including soft-deleted records. The owner foreign key also restricts deletion. This implements the bounded A2 guard; it does not approve account erasure, history deletion, ownership transfer, or a retention policy.
+The account-delete request refuses deletion while `owner_id` identifies the user, including soft-deleted records. The owner foreign key also restricts deletion. This implements the bounded A2 guard; it does not implement non-owner de-identification, history retention, or ownership transfer.
 
 ## Roles freeze a complete template definition
 
@@ -23,6 +23,16 @@ The account-delete request refuses deletion while `owner_id` identifies the user
 `RoleAdministration::create` rechecks current ownership, employment, explicit restaurant, reviewed definition and branch selectability inside its transaction. One creation attempt returns one snapshot. A different deliberately initiated attempt may create an identical snapshot; `matchingSnapshots` supplies same-name/definition matches for the eventual non-blocking duplicate notice. Creation assigns nobody and changes no delegation list. Application model updates/deletes are rejected; bulk SQL must not be used to edit snapshots.
 
 The future HTTP/UI boundary must reconstruct definitions from current offered templates, validate external input, display the complete review and notices, and require confirmation again when name/grants/scopes change. No creation screen, confirmation credential, suggested-name UI, or role lifecycle tooling is supplied here.
+
+## Creation reviews prepare the exact definition without reserving authority
+
+`RoleAdministration::reviewCreation` implements the internal data preparation for MEC-25 R1. It takes an explicit restaurant, current owner, template and scope, with optional named branches and an editable name. It uses the restaurant-first transaction lock, requires active owner employment, and rejects withdrawal or an unselectable named branch. The response contains restaurant identity, the complete immutable `RoleDefinition`, its revision, branch names, Dashboard/Service grant effects, the all-branches notice when applicable, and immutable/no-assignment/no-delegation-change consequences. Entry effects describe grants only, not authenticated or currently available area access.
+
+Suggested names combine the template with named branches or All branches; restaurant-level personnel roles need no branch suffix. When branch labels would make the suggestion invalid, a selected-branch count keeps it within the existing plain-text, single-line, 100-character contract. That fallback and stable ID ordering are local implementation choices, not new product requirements. Branch references remain intact; owner-supplied names must pass validation and are never truncated. An omitted name uses the suggestion; an explicitly blank name is invalid.
+
+Same-name or same-definition matches include separate snapshot IDs, names, template origins and their complete original scopes. Matches remain restaurant-isolated and do not block deliberately creating a duplicate. Review creates no snapshot, assignment or delegation entry. Its `RoleDefinition` object is an internal backend contract, not an HTTP serialization format.
+
+The revision binds the normalized name, template, restaurant and grants. Editing the name requires a new review revision. `create` still independently revalidates current ownership, employment, withdrawal and named-branch selectability when applying a new creation attempt. Review is neither a confirmation credential nor an authority reservation; session/assurance and protected transport integration remain outside this slice.
 
 ## Permission union and delegation serve different purposes
 
@@ -68,6 +78,8 @@ The full PHP suite was exercised on disposable SQLite and PostgreSQL 17 database
 
 Directory/catalog scenarios cover MEC-25 R3a's empty/North-only delegation with restaurant-wide viewing, Service/terminal denials, independent viewing permissions and Dashboard prerequisite, exact privacy projections, inactive/terminated historical roles, duplicate/unused snapshot references, scope preservation and cross-restaurant isolation. A separate two-process PostgreSQL probe observed a read waiting on the restaurant lock, committed the actor's role revocation, then verified that the waiting read denied access; the pre-revocation read succeeded. The probe and test databases were removed afterward.
 
-Removal-preview scenarios cover R2's partial overlap followed by actual North denial/South retention, unrelated permissions, disjoint scopes, duplicate snapshots, named/all-branches overlap in both directions, shared restaurant-level Dashboard entry, owner self-management, protected targets, independent Remove roles authority, inactive employment, foreign/missing assignments and delegation revocation between preview and removal. The full suite passes 185 tests and 1,241 assertions on each disposable SQLite and PostgreSQL 17 database. No PostgreSQL 18 execution or session/credential concurrency validation is claimed.
+Removal-preview scenarios cover R2's partial overlap followed by actual North denial/South retention, unrelated permissions, disjoint scopes, duplicate snapshots, named/all-branches overlap in both directions, shared restaurant-level Dashboard entry, owner self-management, protected targets, independent Remove roles authority, inactive employment, foreign/missing assignments and delegation revocation between preview and removal.
+
+Creation-review scenarios cover R1's complete terminal/personnel allocations, suggested and edited names, Unicode length boundaries, invalid branch-label fallback, explicit scope rejection, owner-only access, same-name/definition duplicate references and tenant isolation, deliberate duplicate creation, and no review writes. They exercise review-to-create rejection after owner/employment loss, withdrawal, branch closure or a changed name, plus all-branches coverage after a future branch appears. The full suite passes 197 tests and 1,317 assertions on each disposable SQLite and PostgreSQL 17 database. Pint and PHPStan pass. The PostgreSQL database was dropped and its absence verified. No new concurrency probe, PostgreSQL 18 execution or session/credential concurrency validation is claimed for creation reviews.
 
 Remaining integration work includes replacing the starter-kit membership paths, review/directory/scope/removal-note UI, area authentication and configured-MFA assurance (A1), invitation/reactivation/lifecycle workflows, availability enforcement, PIN/device sessions, confidential notification delivery, and reviewed deletion/retention handling. No deployment, push, legacy-data transition, or general audit logging accompanies this slice.

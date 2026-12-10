@@ -8,6 +8,15 @@ enum RoleTemplate: string
     case TerminalAdministrator = 'terminal_administrator';
     case EmployeeAdministrator = 'employee_administrator';
 
+    public function label(): string
+    {
+        return match ($this) {
+            self::ServiceAccess => 'Service access',
+            self::TerminalAdministrator => 'Terminal administrator',
+            self::EmployeeAdministrator => 'Employee administrator',
+        };
+    }
+
     /** @return list<AccessPermission> */
     public function permissions(): array
     {
