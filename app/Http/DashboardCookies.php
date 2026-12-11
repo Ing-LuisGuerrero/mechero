@@ -10,6 +10,11 @@ use Symfony\Component\HttpFoundation\Cookie as HttpCookie;
 /** Cookie transport only; issuance and revocation belong to DashboardSessions. */
 class DashboardCookies
 {
+    public function sessionBinding(#[SensitiveParameter] string $credential): string
+    {
+        return hash_hmac('sha256', 'dashboard-session', $credential);
+    }
+
     public function credential(Request $request, DashboardCookie $purpose = DashboardCookie::Session): ?string
     {
         if (! $this->allowsTransport($request)) {

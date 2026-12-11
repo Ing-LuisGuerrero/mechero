@@ -1,13 +1,16 @@
 <?php
 
 use App\Http\Controllers\DashboardLoginController;
+use App\Http\Controllers\DashboardSessionController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetTeamUrlDefaults;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::inertia('/', 'welcome')->name('home');
 
@@ -18,6 +21,12 @@ Route::prefix('dashboard-auth')->name('dashboard-login.')
     ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
     ->controller(DashboardLoginController::class)->group(function () {
         Route::get('/', 'bootstrap')->name('bootstrap');
+        Route::controller(DashboardSessionController::class)
+            ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class])->group(function () {
+                Route::get('session', 'show')->name('session');
+                Route::post('session', 'activity')->name('activity');
+                Route::delete('session', 'destroy')->name('sign-out');
+            });
         Route::post('password', 'password')->middleware('throttle:dashboard-password')->name('password');
         Route::post('passkey-challenge', 'passkeyChallenge')->middleware('throttle:dashboard-passkeys')->name('passkey-challenge');
         Route::post('passkey', 'passkey')->middleware('throttle:dashboard-passkeys')->name('passkey');

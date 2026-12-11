@@ -48,7 +48,8 @@ class HandleInertiaRequests extends Middleware
             $request->session()->forget('errors');
         }
         if ($request->routeIs('restaurants')) {
-            return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants')];
+            return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants'),
+                'dashboardSession' => $request->attributes->get('dashboardSession')];
         }
         if ($request->routeIs('dashboard-sign-in')) {
             return ['name' => config('app.name')];
@@ -58,6 +59,7 @@ class HandleInertiaRequests extends Middleware
                 ...parent::share($request),
                 'name' => config('app.name'),
                 'dashboard' => $request->attributes->get('dashboard'),
+                'dashboardSession' => $request->attributes->get('dashboardSession'),
                 'currentTeam' => $this->context->restaurant()->only(['id', 'name', 'slug']),
                 'sidebarOpen' => $request->cookie('sidebar_state') !== 'false',
             ];

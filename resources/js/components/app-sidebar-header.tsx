@@ -1,4 +1,6 @@
+import { usePage } from '@inertiajs/react';
 import { Breadcrumbs } from '@/components/breadcrumbs';
+import DashboardSignOut from '@/components/dashboard-sign-out';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import type { BreadcrumbItem as BreadcrumbItemType } from '@/types';
 
@@ -7,12 +9,16 @@ export function AppSidebarHeader({
 }: {
     breadcrumbs?: BreadcrumbItemType[];
 }) {
+    const { dashboardSession } = usePage().props;
     return (
         <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:px-6">
             <div className="flex items-center gap-2">
                 <SidebarTrigger className="-ml-2 size-11" />
                 <Breadcrumbs breadcrumbs={breadcrumbs} />
             </div>
+            {dashboardSession && (
+                <DashboardSignOut session={dashboardSession} />
+            )}
         </header>
     );
 }

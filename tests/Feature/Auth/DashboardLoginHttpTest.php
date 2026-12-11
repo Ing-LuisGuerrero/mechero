@@ -45,6 +45,58 @@ beforeEach(function () {
     ]);
 });
 
+it('checks Dashboard time without renewal and only accepts activity before expiry', function () {
+    $credential = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $binding = $this->withCookie('__Host-mechero_dashboard', $credential)->get('https://localhost/dashboard')->inertiaProps('dashboardSession');
+    $this->withHeader('X-Dashboard-Session', $binding);
+    $url = 'https://localhost/dashboard-auth/session';
+    $this->time = $this->time->addMinutes(29);
+    $this->getJson($url)->assertExactJson(['remaining_ms' => 60000])->assertHeader('Cache-Control', 'no-store, private');
+    $this->time = $this->time->addSeconds(59);
+    $this->getJson($url)->assertExactJson(['remaining_ms' => 1000]);
+    $this->postJson($url)->assertExactJson(['remaining_ms' => 1800000]);
+    $this->time = $this->time->addMinutes(30);
+    $this->postJson($url)->assertForbidden();
+    $this->getJson($url)->assertForbidden();
+    expect(DashboardSession::query()->sole()->idle_expires_at->equalTo($this->time))->toBeTrue();
+});
+
+it('ends only the presented Dashboard session and rejects retained cookies without signing out the account', function () {
+    $phone = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $browser = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $this->actingAs($this->employee, 'web')->withCookie('__Host-mechero_dashboard', $browser);
+    $this->withHeader('X-Dashboard-Session', $this->get('https://localhost/dashboard')->inertiaProps('dashboardSession'));
+    $url = 'https://localhost/dashboard-auth/session';
+    $this->deleteJson($url)->assertNoContent()->assertCookieExpired('__Host-mechero_dashboard')->assertHeader('Cache-Control', 'no-store, private');
+    $this->postJson($url)->assertForbidden();
+    $this->assertAuthenticatedAs($this->employee, 'web');
+    expect($this->sessions->authenticatedUser($phone)->id)->toBe($this->employee->id);
+});
+
+it('does not renew or sign out a replacement Dashboard session from an old tab', function () {
+    $old = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $binding = $this->withCookie('__Host-mechero_dashboard', $old)->get('https://localhost/dashboard')->inertiaProps('dashboardSession');
+    $replacement = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_dashboard', $replacement)->withHeader('X-Dashboard-Session', $binding);
+    $this->time = $this->time->addMinutes(5);
+    $url = 'https://localhost/dashboard-auth/session';
+    $this->getJson($url)->assertConflict();
+    $this->postJson($url)->assertConflict();
+    $this->deleteJson($url)->assertConflict()->assertCookieMissing('__Host-mechero_dashboard');
+    expect($this->sessions->remainingMilliseconds($replacement))->toBe(1500000);
+});
+
+it('requires both same origin and CSRF for Dashboard activity and sign-out', function () {
+    $credential = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $binding = $this->withCookie('__Host-mechero_dashboard', $credential)->get('https://localhost/dashboard')->inertiaProps('dashboardSession');
+    $this->withHeader('X-Dashboard-Session', $binding);
+    foreach (['POST', 'DELETE'] as $method) {
+        $this->json($method, 'https://localhost/dashboard-auth/session', [], ['Origin' => 'https://other.test'])->assertForbidden();
+        $this->json($method, 'https://localhost/dashboard-auth/session', [], ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
+    }
+    expect($this->sessions->authenticatedUser($credential)->id)->toBe($this->employee->id);
+});
+
 it('bootstraps only CSRF state without sharing account or restaurant payloads', function () {
     $this->actingAs($this->employee, 'web');
     $this->get('https://localhost/dashboard-auth')->assertOk()

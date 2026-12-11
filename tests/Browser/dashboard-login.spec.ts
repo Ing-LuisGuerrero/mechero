@@ -341,6 +341,79 @@ test('cancelling the browser passkey prompt consumes its server challenge', asyn
     ).toBeEnabled();
 });
 
+test('the selector hides at the server deadline and reopening requires fresh sign-in', async ({
+    page,
+}) => {
+    await password(page, 'idle@example.test');
+    await expect(
+        page.getByRole('button', { name: 'Sign out of Dashboard' }),
+    ).toBeVisible();
+    // Move only this fixture close to its real database deadline.
+    execFileSync('php', [
+        '-r',
+        `
+        $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
+        $db->exec("UPDATE dashboard_sessions SET idle_expires_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '+2 seconds') WHERE user_id = (SELECT id FROM users WHERE email = 'idle@example.test')");
+    `,
+    ]);
+    await page.reload();
+    await expect(
+        page.getByRole('button', { name: 'Sign out of Dashboard' }),
+    ).toBeVisible();
+    await page.mouse.move(50, 100, { steps: 10 });
+    await expect(page).toHaveURL(/\/dashboard-login$/);
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/dashboard-login$/);
+});
+
+test('visible input renews Dashboard and sign-out closes its tabs without logging out the account', async ({
+    page,
+    context,
+}) => {
+    await page.goto('/login');
+    await page.getByLabel('Email address').fill('test@example.com');
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    await expect(page).toHaveURL(/\/settings\/teams$/);
+    await password(page, 'test@example.com');
+    await page.getByRole('link', { name: 'Test restaurant' }).click();
+    const other = await context.newPage();
+    await other.goto('/dashboard');
+    await expect(
+        other.getByRole('button', { name: 'Sign out of Dashboard' }),
+    ).toBeVisible();
+    await expect(other.locator('body')).toHaveJSProperty('inert', false);
+    const reports: string[] = [];
+    other.on('request', (request) => {
+        if (request.url().endsWith('/dashboard-auth/session'))
+            reports.push(request.method());
+    });
+    await other.mouse.move(30, 100, { steps: 8 });
+    await other.evaluate(() =>
+        document.dispatchEvent(new Event('click', { bubbles: true })),
+    );
+    expect(reports).not.toContain('POST');
+    const report = other.waitForResponse(
+        (response) =>
+            response.url().endsWith('/dashboard-auth/session') &&
+            response.request().method() === 'POST',
+    );
+    await other.keyboard.press('Tab');
+    expect((await report).status()).toBe(200);
+    await other.getByRole('button', { name: 'Sign out of Dashboard' }).click();
+    await expect(other).toHaveURL(/\/dashboard-login$/);
+    await expect(page).toHaveURL(/\/dashboard-login$/);
+    expect(
+        (await context.cookies()).some(
+            (cookie) => cookie.name === 'mechero_dashboard_local',
+        ),
+    ).toBe(false);
+    await page.goto('/settings/teams');
+    await expect(page).toHaveURL(/\/settings\/teams$/);
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/dashboard-login$/);
+});
+
 test('a form opened before another tab signs in cannot submit under the replacement session', async ({
     page,
     context,
@@ -350,18 +423,22 @@ test('a form opened before another tab signs in cannot submit under the replacem
     await page.getByRole('link', { name: 'Products', exact: true }).click();
     await page.getByRole('link', { name: 'New product' }).click();
     await page.getByLabel('Product name').fill('Stale tab draft');
+    const submissions: string[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().endsWith('/products'))
+            submissions.push(request.url());
+    });
     const newer = await context.newPage();
     await password(newer, 'test@example.com');
     await expect(
         newer.getByRole('link', { name: 'Test restaurant' }),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard-login$/);
+    await expect(page.getByLabel('Product name')).toHaveCount(0);
+    expect(submissions).toEqual([]);
+    await newer.reload();
     await expect(
-        page.getByRole('heading', { name: 'Access unavailable' }),
-    ).toBeVisible();
-    await page.getByRole('link', { name: 'Choose a restaurant' }).click();
-    await expect(
-        page.getByRole('link', { name: 'Test restaurant' }),
+        newer.getByRole('link', { name: 'Test restaurant' }),
     ).toBeVisible();
 });
 

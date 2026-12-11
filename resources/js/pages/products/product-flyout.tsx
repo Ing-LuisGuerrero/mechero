@@ -102,7 +102,7 @@ export default function ProductFlyout({
     useEffect(() => {
         if (!form.isDirty) return;
         const warn = (event: BeforeUnloadEvent) => {
-            event.preventDefault();
+            if (!document.body.inert) event.preventDefault();
         };
         window.addEventListener('beforeunload', warn);
         const remove = router.on('before', (event) => {

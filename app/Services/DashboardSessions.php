@@ -257,16 +257,32 @@ class DashboardSessions
         });
     }
 
-    /** Only deliberate visible activity reports may call this method. */
-    public function recordActivity(#[SensitiveParameter] string $credential): void
+    public function remainingMilliseconds(#[SensitiveParameter] string $credential): int
     {
-        DB::transaction(function () use ($credential): void {
+        return $this->sessionClock($credential, false);
+    }
+
+    /** Only deliberate visible activity reports may call this method. */
+    public function recordActivity(#[SensitiveParameter] string $credential): int
+    {
+        return $this->sessionClock($credential, true);
+    }
+
+    private function sessionClock(#[SensitiveParameter] string $credential, bool $activity): int
+    {
+        return DB::transaction(function () use ($credential, $activity): int {
             $session = $this->findSession($credential);
             $user = User::query()->sharedLock()->findOrFail($session->user_id);
-            $session = DashboardSession::query()->lockForUpdate()->findOrFail($session->id);
+            $query = DashboardSession::query();
+            $activity ? $query->lockForUpdate() : $query->sharedLock();
+            $session = $query->findOrFail($session->id);
             $now = $this->clock->now();
             $this->requireValid($session, $user, $now);
-            $session->update(['idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES)->min($session->absolute_expires_at)]);
+            if ($activity) {
+                $session->update(['idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES)->min($session->absolute_expires_at)]);
+            }
+
+            return (int) $now->diffInMilliseconds($session->idle_expires_at->min($session->absolute_expires_at));
         });
     }
 

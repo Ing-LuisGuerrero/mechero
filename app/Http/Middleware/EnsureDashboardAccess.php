@@ -26,6 +26,7 @@ class EnsureDashboardAccess
             return $request->inertia() ? Inertia::location(route('dashboard-sign-in')) : to_route('dashboard-sign-in', status: 303);
         }
         $request->setUserResolver(fn () => auth('dashboard')->user());
+        $request->attributes->set('dashboardSession', $this->cookies->sessionBinding($credential));
 
         try {
             if ($request->routeIs('restaurants')) {

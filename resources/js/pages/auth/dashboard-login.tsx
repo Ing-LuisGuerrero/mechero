@@ -157,6 +157,9 @@ export default function DashboardLogin() {
             attempt_id: login.attempt_id,
             ...factor,
         });
+        const channel = new BroadcastChannel('mechero-dashboard');
+        channel.postMessage('recheck');
+        channel.close();
         if (alive.current) {
             setPending(null);
             window.location.replace(restaurants.url());

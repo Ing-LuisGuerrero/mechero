@@ -8,6 +8,7 @@ use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Symfony\Component\HttpFoundation\Response;
 
 class ProtectDashboardLogin extends PreventRequestForgery
@@ -26,6 +27,14 @@ class ProtectDashboardLogin extends PreventRequestForgery
 
         if ($request->routeIs('dashboard-login.*')) {
             $request->headers->set('Accept', 'application/json');
+        }
+        if ($request->routeIs('dashboard-login.session', 'dashboard-login.activity', 'dashboard-login.sign-out')) {
+            // Activity can race a form redirect or account logout. Read Laravel's
+            // CSRF state without saving a stale account session or aging flash.
+            $session = app(StartSession::class)->getSession($request);
+            $session->setRequestOnHandler($request);
+            $session->start();
+            $request->setLaravelSession($session);
         }
         if (! $this->cookies->allowsTransport($request)) {
             $response = response()->json(['message' => 'Dashboard authentication requires HTTPS.'], 400);

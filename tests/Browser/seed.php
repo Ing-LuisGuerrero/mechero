@@ -14,6 +14,8 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
     throw new RuntimeException('Browser fixtures require the runner-owned disposable SQLite database.');
 }
 
+User::factory()->create(['email' => 'idle@example.test']);
+
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey'] as $name) {
     $user = User::factory()->create([
         'email' => $name.'@example.test',

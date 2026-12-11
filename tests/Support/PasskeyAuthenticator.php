@@ -34,12 +34,13 @@ class PasskeyAuthenticator
     {
         $this->key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
         $public = openssl_pkey_get_details($this->key)['ec'];
+        // OpenSSL can omit leading zero bytes. COSE requires fixed-width P-256 coordinates.
         $cose = MapObject::create()
             ->add(UnsignedIntegerObject::create(1), UnsignedIntegerObject::create(2))
             ->add(UnsignedIntegerObject::create(3), NegativeIntegerObject::create(-7))
             ->add(NegativeIntegerObject::create(-1), UnsignedIntegerObject::create(1))
-            ->add(NegativeIntegerObject::create(-2), ByteStringObject::create($public['x']))
-            ->add(NegativeIntegerObject::create(-3), ByteStringObject::create($public['y']));
+            ->add(NegativeIntegerObject::create(-2), ByteStringObject::create(str_pad($public['x'], 32, "\0", STR_PAD_LEFT)))
+            ->add(NegativeIntegerObject::create(-3), ByteStringObject::create(str_pad($public['y'], 32, "\0", STR_PAD_LEFT)));
         $this->credentialId = random_bytes(32);
         $this->handle = $user->getPasskeyUserHandle();
         $record = CredentialRecord::create(

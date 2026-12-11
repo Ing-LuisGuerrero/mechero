@@ -1,12 +1,14 @@
 import { Head } from '@inertiajs/react';
 import { ChevronRight, Store } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { dashboard, dashboardSignIn } from '@/routes';
+import DashboardSignOut from '@/components/dashboard-sign-out';
+import { dashboard } from '@/routes';
 
 export default function Restaurants({
     restaurants,
+    dashboardSession,
 }: {
     restaurants: { name: string; slug: string }[];
+    dashboardSession: string;
 }) {
     return (
         <>
@@ -34,9 +36,7 @@ export default function Restaurants({
                     Dashboard access.
                 </p>
             )}
-            <Button variant="outline" asChild className="w-full">
-                <a href={dashboardSignIn.url()}>Sign in as someone else</a>
-            </Button>
+            <DashboardSignOut session={dashboardSession} />
         </>
     );
 }
