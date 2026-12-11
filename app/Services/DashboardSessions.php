@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\AccessPermission;
+use App\Models\DashboardLoginAttempt;
 use App\Models\DashboardSession;
 use App\Models\Membership;
 use App\Models\Team;
@@ -23,6 +24,8 @@ class DashboardSessions
 
     private const ABSOLUTE_HOURS = 12;
 
+    private const PENDING_MFA_MINUTES = 5;
+
     public function __construct(
         private DatabaseClock $clock,
         private EffectivePermissions $permissions,
@@ -41,44 +44,59 @@ class DashboardSessions
         #[SensitiveParameter] ?string $recoveryCode = null,
     ): string {
         return DB::transaction(function () use ($email, $password, $code, $recoveryCode): string {
-            // All issuance/security-version changes lock the account first.
-            // This also serializes recovery-code consumption in this use case.
-            $user = User::query()->where('email', $email)->lockForUpdate()->first();
-            if ($user === null || ! $user->hasVerifiedEmail() || ! Hash::check($password, $user->password)) {
-                throw new AuthorizationException('Fresh account authentication is required.');
-            }
+            $user = $this->requirePassword($email, $password);
+            $this->requireSecondFactor($user, $code, $recoveryCode);
 
-            if ($user->hasEnabledTwoFactorAuthentication()) {
-                $recovery = $recoveryCode === null ? null : collect($user->recoveryCodes())
-                    ->first(fn (string $stored) => hash_equals($stored, $recoveryCode));
-                if ($recovery !== null) {
-                    $user->replaceRecoveryCode($recovery);
-                } elseif ($code === null || ! $this->twoFactor->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)) {
-                    throw new AuthorizationException('Fresh account authentication is required.');
-                }
-            }
+            return $this->issue($user, $this->employmentVersions($user), $this->clock->now());
+        });
+    }
 
-            // Capture entry-ending versions under the same restaurant locks
-            // as role removal, including employments without an entry grant.
-            // Stable ordering keeps concurrent multi-restaurant logins safe.
-            $restaurantIds = Team::query()->where('is_personal', false)
-                ->whereHas('memberships', fn ($query) => $query->where('user_id', $user->id))
-                ->orderBy('id')->sharedLock()->pluck('id');
-            $versions = Membership::query()->where('user_id', $user->id)->whereIn('team_id', $restaurantIds)
-                ->pluck('dashboard_entry_version', 'id')->map(fn ($version) => (int) $version)->all();
+    /**
+     * The public attempt ID binds the rendered challenge to its protected cookie.
+     * Neither the ID nor the pending cookie is an authenticated area session.
+     *
+     * @return array{attempt_id: int, credential: string}
+     */
+    public function beginPasswordLogin(string $email, #[SensitiveParameter] string $password): array
+    {
+        return DB::transaction(function () use ($email, $password): array {
+            $user = $this->requirePassword($email, $password);
             $now = $this->clock->now();
             $credential = bin2hex(random_bytes(32));
-            DashboardSession::query()->create([
+            $attempt = DashboardLoginAttempt::query()->create([
                 'user_id' => $user->id,
                 'credential_hash' => hash('sha256', $credential),
-                'security_version' => $user->employee_session_version,
-                'employment_versions' => $versions,
-                'authenticated_at' => $now,
-                'idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES),
-                'absolute_expires_at' => $now->addHours(self::ABSOLUTE_HOURS),
+                'security_fingerprint' => $this->securityFingerprint($user),
+                'primary_verified_at' => $now,
+                'expires_at' => $now->addMinutes(self::PENDING_MFA_MINUTES),
             ]);
 
-            return $credential;
+            return ['attempt_id' => $attempt->id, 'credential' => $credential];
+        });
+    }
+
+    public function completeLogin(
+        int $attemptId,
+        #[SensitiveParameter] string $credential,
+        #[SensitiveParameter] ?string $code = null,
+        #[SensitiveParameter] ?string $recoveryCode = null,
+    ): string {
+        return DB::transaction(function () use ($attemptId, $credential, $code, $recoveryCode): string {
+            $query = DashboardLoginAttempt::query()->whereKey($attemptId)->where('credential_hash', hash('sha256', $credential));
+            $attempt = (clone $query)->first() ?? throw new AuthorizationException('Restart Dashboard authentication.');
+            // Account, sorted restaurants, then attempt. Sample time only after
+            // all waits, and consume proof together with session issuance.
+            $user = User::query()->lockForUpdate()->findOrFail($attempt->user_id);
+            $versions = $this->employmentVersions($user);
+            $attempt = $query->lockForUpdate()->firstOrFail();
+            $this->requirePendingLogin($attempt, $user, $this->clock->now());
+            $this->requireSecondFactor($user, $code, $recoveryCode);
+            $now = $this->clock->now();
+            $this->requirePendingLogin($attempt, $user, $now);
+            $sessionCredential = $this->issue($user, $versions, $now);
+            $attempt->update(['completed_at' => $now]);
+
+            return $sessionCredential;
         });
     }
 
@@ -151,6 +169,83 @@ class DashboardSessions
             $current = User::query()->lockForUpdate()->findOrFail($user->id);
             $current->increment('employee_session_version');
         });
+    }
+
+    private function requirePassword(string $email, #[SensitiveParameter] string $password): User
+    {
+        // Issuance, recovery-code consumption and security-version writers all
+        // serialize on this account row, without logging into the web guard.
+        $user = User::query()->where('email', $email)->lockForUpdate()->first();
+        if ($user === null || ! $user->hasVerifiedEmail() || ! Hash::check($password, $user->password)) {
+            throw new AuthorizationException('Fresh account authentication is required.');
+        }
+
+        return $user;
+    }
+
+    private function requireSecondFactor(User $user, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $recoveryCode): void
+    {
+        if (! $user->hasEnabledTwoFactorAuthentication()) {
+            return;
+        }
+        $recovery = $recoveryCode === null ? null : collect($user->recoveryCodes())
+            ->first(fn (string $stored) => hash_equals($stored, $recoveryCode));
+        if ($recovery !== null) {
+            $user->replaceRecoveryCode($recovery);
+        } elseif ($code === null || ! $this->twoFactor->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)) {
+            throw new AuthorizationException('Fresh account authentication is required.');
+        }
+    }
+
+    /** @return array<int, int> */
+    private function employmentVersions(User $user): array
+    {
+        // Capture ending versions under the role-removal restaurant locks,
+        // including employments without entry. Use stable restaurant order.
+        $restaurantIds = Team::query()->where('is_personal', false)
+            ->whereHas('memberships', fn ($query) => $query->where('user_id', $user->id))
+            ->orderBy('id')->sharedLock()->pluck('id');
+
+        return Membership::query()->where('user_id', $user->id)->whereIn('team_id', $restaurantIds)
+            ->pluck('dashboard_entry_version', 'id')->map(fn ($version) => (int) $version)->all();
+    }
+
+    /** @param array<int, int> $versions */
+    private function issue(User $user, array $versions, CarbonImmutable $now): string
+    {
+        $credential = bin2hex(random_bytes(32));
+        DashboardSession::query()->create([
+            'user_id' => $user->id,
+            'credential_hash' => hash('sha256', $credential),
+            'security_version' => $user->employee_session_version,
+            'employment_versions' => $versions,
+            'authenticated_at' => $now,
+            'idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES),
+            'absolute_expires_at' => $now->addHours(self::ABSOLUTE_HOURS),
+        ]);
+
+        return $credential;
+    }
+
+    private function requirePendingLogin(DashboardLoginAttempt $attempt, User $user, CarbonImmutable $now): void
+    {
+        if ($attempt->completed_at !== null || $now->greaterThanOrEqualTo($attempt->expires_at)
+            || $attempt->user_id !== $user->id || ! $user->hasVerifiedEmail()
+            || ! hash_equals($attempt->security_fingerprint, $this->securityFingerprint($user))) {
+            throw new AuthorizationException('Restart Dashboard authentication.');
+        }
+    }
+
+    private function securityFingerprint(User $user): string
+    {
+        // Pending primary proof cannot survive a password, identity, MFA
+        // configuration or account-wide session-revocation change. Recovery
+        // codes themselves are checked live, not frozen into the proof.
+        return hash('sha256', json_encode([
+            $user->password, $user->email, $user->email_verified_at?->toISOString(),
+            $user->two_factor_secret, $user->two_factor_confirmed_at?->toISOString(),
+            $user->employee_session_version,
+        ], JSON_THROW_ON_ERROR));
     }
 
     private function findSession(#[SensitiveParameter] string $credential): DashboardSession
