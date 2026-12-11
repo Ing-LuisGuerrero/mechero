@@ -223,6 +223,38 @@ class RoleAdministration
         });
     }
 
+    /**
+     * Advisory role IDs only, not invitation or recipient eligibility. Writers must recheck current authority.
+     *
+     * @return list<int>
+     */
+    public function invitationRoleChoices(Team $restaurant, User $actor, AccessPermission $action): array
+    {
+        if (! in_array($action, [AccessPermission::InviteEmployees, AccessPermission::AdministerInvitations], true)) {
+            throw new InvalidArgumentException('Choose invitation issuance or pending-role replacement.');
+        }
+
+        return DB::transaction(function () use ($restaurant, $actor, $action) {
+            $restaurant = $this->lockRestaurant($restaurant);
+            if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
+                throw new AuthorizationException('Dashboard entry is required for invitation role selection.');
+            }
+            if ($restaurant->withdrawn_at !== null || ! $this->permissions->has($restaurant, $actor, $action)) {
+                return [];
+            }
+
+            $choices = [];
+            foreach (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get() as $role) {
+                if ($this->permissions->canDelegate($restaurant, $actor, $role, $action)
+                    && $this->branchesAreSelectable($restaurant, $role->grants)) {
+                    $choices[] = $role->id;
+                }
+            }
+
+            return $choices;
+        });
+    }
+
     /** Advisory preview only. Removal must independently recheck current authority. */
     public function removalRetainsAccess(Team $restaurant, User $actor, User $employee, RoleSnapshot $role): bool
     {

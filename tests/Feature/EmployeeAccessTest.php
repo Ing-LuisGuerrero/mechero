@@ -577,7 +577,7 @@ test('the database prevents duplicate employment and cross-restaurant role assig
     }))->toThrow(QueryException::class);
 })->with(['duplicate employment', 'foreign assignment']);
 
-test('analytical personnel grants classify administrators and retain independent action checks', function (Permission $action) {
+it('requires each personnel permission independently when selecting roles for invitations or assignments', function (Permission $action) {
     // Hypothetical persisted grants test the authorization contract. No MVP
     // template or creation control can produce this permission subset.
     $analytical = RoleSnapshot::create([
@@ -597,8 +597,12 @@ test('analytical personnel grants classify administrators and retain independent
     $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [$service->id, $unassigned->id], $this->roles->delegationList($this->restaurant, $this->owner, $this->employee)['revision']);
 
     expect($this->permissions->isPersonnelAdministrator($this->restaurant, $this->employee))->toBeTrue();
-    foreach ([Permission::InviteEmployees, Permission::AssignRoles, Permission::RemoveRoles] as $candidate) {
+    foreach ([Permission::InviteEmployees, Permission::AdministerInvitations, Permission::AssignRoles, Permission::RemoveRoles] as $candidate) {
         expect($this->permissions->canDelegate($this->restaurant, $this->employee, $service, $candidate))->toBe($candidate === $action);
+    }
+    foreach ([Permission::InviteEmployees, Permission::AdministerInvitations] as $invitationAction) {
+        expect($this->roles->invitationRoleChoices($this->restaurant, $this->employee, $invitationAction))
+            ->toBe($action === $invitationAction ? [$service->id, $unassigned->id] : []);
     }
     $target = employeeAt($this->restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $target, $service);
@@ -1119,3 +1123,94 @@ test('assignment choices require current Dashboard employment and an active rest
     expect(fn () => $this->roles->assignmentChoices($this->restaurant, $actor, $target))
         ->toThrow(in_array($case, ['no Dashboard', 'inactive actor', 'foreign actor'], true) ? AuthorizationException::class : DomainException::class);
 })->with(['no Dashboard', 'inactive actor', 'foreign actor', 'foreign target', 'inactive', 'terminated']);
+
+it('limits invitation role choices to the acting administrator and their current delegation list', function (Permission $action) {
+    $administrator = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id], 'Same name');
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $terminal = ($this->createRole)(Template::TerminalAdministrator, Scope::AllBranches);
+    $duplicate = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id], 'Same name');
+    $otherActor = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $administrator);
+    $this->roles->assign($this->restaurant, $this->owner, $otherActor, $administrator);
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->employee, $action))->toBe([]);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [$administrator->id, $north->id, $terminal->id, $duplicate->id], $this->roles->delegationList($this->restaurant, $this->owner, $this->employee)['revision']);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $otherActor, [$south->id], $this->roles->delegationList($this->restaurant, $this->owner, $otherActor)['revision']);
+    $otherRestaurant = app(CreateTeam::class)->handle($this->employee, 'Other');
+    $definition = new RoleDefinition($otherRestaurant->id, 'Foreign', Template::ServiceAccess, Scope::AllBranches);
+    $foreignRole = $this->roles->create($otherRestaurant, $this->employee, $definition, $definition->revision(), (string) Str::uuid());
+    $this->employee->switchTeam($otherRestaurant);
+
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->employee, $action))->toBe([$north->id, $terminal->id, $duplicate->id])
+        ->and($this->roles->invitationRoleChoices($this->restaurant, $otherActor, $action))->toBe([$south->id])
+        ->and($this->roles->invitationRoleChoices($otherRestaurant, $this->employee, $action))->toBe([$foreignRole->id])
+        ->and($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))
+        ->toBe([$administrator->id, $north->id, $south->id, $terminal->id, $duplicate->id])
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AuthorizeTerminals, $this->south))->toBeFalse();
+    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('role_assignments', 2);
+    $this->assertDatabaseCount('role_delegations', 5);
+
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [], $this->roles->delegationList($this->restaurant, $this->owner, $this->employee)['revision']);
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->employee, $action))->toBe([])
+        ->and($this->permissions->canDelegate($this->restaurant, $this->employee, $north, $action))->toBeFalse()
+        ->and($this->roles->invitationRoleChoices($this->restaurant, $otherActor, $action))->toBe([$south->id]);
+})->with([Permission::InviteEmployees, Permission::AdministerInvitations]);
+
+it('offers non-active branch roles for invitations but excludes whole closed scopes and withdrawn restaurants', function (Permission $action) {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $mixed = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->north->update(['is_active' => false]);
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([$north->id, $mixed->id, $south->id, $all->id, $personnel->id]);
+
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([$south->id, $all->id, $personnel->id])
+        ->and($mixed->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id, $this->south->id]);
+    DB::table('teams')->where('id', $this->restaurant->id)->update(['withdrawn_at' => now()]);
+    expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([]);
+    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('role_assignments', 0);
+})->with([Permission::InviteEmployees, Permission::AdministerInvitations]);
+
+it('rejects invitation role selection when the actor has the action permission without Dashboard entry', function (Permission $action) {
+    // Analytical independent grant; no MVP template offers this subset.
+    $role = RoleSnapshot::create([
+        'restaurant_id' => $this->restaurant->id, 'name' => 'Analytical invitation fixture',
+        'template' => Template::EmployeeAdministrator,
+        'grants' => [$action->value => ['scope' => 'restaurant', 'branch_ids' => []]],
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    expect(fn () => $this->roles->invitationRoleChoices($this->restaurant, $this->employee, $action))->toThrow(AuthorizationException::class);
+})->with([Permission::InviteEmployees, Permission::AdministerInvitations]);
+
+it('rejects invitation role selection when the actor no longer has active employment in the restaurant', function (string $case) {
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    if ($case === 'foreign') {
+        $actor = employeeAt(app(CreateTeam::class)->handle($this->owner, 'Other'));
+    } else {
+        $actor = $this->employee;
+        $this->restaurant->memberships()->where('user_id', $actor->id)->update(['status' => $case]);
+    }
+    expect(fn () => $this->roles->invitationRoleChoices($this->restaurant, $actor, Permission::InviteEmployees))->toThrow(AuthorizationException::class);
+})->with(['inactive', 'terminated', 'foreign']);
+
+it('rejects invitation role selection when the restaurant is personal, deleted or nonexistent', function (string $context) {
+    if ($context === 'personal') {
+        DB::table('teams')->where('id', $this->restaurant->id)->update(['is_personal' => true]);
+    } elseif ($context === 'deleted') {
+        $this->restaurant->delete();
+    } else {
+        $this->restaurant->id = Team::max('id') + 1;
+    }
+    expect(fn () => $this->roles->invitationRoleChoices($this->restaurant, $this->owner, Permission::InviteEmployees))->toThrow(ModelNotFoundException::class);
+})->with(['personal', 'deleted', 'nonexistent']);
+
+it('rejects invitation role selection when the requested action is not invitation issuance or replacement', function (Permission $action) {
+    expect(fn () => $this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toThrow(InvalidArgumentException::class);
+})->with([Permission::AssignRoles, Permission::ViewInvitations]);

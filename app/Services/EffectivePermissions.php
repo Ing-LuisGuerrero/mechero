@@ -128,10 +128,10 @@ class EffectivePermissions
         return false;
     }
 
-    /** The shared eligibility check for assignment, removal and initial invitation selection. */
+    /** The shared delegation check for role assignment, removal and invitation role selection. */
     public function canDelegate(Team $restaurant, User $actor, RoleSnapshot $role, AccessPermission $action): bool
     {
-        if (! in_array($action, [AccessPermission::AssignRoles, AccessPermission::RemoveRoles, AccessPermission::InviteEmployees], true)) {
+        if (! in_array($action, [AccessPermission::AssignRoles, AccessPermission::RemoveRoles, AccessPermission::InviteEmployees, AccessPermission::AdministerInvitations], true)) {
             throw new \InvalidArgumentException('This action does not select an existing role.');
         }
 
