@@ -12,13 +12,14 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $user_id
  * @property string $credential_hash
  * @property int $security_version
+ * @property array<int, int> $employment_versions
  * @property CarbonImmutable $authenticated_at
  * @property CarbonImmutable $idle_expires_at
  * @property CarbonImmutable $absolute_expires_at
  * @property CarbonImmutable|null $ended_at
  */
-#[Fillable(['user_id', 'credential_hash', 'security_version', 'authenticated_at', 'idle_expires_at', 'absolute_expires_at', 'ended_at'])]
-#[Hidden(['credential_hash', 'security_version'])]
+#[Fillable(['user_id', 'credential_hash', 'security_version', 'employment_versions', 'authenticated_at', 'idle_expires_at', 'absolute_expires_at', 'ended_at'])]
+#[Hidden(['credential_hash', 'security_version', 'employment_versions'])]
 class DashboardSession extends Model
 {
     public $timestamps = false;
@@ -29,6 +30,7 @@ class DashboardSession extends Model
     {
         return [
             'security_version' => 'integer',
+            'employment_versions' => 'array',
             'authenticated_at' => 'immutable_datetime',
             'idle_expires_at' => 'immutable_datetime',
             'absolute_expires_at' => 'immutable_datetime',

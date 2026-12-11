@@ -304,7 +304,13 @@ class RoleAdministration
 
             $assignment = ['restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id];
             if ($action === AccessPermission::RemoveRoles) {
+                $hadDashboardEntry = $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard);
                 DB::table('role_assignments')->where($assignment)->delete();
+                if ($hadDashboardEntry && ! $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard)) {
+                    // Restoring a role must not revive a session ended by
+                    // losing the final additive Dashboard-entry grant.
+                    $employment->increment('dashboard_entry_version');
+                }
                 if (! $this->permissions->isPersonnelAdministrator($restaurant, $employee)) {
                     DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
                 }

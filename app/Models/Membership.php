@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property int $user_id
  * @property TeamRole $role
  * @property EmploymentStatus $status
+ * @property int $dashboard_entry_version
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Team $team
@@ -67,6 +68,7 @@ class Membership extends Pivot
         return [
             'role' => TeamRole::class,
             'status' => EmploymentStatus::class,
+            'dashboard_entry_version' => 'integer',
         ];
     }
 }

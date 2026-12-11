@@ -1,14 +1,22 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Enums\TeamRole;
 use App\Models\DashboardSession;
+use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
+use App\Services\EmployeeAccessDirectory;
+use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use PragmaRX\Google2FA\Google2FA;
 
 beforeEach(function () {
@@ -212,4 +220,86 @@ it('reads database time instead of the application test clock', function () {
     $time = (new DatabaseClock)->now();
     $after = microtime(true);
     expect($time->getTimestamp())->toBeGreaterThanOrEqual((int) $before - 1)->toBeLessThanOrEqual((int) $after + 1);
+});
+
+describe('restaurant entry revocation', function () {
+    beforeEach(function () {
+        $this->employee = User::factory()->make();
+        $this->employee->save();
+        $this->restaurant->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+        $this->roles = app(RoleAdministration::class);
+        $this->createRole = function (RoleTemplate $template): RoleSnapshot {
+            $scope = $template === RoleTemplate::EmployeeAdministrator ? PermissionScope::Restaurant : PermissionScope::AllBranches;
+            $definition = new RoleDefinition($this->restaurant->id, $template->label(), $template, $scope);
+
+            return $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        };
+        $this->terminalRole = ($this->createRole)(RoleTemplate::TerminalAdministrator);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+    });
+
+    it('requires fresh authentication after the final Dashboard grant is removed and restored', function () {
+        $credential = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+
+        expect(fn () => ($this->useDashboard)($credential))->toThrow(AuthorizationException::class);
+        $fresh = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        expect(($this->useDashboard)($fresh))->toBe([$this->employee->id, $this->restaurant->id]);
+    });
+
+    it('preserves another restaurant while ending the affected restaurant across devices', function () {
+        $otherRestaurant = app(CreateTeam::class)->handle($this->employee, 'Independent restaurant');
+        $laptop = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        $phone = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+        foreach ([$laptop, $phone] as $credential) {
+            expect(fn () => ($this->useDashboard)($credential))->toThrow(AuthorizationException::class);
+            expect($this->sessions->withAccess($otherRestaurant, $credential, false, fn (User $actor) => $actor->id))->toBe($this->employee->id);
+        }
+    });
+
+    it('preserves Dashboard entry through overlapping grants while immediately denying a removed action', function () {
+        $personnel = ($this->createRole)(RoleTemplate::EmployeeAdministrator);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $personnel);
+        $credential = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        $directory = fn () => $this->sessions->withAccess($this->restaurant, $credential, false,
+            fn (User $actor, Team $restaurant) => app(EmployeeAccessDirectory::class)->employees($restaurant, $actor));
+        expect($directory())->toHaveCount(2);
+
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $personnel);
+        expect(($this->useDashboard)($credential))->toBe([$this->employee->id, $this->restaurant->id]);
+        expect($directory)->toThrow(AuthorizationException::class);
+    });
+
+    it('does not treat a repeated removal or a later grant as another entry loss', function () {
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+        $fresh = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $this->terminalRole);
+
+        expect(($this->useDashboard)($fresh))->toBe([$this->employee->id, $this->restaurant->id]);
+    });
+
+    it('checks current grants for employment created after authentication without reviving a later entry loss', function () {
+        $newEmployee = User::factory()->make();
+        $newEmployee->save();
+        $credential = $this->sessions->authenticateWithPassword($newEmployee->email, 'password');
+        $this->restaurant->memberships()->create(['user_id' => $newEmployee->id, 'role' => TeamRole::Member]);
+        $this->roles->assign($this->restaurant, $this->owner, $newEmployee, $this->terminalRole);
+        expect(($this->useDashboard)($credential))->toBe([$newEmployee->id, $this->restaurant->id]);
+
+        $this->roles->remove($this->restaurant, $this->owner, $newEmployee, $this->terminalRole);
+        $this->roles->assign($this->restaurant, $this->owner, $newEmployee, $this->terminalRole);
+        expect(fn () => ($this->useDashboard)($credential))->toThrow(AuthorizationException::class);
+    });
+
+    it('does not end the owner session when an ordinary entry-granting role is removed', function () {
+        $this->roles->assign($this->restaurant, $this->owner, $this->owner, $this->terminalRole);
+        $credential = $this->sessions->authenticateWithPassword($this->owner->email, 'password');
+        $this->roles->remove($this->restaurant, $this->owner, $this->owner, $this->terminalRole);
+
+        expect(($this->useDashboard)($credential))->toBe([$this->owner->id, $this->restaurant->id]);
+    });
 });
