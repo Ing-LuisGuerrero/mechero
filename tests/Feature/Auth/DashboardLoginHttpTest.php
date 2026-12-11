@@ -1,12 +1,14 @@
 <?php
 
 use App\Models\DashboardLoginAttempt;
+use App\Models\DashboardPasskeyChallenge;
 use App\Models\DashboardSession;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Inertia\Testing\AssertableInertia;
 use Laravel\Passkeys\Support\WebAuthn;
 use ParagonIE\ConstantTime\Base64UrlSafe;
 use PragmaRX\Google2FA\Google2FA;
@@ -51,6 +53,96 @@ it('bootstraps only CSRF state without sharing account or restaurant payloads', 
     $this->assertDatabaseCount('dashboard_sessions', 0);
 });
 
+it('renders the independent sign-in page without account identity or restaurant shared props', function () {
+    $this->actingAs($this->employee, 'web');
+    $this->get('https://localhost/dashboard-login')->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertInertia(fn (AssertableInertia $page) => $page->component('auth/dashboard-login')
+            ->missing('auth')->missing('teams')->missing('currentTeam')->missing('errors'));
+    $this->assertDatabaseCount('dashboard_login_attempts', 0);
+});
+
+it('cancels matching primary proof without ending existing area or account authentication', function () {
+    $old = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+    $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $this->actingAs($this->employee, 'web')->withCookie('__Host-mechero_dashboard', $old)
+        ->withCookie('__Host-mechero_dashboard_pending', $pending['credential']);
+    $this->deleteJson('https://localhost/dashboard-auth/pending', ['attempt_id' => $pending['attempt_id']])
+        ->assertNoContent()->assertCookieExpired('__Host-mechero_dashboard_pending')->assertCookieMissing('__Host-mechero_dashboard')
+        ->assertHeader('Cache-Control', 'no-store, private');
+    // Retaining the original cookie cannot undo server-side cancellation.
+    $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending['attempt_id']])->assertConflict();
+    expect($this->sessions->authenticatedUser($old)->id)->toBe($this->employee->id);
+    $this->assertAuthenticatedAs($this->employee, 'web');
+    $this->assertDatabaseCount('dashboard_sessions', 1);
+});
+
+it('cancels a passkey challenge so a retained secret and valid signature cannot produce primary proof', function () {
+    $authenticator = new PasskeyAuthenticator($this->employee);
+    $challenge = $this->sessions->challengePasskeyLogin();
+    $assertion = dashboardBrowserCredential($authenticator->assertion($challenge['options'], origin: 'https://localhost', rpId: 'localhost'));
+    $this->withCookie('__Host-mechero_dashboard_passkey', $challenge['credential'])
+        ->deleteJson('https://localhost/dashboard-auth/passkey-challenge', ['challenge_id' => $challenge['challenge_id']])
+        ->assertNoContent()->assertCookieExpired('__Host-mechero_dashboard_passkey')->assertCookieMissing('__Host-mechero_dashboard_pending');
+    $this->postJson('https://localhost/dashboard-auth/passkey', ['challenge_id' => $challenge['challenge_id'], 'credential' => $assertion])->assertConflict();
+    expect($authenticator->passkey->fresh()->credential['counter'])->toBe(0);
+    $this->assertDatabaseCount('dashboard_login_attempts', 0);
+    $this->assertDatabaseCount('dashboard_sessions', 0);
+});
+
+it('rejects stale-tab cancellation without consuming or clearing newer proof', function (string $purpose) {
+    $passkey = $purpose === 'passkey-challenge';
+    $older = $passkey ? $this->sessions->challengePasskeyLogin() : $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $newer = $passkey ? $this->sessions->challengePasskeyLogin() : $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $field = $passkey ? 'challenge_id' : 'attempt_id';
+    $cookie = $passkey ? '__Host-mechero_dashboard_passkey' : '__Host-mechero_dashboard_pending';
+    $this->withCookie($cookie, $newer['credential'])
+        ->deleteJson('https://localhost/dashboard-auth/'.$purpose, [$field => $older[$field]])
+        ->assertConflict()->assertCookieMissing($cookie);
+    $model = $passkey ? DashboardPasskeyChallenge::class : DashboardLoginAttempt::class;
+    expect($model::query()->findOrFail($newer[$field])->completed_at)->toBeNull();
+    $this->deleteJson('https://localhost/dashboard-auth/'.$purpose, [$field => $newer[$field]])
+        ->assertNoContent()->assertCookieExpired($cookie);
+})->with(['pending', 'passkey-challenge']);
+
+it('consumes both replaced proof types atomically when starting a new primary ceremony', function (string $method) {
+    $oldPending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $oldChallenge = $this->sessions->challengePasskeyLogin();
+    $other = User::factory()->create();
+    $response = $this->withCookie('__Host-mechero_dashboard_pending', $oldPending['credential'])
+        ->withCookie('__Host-mechero_dashboard_passkey', $oldChallenge['credential'])
+        ->postJson('https://localhost/dashboard-auth/'.$method, ['email' => $other->email, 'password' => 'password'])->assertOk();
+    expect(DashboardLoginAttempt::query()->findOrFail($oldPending['attempt_id'])->completed_at)->not->toBeNull()
+        ->and(DashboardPasskeyChallenge::query()->findOrFail($oldChallenge['challenge_id'])->completed_at)->not->toBeNull();
+    if ($method === 'password') {
+        $response->assertCookieExpired('__Host-mechero_dashboard_passkey');
+        $this->withCookie('__Host-mechero_dashboard_pending', $response->getCookie('__Host-mechero_dashboard_pending')->getValue());
+        $completed = $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $response->json('attempt_id')])->assertNoContent();
+        expect($this->sessions->authenticatedUser($completed->getCookie('__Host-mechero_dashboard')->getValue())->id)->toBe($other->id);
+    } else {
+        $response->assertCookieExpired('__Host-mechero_dashboard_pending');
+    }
+    $this->withCookie('__Host-mechero_dashboard_pending', $oldPending['credential'])
+        ->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $oldPending['attempt_id']])->assertConflict();
+})->with(['password', 'passkey-challenge']);
+
+it('preserves earlier proof when replacement authentication fails or issuance rolls back', function (string $failure) {
+    $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    if ($failure === 'invalid password') {
+        $this->withCookie('__Host-mechero_dashboard_pending', $pending['credential'])
+            ->postJson('https://localhost/dashboard-auth/password', ['email' => $this->employee->email, 'password' => 'wrong'])
+            ->assertUnprocessable()->assertCookieMissing('__Host-mechero_dashboard_pending');
+    } else {
+        DashboardLoginAttempt::creating(fn () => throw new RuntimeException('Issuance failed.'));
+        try {
+            expect(fn () => $this->sessions->beginPasswordLogin($this->employee->email, 'password', $pending['credential']))->toThrow(RuntimeException::class, 'Issuance failed.');
+        } finally {
+            DashboardLoginAttempt::flushEventListeners();
+        }
+    }
+    $credential = $this->sessions->completeLogin($pending['attempt_id'], $pending['credential']);
+    expect($this->sessions->authenticatedUser($credential)->id)->toBe($this->employee->id);
+})->with(['invalid password', 'failed issuance']);
+
 it('stages password login in an encrypted host-only pending cookie without granting either login', function () {
     app('cookie')->setDefaultPathAndDomain('/account', '.example.test', false, 'strict');
     $response = $this->postJson('https://localhost/dashboard-auth/password', ['email' => $this->employee->email, 'password' => 'password'])
@@ -78,7 +170,7 @@ it('completes MFA-free login with the matching encrypted cookie once without cha
     $credential = $response->getCookie('__Host-mechero_dashboard')->getValue();
     expect($this->sessions->authenticatedUser($credential)->id)->toBe($this->employee->id);
     $this->assertAuthenticatedAs($account, 'web');
-    $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending->json('attempt_id')])->assertUnprocessable();
+    $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending->json('attempt_id')])->assertConflict();
     $this->assertDatabaseCount('dashboard_sessions', 1);
 });
 
@@ -129,7 +221,7 @@ it('does not complete a pending attempt with another purpose, a tampered cookie,
         'no cookie' => null,
     };
     $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending['attempt_id'], 'credential' => $pending['credential']])
-        ->assertUnprocessable()->assertCookieMissing('__Host-mechero_dashboard');
+        ->assertConflict()->assertCookieMissing('__Host-mechero_dashboard');
     $this->assertDatabaseCount('dashboard_sessions', 0);
 })->with(['session cookie', 'challenge cookie', 'tampered cookie', 'no cookie']);
 
@@ -139,7 +231,7 @@ it("rejects an older tab's attempt ID without consuming or clearing the newer ac
     $newer = $this->postJson('https://localhost/dashboard-auth/password', ['email' => $other->email, 'password' => 'password'])->assertOk();
     $this->withCookie('__Host-mechero_dashboard_pending', $newer->getCookie('__Host-mechero_dashboard_pending')->getValue());
     $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $older['attempt_id']])
-        ->assertUnprocessable()->assertCookieMissing('__Host-mechero_dashboard_pending')->assertCookieMissing('__Host-mechero_dashboard');
+        ->assertConflict()->assertCookieMissing('__Host-mechero_dashboard_pending')->assertCookieMissing('__Host-mechero_dashboard');
     $response = $this->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $newer->json('attempt_id')])->assertNoContent();
     expect($this->sessions->authenticatedUser($response->getCookie('__Host-mechero_dashboard')->getValue())->id)->toBe($other->id);
 });
@@ -176,7 +268,7 @@ it('rejects expired or security-revoked primary proof without replacing the exis
     }
     $this->withCookie('__Host-mechero_dashboard', $previous)->withCookie('__Host-mechero_dashboard_pending', $pending['credential'])
         ->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending['attempt_id']])
-        ->assertUnprocessable()->assertCookieMissing('__Host-mechero_dashboard');
+        ->assertConflict()->assertCookieMissing('__Host-mechero_dashboard');
     expect(DashboardSession::query()->sole()->ended_at)->toBeNull();
     $this->assertDatabaseCount('dashboard_sessions', 1);
 })->with(['expiry', 'security change']);
@@ -199,7 +291,7 @@ it('verifies browser-format passkey assertions through the pinned parser without
     $authenticator = new PasskeyAuthenticator($this->employee);
     $response = $this->postJson('https://localhost/dashboard-auth/passkey-challenge')->assertOk()
         ->assertJsonStructure(['challenge_id', 'options' => ['challenge', 'rpId']])
-        ->assertCookieMissing('__Host-mechero_dashboard')->assertCookieMissing('__Host-mechero_dashboard_pending');
+        ->assertCookieMissing('__Host-mechero_dashboard')->assertCookieExpired('__Host-mechero_dashboard_pending');
     $secret = $response->getCookie('__Host-mechero_dashboard_passkey')->getValue();
     expect($response->getContent())->not->toContain($secret);
     $options = WebAuthn::fromJson(json_encode($response->json('options')), PublicKeyCredentialRequestOptions::class);
@@ -211,7 +303,7 @@ it('verifies browser-format passkey assertions through the pinned parser without
     $this->assertDatabaseCount('dashboard_sessions', 0);
     $this->withCookie('__Host-mechero_dashboard_pending', $pending->getCookie('__Host-mechero_dashboard_pending')->getValue())
         ->postJson('https://localhost/dashboard-auth/complete', ['attempt_id' => $pending->json('attempt_id')])->assertNoContent();
-    $this->postJson('https://localhost/dashboard-auth/passkey', ['challenge_id' => $response->json('challenge_id'), 'credential' => $assertion])->assertUnprocessable();
+    $this->postJson('https://localhost/dashboard-auth/passkey', ['challenge_id' => $response->json('challenge_id'), 'credential' => $assertion])->assertConflict();
 });
 
 it('rejects a passkey assertion when its protected challenge binding or cryptographic proof is invalid', function (string $failure) {
@@ -229,7 +321,7 @@ it('rejects a passkey assertion when its protected challenge binding or cryptogr
         $this->withCookie('__Host-mechero_dashboard_passkey', $secret);
     }
     $this->postJson('https://localhost/dashboard-auth/passkey', ['challenge_id' => $id, 'credential' => $assertion])
-        ->assertUnprocessable()->assertCookieMissing('__Host-mechero_dashboard_pending')->assertHeader('Cache-Control', 'no-store, private');
+        ->assertStatus($failure === 'signature' ? 422 : 409)->assertCookieMissing('__Host-mechero_dashboard_pending')->assertHeader('Cache-Control', 'no-store, private');
     $this->assertDatabaseCount('dashboard_login_attempts', 0);
     expect($authenticator->passkey->fresh()->credential['counter'])->toBe(0);
 })->with(['different tab', 'expiry', 'signature', 'no cookie']);

@@ -53,6 +53,21 @@ class PasskeyAuthenticator
         ]);
     }
 
+    /** Test-only export for Chromium's virtual authenticator, never a production credential. */
+    public function virtualAuthenticatorCredential(string $rpId): array
+    {
+        openssl_pkey_export($this->key, $pem);
+
+        return [
+            'credentialId' => base64_encode($this->credentialId),
+            'isResidentCredential' => true,
+            'rpId' => $rpId,
+            'privateKey' => preg_replace('/-----[^-]+-----|\s/', '', $pem),
+            'userHandle' => base64_encode($this->handle),
+            'signCount' => 0,
+        ];
+    }
+
     public function assertion(
         PublicKeyCredentialRequestOptions $options,
         ?string $challenge = null,

@@ -128,6 +128,7 @@ class FortifyServiceProvider extends ServiceProvider
             return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
         });
         RateLimiter::for('dashboard-passkeys', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+        RateLimiter::for('dashboard-cancel', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('dashboard-two-factor', function (Request $request) {
             $credential = $this->app->make(DashboardCookies::class)->credential($request, DashboardCookie::PendingLogin);
             $userId = $credential === null ? null : DashboardLoginAttempt::query()

@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
 
+Route::get('dashboard-login', [DashboardLoginController::class, 'show'])
+    ->withoutMiddleware(SetTeamUrlDefaults::class)->name('dashboard-sign-in');
+
 Route::prefix('dashboard-auth')->name('dashboard-login.')
     ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
     ->controller(DashboardLoginController::class)->group(function () {
@@ -21,6 +24,8 @@ Route::prefix('dashboard-auth')->name('dashboard-login.')
         Route::post('passkey-challenge', 'passkeyChallenge')->middleware('throttle:dashboard-passkeys')->name('passkey-challenge');
         Route::post('passkey', 'passkey')->middleware('throttle:dashboard-passkeys')->name('passkey');
         Route::post('complete', 'complete')->middleware('throttle:dashboard-two-factor')->name('complete');
+        Route::delete('pending', 'cancelPending')->middleware('throttle:dashboard-cancel')->name('cancel-pending');
+        Route::delete('passkey-challenge', 'cancelPasskey')->middleware('throttle:dashboard-cancel')->name('cancel-passkey');
     });
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');

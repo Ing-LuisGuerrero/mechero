@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\DashboardLoginUnavailable;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ProtectDashboardLogin;
@@ -11,6 +12,7 @@ use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -34,6 +36,13 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['code', 'recovery_code']);
+
+        $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
+            // Laravel wraps AuthorizationException before render callbacks.
+            if ($request->routeIs('dashboard-login.*') && $exception->getPrevious() instanceof DashboardLoginUnavailable) {
+                return response()->json(['message' => __('This sign-in expired or is no longer current. Start again.')], 409);
+            }
+        });
 
         $exceptions->render(function (ValidationException $exception, Request $request): void {
             if ($request->routeIs('login.store')) {

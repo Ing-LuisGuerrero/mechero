@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\AccessPermission;
+use App\Exceptions\DashboardLoginUnavailable;
 use App\Models\DashboardLoginAttempt;
 use App\Models\DashboardPasskeyChallenge;
 use App\Models\DashboardSession;
@@ -64,23 +65,39 @@ class DashboardSessions
      *
      * @return array{attempt_id: int, credential: string, requires_mfa: bool}
      */
-    public function beginPasswordLogin(string $email, #[SensitiveParameter] string $password): array
-    {
-        return DB::transaction(fn (): array => $this->createPendingLogin($this->requirePassword($email, $password), null, $this->clock->now()));
+    public function beginPasswordLogin(
+        string $email,
+        #[SensitiveParameter] string $password,
+        #[SensitiveParameter] ?string $previousLogin = null,
+        #[SensitiveParameter] ?string $previousChallenge = null,
+    ): array {
+        return DB::transaction(function () use ($email, $password, $previousLogin, $previousChallenge): array {
+            $user = $this->requirePassword($email, $password);
+            $verifiedAt = $this->clock->now();
+            $this->cancelReplacedProofs($previousLogin, $previousChallenge);
+
+            return $this->createPendingLogin($user, null, $verifiedAt);
+        });
     }
 
     /** @return array{challenge_id: int, credential: string, options: PublicKeyCredentialRequestOptions} */
-    public function challengePasskeyLogin(): array
-    {
+    public function challengePasskeyLogin(
+        #[SensitiveParameter] ?string $previousLogin = null,
+        #[SensitiveParameter] ?string $previousChallenge = null,
+    ): array {
         $options = ($this->passkeyOptions)();
-        $credential = bin2hex(random_bytes(32));
-        $challenge = DashboardPasskeyChallenge::query()->create([
-            'credential_hash' => hash('sha256', $credential),
-            'options' => json_decode(WebAuthn::toJson($options), true, flags: JSON_THROW_ON_ERROR),
-            'expires_at' => $this->clock->now()->addMilliseconds(Passkeys::timeout()),
-        ]);
 
-        return ['challenge_id' => $challenge->id, 'credential' => $credential, 'options' => $options];
+        return DB::transaction(function () use ($options, $previousLogin, $previousChallenge): array {
+            $this->cancelReplacedProofs($previousLogin, $previousChallenge);
+            $credential = bin2hex(random_bytes(32));
+            $challenge = DashboardPasskeyChallenge::query()->create([
+                'credential_hash' => hash('sha256', $credential),
+                'options' => json_decode(WebAuthn::toJson($options), true, flags: JSON_THROW_ON_ERROR),
+                'expires_at' => $this->clock->now()->addMilliseconds(Passkeys::timeout()),
+            ]);
+
+            return ['challenge_id' => $challenge->id, 'credential' => $credential, 'options' => $options];
+        });
     }
 
     /** @return array{attempt_id: int, credential: string, requires_mfa: bool} */
@@ -88,18 +105,20 @@ class DashboardSessions
         int $challengeId,
         #[SensitiveParameter] string $credential,
         #[SensitiveParameter] PublicKeyCredential $assertion,
+        #[SensitiveParameter] ?string $previousLogin = null,
     ): array {
-        return DB::transaction(function () use ($challengeId, $credential, $assertion): array {
+        return DB::transaction(function () use ($challengeId, $credential, $assertion, $previousLogin): array {
             // Resolve the candidate without locking, then account -> challenge
             // -> passkey. The verifier locks/rechecks ownership and signature.
             $candidate = $this->verifyPasskey->getPasskey($assertion);
             $user = User::query()->lockForUpdate()->findOrFail($candidate->user_id);
             $challenge = DashboardPasskeyChallenge::query()->whereKey($challengeId)
                 ->where('credential_hash', hash('sha256', $credential))->lockForUpdate()->first()
-                ?? throw new AuthorizationException('Restart Dashboard authentication.');
+                ?? throw new DashboardLoginUnavailable('Restart Dashboard authentication.');
             $this->requirePasskeyChallenge($challenge, $user, $this->clock->now());
             $options = WebAuthn::fromJson(json_encode($challenge->options, JSON_THROW_ON_ERROR), PublicKeyCredentialRequestOptions::class);
             $passkey = ($this->verifyPasskey)($assertion, $options, $user);
+            $this->cancelReplacedProofs($previousLogin, null);
             $now = $this->clock->now();
             $this->requirePasskeyChallenge($challenge, $user, $now);
             $pending = $this->createPendingLogin($user, $passkey->id, $now);
@@ -118,7 +137,7 @@ class DashboardSessions
     ): string {
         return DB::transaction(function () use ($attemptId, $credential, $code, $recoveryCode, $previousSession): string {
             $query = DashboardLoginAttempt::query()->whereKey($attemptId)->where('credential_hash', hash('sha256', $credential));
-            $attempt = (clone $query)->first() ?? throw new AuthorizationException('Restart Dashboard authentication.');
+            $attempt = (clone $query)->first() ?? throw new DashboardLoginUnavailable('Restart Dashboard authentication.');
             // Account, sorted restaurants, then attempt. Sample time only after
             // all waits, and consume proof together with session issuance.
             $user = User::query()->lockForUpdate()->findOrFail($attempt->user_id);
@@ -126,7 +145,7 @@ class DashboardSessions
             $attempt = $query->lockForUpdate()->firstOrFail();
             if ($attempt->passkey_id !== null && Passkeys::passkeyModel()::query()->whereKey($attempt->passkey_id)
                 ->where('user_id', $user->id)->sharedLock()->first() === null) {
-                throw new AuthorizationException('Restart Dashboard authentication.');
+                throw new DashboardLoginUnavailable('Restart Dashboard authentication.');
             }
             $this->requirePendingLogin($attempt, $user, $this->clock->now());
             $this->secondFactor->verify($user, $code, $recoveryCode);
@@ -142,6 +161,20 @@ class DashboardSessions
 
             return $sessionCredential;
         });
+    }
+
+    public function cancelLogin(int $attemptId, #[SensitiveParameter] string $credential): void
+    {
+        if (! $this->consumeProof(DashboardLoginAttempt::class, $credential, $attemptId)) {
+            throw new DashboardLoginUnavailable('This Dashboard login is no longer current.');
+        }
+    }
+
+    public function cancelPasskeyChallenge(int $challengeId, #[SensitiveParameter] string $credential): void
+    {
+        if (! $this->consumeProof(DashboardPasskeyChallenge::class, $credential, $challengeId)) {
+            throw new DashboardLoginUnavailable('This Dashboard login is no longer current.');
+        }
     }
 
     /**
@@ -248,11 +281,37 @@ class DashboardSessions
         return ['attempt_id' => $attempt->id, 'credential' => $credential, 'requires_mfa' => $user->hasEnabledTwoFactorAuthentication()];
     }
 
+    private function cancelReplacedProofs(#[SensitiveParameter] ?string $login, #[SensitiveParameter] ?string $challenge): void
+    {
+        // After the account, always challenge before pending proof. Passkey
+        // verification holds its challenge before cancelling the old pending
+        // proof too; reversing these rows could deadlock across account actors.
+        if ($challenge !== null) {
+            $this->consumeProof(DashboardPasskeyChallenge::class, $challenge);
+        }
+        if ($login !== null) {
+            $this->consumeProof(DashboardLoginAttempt::class, $login);
+        }
+    }
+
+    /** @param class-string<DashboardLoginAttempt>|class-string<DashboardPasskeyChallenge> $model */
+    private function consumeProof(string $model, #[SensitiveParameter] string $credential, ?int $id = null): bool
+    {
+        $query = $model::query()->where('credential_hash', hash('sha256', $credential))->whereNull('completed_at');
+        if ($id !== null) {
+            $query->whereKey($id);
+        }
+
+        // Cancellation consumes primary proof without issuing authentication.
+        // The conditional write serializes with verification/completion.
+        return $query->update(['completed_at' => $this->clock->now()]) === 1;
+    }
+
     private function requirePasskeyChallenge(DashboardPasskeyChallenge $challenge, User $user, CarbonImmutable $now): void
     {
         if ($challenge->completed_at !== null || $now->greaterThanOrEqualTo($challenge->expires_at)
             || ! $user->hasVerifiedEmail()) {
-            throw new AuthorizationException('Restart Dashboard authentication.');
+            throw new DashboardLoginUnavailable('Restart Dashboard authentication.');
         }
     }
 
@@ -303,7 +362,7 @@ class DashboardSessions
         if ($attempt->completed_at !== null || $now->greaterThanOrEqualTo($attempt->expires_at)
             || $attempt->user_id !== $user->id || ! $user->hasVerifiedEmail()
             || ! hash_equals($attempt->security_fingerprint, $this->securityFingerprint($user))) {
-            throw new AuthorizationException('Restart Dashboard authentication.');
+            throw new DashboardLoginUnavailable('Restart Dashboard authentication.');
         }
     }
 

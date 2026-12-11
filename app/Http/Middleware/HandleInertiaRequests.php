@@ -38,6 +38,10 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        if ($request->routeIs('dashboard-sign-in')) {
+            return ['name' => config('app.name')];
+        }
+
         $user = $request->user();
         $navigationTeam = fn () => $this->context->isEstablished() ? $this->context->restaurant() : $user?->preferredTeam();
 

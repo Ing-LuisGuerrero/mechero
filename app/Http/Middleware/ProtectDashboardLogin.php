@@ -20,11 +20,13 @@ class ProtectDashboardLogin extends PreventRequestForgery
     /** @param Request $request */
     public function handle($request, Closure $next): Response
     {
-        if (! $request->routeIs('dashboard-login.*')) {
+        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in')) {
             return $next($request);
         }
 
-        $request->headers->set('Accept', 'application/json');
+        if (! $request->routeIs('dashboard-sign-in')) {
+            $request->headers->set('Accept', 'application/json');
+        }
         if (! $this->cookies->allowsTransport($request)) {
             $response = response()->json(['message' => 'Dashboard authentication requires HTTPS.'], 400);
         } elseif (! $this->isReading($request) && ($request->header('Origin') !== $request->getSchemeAndHttpHost()
