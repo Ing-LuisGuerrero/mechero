@@ -1,0 +1,76 @@
+import { Head, usePage } from '@inertiajs/react';
+import { RoleDetails, type Role } from '@/components/role-details';
+import { Badge } from '@/components/ui/badge';
+
+type Employee = {
+    membership_id: number;
+    name: string;
+    status: 'active' | 'inactive' | 'terminated';
+    role_state: 'current' | 'historical';
+    roles: Role[];
+};
+
+export default function Employees({ employees }: { employees: Employee[] }) {
+    const { currentTeam } = usePage().props;
+    return (
+        <main className="w-full max-w-4xl space-y-6 p-6 md:p-10">
+            <Head title="Employees" />
+            <header className="space-y-2 wrap-anywhere">
+                <p className="text-sm font-medium text-muted-foreground">
+                    {currentTeam?.name}
+                </p>
+                <h1 className="text-3xl font-semibold tracking-tight">
+                    Employees
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                    Select an assigned role to see its permissions and scope.
+                </p>
+            </header>
+            <ul className="divide-y rounded-xl border bg-card">
+                {employees.map((employee) => (
+                    <li
+                        key={employee.membership_id}
+                        className="grid gap-x-6 px-5 py-3 sm:grid-cols-[2fr_3fr]"
+                    >
+                        <div className="flex flex-wrap items-center gap-2 self-start py-3">
+                            <h2 className="font-medium wrap-anywhere">
+                                {employee.name}
+                            </h2>
+                            <Badge
+                                className="capitalize"
+                                variant={
+                                    employee.status === 'active'
+                                        ? 'secondary'
+                                        : 'outline'
+                                }
+                            >
+                                {employee.status}
+                            </Badge>
+                        </div>
+                        <div className="min-w-0">
+                            {!employee.roles.length ? (
+                                <p className="py-3 text-sm text-muted-foreground">
+                                    No assigned roles
+                                </p>
+                            ) : (
+                                <>
+                                    {employee.role_state === 'historical' && (
+                                        <p className="pt-3 text-sm font-medium">
+                                            Historical roles · No current access
+                                        </p>
+                                    )}
+                                    {employee.roles.map((role) => (
+                                        <RoleDetails
+                                            key={role.id}
+                                            role={role}
+                                        />
+                                    ))}
+                                </>
+                            )}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+        </main>
+    );
+}

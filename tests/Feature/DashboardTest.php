@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Enums\TeamRole;
+use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
@@ -17,7 +18,7 @@ it('requires Dashboard sign-in before resolving restaurant and product links eve
     $user = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($user, 'Private restaurant');
     $this->actingAs($user);
-    foreach (['/dashboard', "/$restaurant->slug/dashboard", "/$restaurant->slug/products/999"] as $url) {
+    foreach (['/dashboard', "/$restaurant->slug/dashboard", "/$restaurant->slug/employees", "/$restaurant->slug/roles", "/$restaurant->slug/products/999"] as $url) {
         $this->get($url)->assertRedirectToRoute('dashboard-sign-in')->assertHeader('Cache-Control', 'no-store, private');
     }
     expect(session()->has('url.intended'))->toBeFalse();
@@ -46,6 +47,55 @@ it('lists only current Dashboard destinations and denies a restored grant until 
     $this->get("/$restaurant->slug/dashboard")->assertForbidden()->assertInertia(fn (Assert $page) => $page
         ->component('auth/dashboard-unavailable')->missing('currentTeam')->missing('dashboard')->missing('auth'));
     $this->dashboardAs($employee, $restaurant)->get("/$restaurant->slug/dashboard")->assertOk();
+});
+
+it('shows only the directory granted to the Dashboard actor even when the account owner is signed in', function (string $allowed, string $denied) {
+    $owner = User::factory()->create();
+    $employee = User::factory()->create();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
+    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $other = app(CreateTeam::class)->handle($owner, 'Elsewhere');
+    $grant = ['scope' => 'restaurant', 'branch_ids' => []];
+    $role = RoleSnapshot::create([
+        'restaurant_id' => $restaurant->id, 'name' => 'Independent reader',
+        'template' => RoleTemplate::EmployeeAdministrator,
+        'grants' => ['dashboard:access' => $grant, "$allowed:view" => $grant],
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    app(RoleAdministration::class)->assign($restaurant, $owner, $employee, $role);
+    $this->actingAs($owner)->dashboardAs($employee, $restaurant);
+    $this->get("/$restaurant->slug/$allowed")->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertDontSee($owner->email)->assertDontSee($employee->email)
+        ->assertInertia(fn (Assert $page) => $page->component($allowed)
+            ->where("dashboard.$allowed", true)->where("dashboard.$denied", false)->where('dashboard.catalog', false)
+            ->has($allowed, $allowed === 'employees' ? 2 : 1)->missing($denied)->missing('auth')->missing('teams'));
+    foreach (["/$restaurant->slug/$denied", "/$other->slug/$allowed"] as $url) {
+        $this->get($url)->assertForbidden()->assertInertia(fn (Assert $page) => $page
+            ->component('auth/dashboard-unavailable')->missing('employees')->missing('roles')->missing('templates')->missing('currentTeam'));
+    }
+})->with([['employees', 'roles'], ['roles', 'employees']]);
+
+it('denies both directories after losing employee administration while retaining terminal administration', function () {
+    $owner = User::factory()->create();
+    $employee = User::factory()->create();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
+    $restaurant->members()->attach($employee, ['role' => TeamRole::Admin]);
+    $roles = app(RoleAdministration::class);
+    foreach ([RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator] as $template) {
+        $scope = $template === RoleTemplate::TerminalAdministrator ? PermissionScope::AllBranches : PermissionScope::Restaurant;
+        $definition = new RoleDefinition($restaurant->id, $template->label(), $template, $scope);
+        $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
+        $roles->assign($restaurant, $owner, $employee, $role);
+    }
+    $this->dashboardAs($employee, $restaurant);
+    $this->get("/$restaurant->slug/employees")->assertOk()->assertInertia(fn (Assert $page) => $page
+        ->has('employees', 2)->has('employees.1.roles', 2)->missing('employees.1.email')->missing('templates'));
+    $this->get("/$restaurant->slug/roles")->assertOk()->assertInertia(fn (Assert $page) => $page->has('roles', 2)->has('templates', 3)->missing('employees'));
+    $roles->remove($restaurant, $owner, $employee, $role);
+    $this->get("/$restaurant->slug/dashboard")->assertOk()->assertInertia(fn (Assert $page) => $page
+        ->where('dashboard.employees', false)->where('dashboard.roles', false));
+    $this->get("/$restaurant->slug/employees")->assertForbidden();
+    $this->get("/$restaurant->slug/roles")->assertForbidden();
 });
 
 it('rejects a catalog form from a different restaurant or a replaced Dashboard session', function () {

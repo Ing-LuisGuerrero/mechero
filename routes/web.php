@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DashboardLoginController;
 use App\Http\Controllers\DashboardSessionController;
+use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\Teams\TeamInvitationController;
@@ -44,6 +45,8 @@ Route::prefix('{current_team}')
     ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
+        Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
+        Route::get('roles', [EmployeeAccessController::class, 'roles'])->name('roles');
         Route::prefix('products')->name('products.')->scopeBindings()->controller(ProductController::class)->group(function () {
             Route::get('/', 'index')->name('index');
             Route::get('new', 'create')->name('create');

@@ -10,6 +10,29 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('an owner can distinguish historical assignments and inspect same-name roles with different branch coverage', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    const historical = page
+        .getByRole('listitem')
+        .filter({ hasText: 'Ana Cruz' });
+    await expect(historical).toContainText(
+        'Historical roles · No current access',
+    );
+    await page.getByRole('link', { name: 'Roles', exact: true }).click();
+    const roles = page.locator('details').filter({ hasText: 'Floor team' });
+    await expect(roles).toHaveCount(2);
+    await roles.first().locator('summary').click();
+    await expect(roles.first().getByText('Centro')).toBeVisible();
+    await roles.last().locator('summary').click();
+    await expect(
+        roles.last().getByText('Includes current and future branches.'),
+    ).toBeVisible();
+});
+
 test('pending sign-in can be cancelled, restarted and completed with recovery without authenticating the account', async ({
     page,
     context,

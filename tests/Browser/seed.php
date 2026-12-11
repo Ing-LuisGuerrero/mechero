@@ -1,7 +1,14 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Enums\TeamRole;
 use App\Models\User;
+use App\Services\RoleAdministration;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Str;
 use Tests\Support\PasskeyAuthenticator;
 
 require __DIR__.'/../../vendor/autoload.php';
@@ -15,6 +22,23 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
 }
 
 User::factory()->create(['email' => 'idle@example.test']);
+
+$owner = User::factory()->create(['email' => 'directory@example.test', 'name' => 'Rosa López']);
+$restaurant = app(CreateTeam::class)->handle($owner, 'Casa Norte');
+$branch = $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro']);
+$roles = app(RoleAdministration::class);
+foreach ([
+    ['Elena Díaz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$branch->id]],
+    ['Marco Ruiz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []],
+    ['Ana Cruz', 'Shift lead', RoleTemplate::TerminalAdministrator, PermissionScope::AllBranches, []],
+] as [$name, $title, $template, $scope, $branches]) {
+    $employee = User::factory()->create(['name' => $name]);
+    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $definition = new RoleDefinition($restaurant->id, $title, $template, $scope, $branches);
+    $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($restaurant, $owner, $employee, $role);
+}
+$restaurant->members()->updateExistingPivot($employee, ['status' => 'inactive']);
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey'] as $name) {
     $user = User::factory()->create([

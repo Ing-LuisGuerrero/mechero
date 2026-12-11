@@ -1,0 +1,37 @@
+import { usePage } from '@inertiajs/react';
+import { ShieldCheck, Users, Utensils } from 'lucide-react';
+import { employees, roles } from '@/routes';
+import { index as products } from '@/routes/products';
+
+export function useDashboardTools() {
+    const { dashboard, currentTeam } = usePage().props;
+    const tools = [];
+    if (!dashboard || !currentTeam) return [];
+    if (dashboard.catalog) {
+        tools.push({
+            title: 'Products',
+            href: products.url(currentTeam.slug),
+            icon: Utensils,
+            description: dashboard.readOnly
+                ? 'View saved products. This restaurant is read-only.'
+                : 'Manage drafts and publish menu updates.',
+        });
+    }
+    if (dashboard.employees) {
+        tools.push({
+            title: 'Employees',
+            href: employees.url(currentTeam.slug),
+            icon: Users,
+            description: 'View employment status and assigned roles.',
+        });
+    }
+    if (dashboard.roles) {
+        tools.push({
+            title: 'Roles',
+            href: roles.url(currentTeam.slug),
+            icon: ShieldCheck,
+            description: 'Compare roles, permissions and branch access.',
+        });
+    }
+    return tools;
+}

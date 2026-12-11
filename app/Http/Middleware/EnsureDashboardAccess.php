@@ -2,10 +2,12 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\AccessPermission;
 use App\Http\DashboardCookies;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardSessions;
+use App\Services\EffectivePermissions;
 use App\Tenancy\RestaurantContext;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -16,7 +18,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureDashboardAccess
 {
-    public function __construct(private DashboardCookies $cookies, private DashboardSessions $sessions, private RestaurantContext $context) {}
+    public function __construct(private DashboardCookies $cookies, private DashboardSessions $sessions, private RestaurantContext $context, private EffectivePermissions $permissions) {}
 
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
@@ -38,7 +40,7 @@ class EnsureDashboardAccess
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
-                'dashboard', 'products.index', 'products.create', 'products.edit' => false,
+                'dashboard', 'employees', 'roles', 'products.index', 'products.create', 'products.edit' => false,
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
                 default => abort(403),
             };
@@ -46,7 +48,11 @@ class EnsureDashboardAccess
 
             return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current) use ($request, $next, $write, $binding): Response {
                 $owner = $actor->id === $current->owner_id;
-                if (! $owner && $request->routeIs('products.*')) {
+                $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
+                $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
+                if ((! $owner && $request->routeIs('products.*'))
+                    || (! $employees && $request->routeIs('employees'))
+                    || (! $roles && $request->routeIs('roles'))) {
                     throw new AuthorizationException;
                 }
                 // An open form belongs to the original session and destination,
@@ -55,7 +61,10 @@ class EnsureDashboardAccess
                     throw new AuthorizationException;
                 }
                 $this->context->establish($current);
-                $request->attributes->set('dashboard', ['catalog' => $owner, 'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding]);
+                $request->attributes->set('dashboard', [
+                    'catalog' => $owner, 'employees' => $employees, 'roles' => $roles,
+                    'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,
+                ]);
                 $response = $next($request);
                 if ($response->getStatusCode() >= 400) {
                     throw new HttpResponseException($response);
