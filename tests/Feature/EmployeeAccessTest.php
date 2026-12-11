@@ -233,22 +233,26 @@ it('does not find Service access for PIN preparation when employment is inactive
     $this->assertDatabaseCount('role_assignments', 1);
 })->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
 
-it('does not find Service access for PIN preparation when the employee has no Service permission', function (?Template $template) {
+it('does not find available Service access or PIN preparation access without a Service permission', function (?Template $template) {
     if ($template !== null) {
         $role = ($this->createRole)($template, $template === Template::EmployeeAdministrator ? Scope::Restaurant : Scope::AllBranches);
         $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     }
-    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeFalse();
 })->with([null, Template::TerminalAdministrator, Template::EmployeeAdministrator]);
 
-it('does not find Service access for PIN preparation after withdrawal even when the restaurant model is stale', function () {
+it('does not find available Service access or PIN preparation access after withdrawal despite stale models', function () {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
-    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue();
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue();
     DB::table('teams')->where('id', $this->restaurant->id)->update(['withdrawn_at' => now()]);
 
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
         ->and($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->owner, $this->south))->toBeFalse()
         ->and($this->north->fresh()->is_active)->toBeTruthy();
     $this->assertDatabaseCount('role_assignments', 1);
 });
@@ -263,7 +267,7 @@ it('does not borrow Service access for PIN preparation from the preferred restau
         ->and($this->permissions->hasServiceAccessForPinPreparation($other, $this->owner))->toBeFalse();
 });
 
-it('does not find Service access for PIN preparation when the restaurant is personal, deleted or nonexistent', function (string $context) {
+it('does not find available Service access or PIN preparation access in personal, deleted or nonexistent restaurants', function (string $context) {
     if ($context === 'personal') {
         DB::table('teams')->where('id', $this->restaurant->id)->update(['is_personal' => true]);
     } elseif ($context === 'deleted') {
@@ -271,7 +275,8 @@ it('does not find Service access for PIN preparation when the restaurant is pers
     } else {
         $this->restaurant->id = Team::max('id') + 1;
     }
-    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse();
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->owner, $this->north))->toBeFalse();
 })->with(['personal', 'deleted', 'nonexistent']);
 
 it('finds Service access for owner PIN preparation only when a non-closed branch exists', function () {
@@ -279,6 +284,90 @@ it('finds Service access for owner PIN preparation only when a non-closed branch
     DB::table('branches')->where('restaurant_id', $this->restaurant->id)->update(['permanently_closed_at' => now()]);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse();
     $this->assertDatabaseCount('role_assignments', 0);
+});
+
+it('finds available Service access only at currently active non-closed branches without changing grants or PIN preparation', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue();
+
+    // Keep the supplied branch model stale while the persisted availability changes.
+    DB::table('branches')->where('id', $this->north->id)->update(['is_active' => false]);
+    foreach ([$this->employee, $this->owner] as $actor) {
+        expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->north))->toBeFalse()
+            ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->south))->toBeTrue()
+            ->and($this->permissions->has($this->restaurant, $actor, Permission::AccessService, $this->north))->toBeTrue()
+            ->and($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $actor))->toBeTrue();
+    }
+    DB::table('branches')->where('id', $this->north->id)->update(['is_active' => true]);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue();
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    foreach ([$this->employee, $this->owner] as $actor) {
+        expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->north))->toBeFalse()
+            ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->south))->toBeTrue();
+    }
+    expect($role->fresh()->grants)->toBe($role->grants);
+    $this->assertDatabaseCount('role_assignments', 1);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('requires a current Service grant for the requested available branch rather than another permission or branch', function () {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $terminal = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $terminal);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->south))->toBeFalse();
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->south))->toBeTrue();
+});
+
+it('requires current active employment for available Service access even for the owner', function (string $status) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->restaurant->memberships()->update(['status' => $status]);
+    foreach ([$this->employee, $this->owner] as $actor) {
+        expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->north))->toBe($status === 'active');
+    }
+})->with(['active', 'inactive', 'terminated']);
+
+it('does not find available Service access for an owner without an employment relationship', function () {
+    $this->restaurant->memberships()->where('user_id', $this->owner->id)->delete();
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->owner, $this->north))->toBeFalse();
+});
+
+it('finds available Service access at future branches only when scope covers them and they become active', function () {
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $named = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $namedEmployee = employeeAt($this->restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $all);
+    $this->roles->assign($this->restaurant, $this->owner, $namedEmployee, $named);
+    $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future', 'is_active' => false]);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $future))->toBeFalse();
+    DB::table('branches')->where('id', $future->id)->update(['is_active' => true]);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $future))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->owner, $future))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $namedEmployee, $future))->toBeFalse();
+    $this->assertDatabaseCount('role_assignments', 2);
+});
+
+it('keeps available Service access in the explicit restaurant and rejects foreign or missing branches', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
+    $foreign = $other->branches()->create(['name' => 'Other', 'slug' => 'other', 'is_active' => true]);
+    $this->employee->switchTeam($other);
+    expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->south))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($other, $this->employee, $foreign))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->owner, $foreign))->toBeFalse()
+        ->and($this->permissions->hasAvailableServiceAccess($other, $this->owner, $foreign))->toBeFalse();
+    $missing = clone $foreign;
+    $missing->id++;
+    expect($this->permissions->hasAvailableServiceAccess($other, $this->employee, $missing))->toBeFalse();
 });
 
 test('service north and terminal south compose without exchanging permissions or scopes', function () {
