@@ -4,6 +4,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\Teams\TeamInvitationController;
+use App\Http\Middleware\EnsureOwnerCatalogAccess;
 use App\Http\Middleware\EnsureTeamMembership;
 use Illuminate\Support\Facades\Route;
 
@@ -15,7 +16,7 @@ Route::prefix('{current_team}')
     ->middleware(['auth', 'verified', EnsureTeamMembership::class])
     ->group(function () {
         Route::get('dashboard', DashboardController::class)->name('dashboard');
-        Route::prefix('products')->name('products.')->scopeBindings()->controller(ProductController::class)->group(function () {
+        Route::prefix('products')->name('products.')->middleware(EnsureOwnerCatalogAccess::class)->scopeBindings()->controller(ProductController::class)->group(function () {
             Route::get('/', 'index')->name('index');
             Route::get('new', 'create')->name('create');
             Route::post('/', 'store')->name('store');

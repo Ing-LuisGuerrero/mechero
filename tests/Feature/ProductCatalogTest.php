@@ -1,12 +1,141 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\RoleAdministration;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 
+it('denies catalog management to an employee even with every access template and a legacy Owner label', function (string $method, string $path) {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Catalog restaurant');
+    $employee = User::factory()->make();
+    $employee->save();
+    $restaurant->memberships()->create(['user_id' => $employee->id, 'role' => TeamRole::Owner]);
+    $employee->switchTeam($restaurant);
+    $roles = app(RoleAdministration::class);
+    foreach (RoleTemplate::cases() as $template) {
+        $definition = new RoleDefinition($restaurant->id, $template->value, $template,
+            $template === RoleTemplate::EmployeeAdministrator ? PermissionScope::Restaurant : PermissionScope::AllBranches);
+        $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
+        $roles->assign($restaurant, $owner, $employee, $role);
+    }
+    $category = $restaurant->categories()->create(['name' => 'Tacos']);
+    $product = $restaurant->products()->create(['name' => 'Street taco', 'price' => '25.50', 'category_id' => $category->id]);
+    $product->publish($product->draftRevision());
+    $before = $product->fresh()->getAttributes();
+
+    $this->post(route('login.store'), ['email' => $employee->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($employee);
+    $this->call($method, "/$restaurant->slug/products".str_replace('{product}', (string) $product->id, $path), [
+        'name' => 'Unauthorized edit', 'category' => 'Unauthorized category', 'price' => '99.25',
+        'category_id' => $category->id, 'reviewed_draft' => $product->draftRevision(), 'save_and_publish' => true,
+    ])->assertForbidden();
+
+    expect($product->fresh()->getAttributes())->toBe($before);
+    $this->assertDatabaseCount('products', 1);
+    $this->assertDatabaseCount('categories', 1);
+})->with([
+    'catalog listing' => ['GET', ''],
+    'new-product form' => ['GET', '/new'],
+    'draft form' => ['GET', '/{product}'],
+    'product creation' => ['POST', ''],
+    'category creation' => ['POST', '/categories'],
+    'combined editing and publication' => ['PUT', '/{product}'],
+    'publication' => ['POST', '/{product}/publish'],
+    'withdrawal from the menu' => ['DELETE', '/{product}/publication'],
+]);
+
+it('authorizes the current active owner without ordinary roles or a legacy Owner label', function () {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
+    $restaurant->memberships()->where('user_id', $owner->id)->update(['role' => TeamRole::Member->value]);
+    $other = app(CreateTeam::class)->handle($owner, 'Navigation preference');
+    $base = "/$restaurant->slug/products";
+
+    $this->post(route('login.store'), ['email' => $owner->email, 'password' => 'password'])->assertRedirect();
+    $this->get($base)->assertOk();
+    $this->get("$base/new")->assertOk();
+    $this->post($base, ['name' => 'Owned taco'])->assertSessionHasNoErrors()->assertRedirect();
+    $product = $restaurant->products()->sole();
+    $this->get("$base/$product->id")->assertOk();
+    expect($owner->fresh()->current_team_id)->toBe($other->id);
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('denies a previously authorized owner after their employment becomes :dataset', function (EmploymentStatus $status) {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
+    $base = "/$restaurant->slug/products";
+    $this->actingAs($owner)->get($base)->assertOk();
+    $restaurant->memberships()->where('user_id', $owner->id)->update(['status' => $status->value]);
+
+    $this->get($base)->assertForbidden();
+    $this->post($base, ['name' => 'Unauthorized taco'])->assertForbidden();
+    $this->assertDatabaseCount('products', 0);
+})->with(['inactive' => EmploymentStatus::Inactive, 'terminated' => EmploymentStatus::Terminated]);
+
+it('denies a former protected owner despite a retained active employment and legacy Owner label', function () {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
+    $base = "/$restaurant->slug/products";
+    $this->actingAs($owner)->get($base)->assertOk();
+    $replacement = User::factory()->make();
+    $replacement->save();
+    // Simulate changed authoritative state; this does not implement ownership transfer.
+    $restaurant->newQuery()->whereKey($restaurant->id)->update(['owner_id' => $replacement->id]);
+
+    $this->get($base)->assertForbidden();
+    $this->post($base, ['name' => 'Unauthorized taco'])->assertForbidden();
+    $this->assertDatabaseCount('products', 0);
+});
+
+it('rejects a personal-team fixture as a restaurant without changing it', function () {
+    $owner = User::factory()->create();
+    $personal = $owner->currentTeam;
+    $this->actingAs($owner)->get("/$personal->slug/products")->assertNotFound();
+    $this->post("/$personal->slug/products", ['name' => 'Unauthorized taco'])->assertNotFound();
+
+    expect($personal->fresh()->is_personal)->toBeTrue();
+    $this->assertDatabaseCount('products', 0);
+});
+
+it('allows authorized catalog reads but blocks business-configuration writes after restaurant withdrawal', function () {
+    $owner = User::factory()->make();
+    $owner->save();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
+    $product = $restaurant->products()->create(['name' => 'Saved taco']);
+    $base = "/$restaurant->slug/products";
+    $this->actingAs($owner)->get($base)->assertOk();
+    $restaurant->newQuery()->whereKey($restaurant->id)->update(['withdrawn_at' => now()]);
+
+    $this->get($base)->assertOk();
+    $this->get("$base/$product->id")->assertOk();
+    $this->post($base, ['name' => 'Another taco'])->assertForbidden();
+    $this->post("$base/categories", ['category' => 'New category'])->assertForbidden();
+    $this->put("$base/$product->id", ['name' => 'Changed taco'])->assertForbidden();
+    $this->post("$base/$product->id/publish", ['reviewed_draft' => $product->draftRevision()])->assertForbidden();
+    $this->delete("$base/$product->id/publication")->assertForbidden();
+    expect($product->fresh()->name)->toBe('Saved taco');
+    $this->assertDatabaseCount('products', 1);
+    $this->assertDatabaseCount('categories', 0);
+});
+
 test('both branch menus change only on explicit publication', function () {
-    $user = User::factory()->create();
-    $restaurant = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $base = "/{$restaurant->slug}/products";
     $menus = [];
     foreach (['centro', 'norte'] as $slug) {
@@ -63,8 +192,9 @@ test('both branch menus change only on explicit publication', function () {
 });
 
 test('changing only the :dataset invalidates a reviewed draft', function (string $field) {
-    $user = User::factory()->create();
-    $restaurant = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
     $tacos = $restaurant->categories()->create(['name' => 'Tacos']);
     $draft = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50'];
@@ -85,8 +215,9 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
 })->with(['name' => 'name', 'category' => 'category_id']);
 
 test('description edits and removals reach both branch menus only after publishing the reviewed draft', function () {
-    $user = User::factory()->create();
-    $restaurant = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $menus = [];
     foreach (['centro', 'norte'] as $slug) {
         $restaurant->branches()->create(['name' => ucfirst($slug), 'slug' => $slug, 'is_active' => true]);
@@ -121,8 +252,9 @@ test('description edits and removals reach both branch menus only after publishi
 });
 
 test('catalog and public branch lookups stay inside the restaurant', function () {
-    $user = User::factory()->create();
-    $own = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $own = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $other = Team::factory()->create();
     $category = $other->categories()->create(['name' => 'Private']);
     $product = $other->products()->create(['name' => 'Other product']);
@@ -140,8 +272,9 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
 });
 
 test('save and publish rejects a review after only the :dataset changes without overwriting either version', function (string $field) {
-    $user = User::factory()->create();
-    $restaurant = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
     $tacos = $restaurant->categories()->create(['name' => 'Tacos']);
     $specials = $restaurant->categories()->create(['name' => 'Specials']);
@@ -177,8 +310,9 @@ test('save and publish rejects a review after only the :dataset changes without 
 })->with(['name' => 'name', 'category' => 'category_id', 'price' => 'price', 'description' => 'description']);
 
 test('an incomplete combined save keeps its draft and leaves the published version intact', function () {
-    $user = User::factory()->create();
-    $restaurant = $user->currentTeam;
+    $user = User::factory()->make();
+    $user->save();
+    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
     $category = $restaurant->categories()->create(['name' => 'Tacos']);
     $product = $restaurant->products()->create(['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50']);
     $url = "/$restaurant->slug/products/$product->id";
