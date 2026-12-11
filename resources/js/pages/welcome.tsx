@@ -1,42 +1,29 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import AuthEntryLayout from '@/layouts/auth/auth-entry-layout';
-import { dashboard, login, register } from '@/routes';
+import { restaurants, login, register } from '@/routes';
 import { index as teams } from '@/routes/teams';
 
 export default function Welcome() {
-    const { auth, currentTeam } = usePage().props;
+    const { auth } = usePage().props;
 
     return (
         <>
             <Head title="Welcome" />
             <AuthEntryLayout
                 title={auth.user ? 'Welcome back' : 'Your restaurant workspace'}
-                description={
-                    auth.user
-                        ? currentTeam
-                            ? `Continue to the dashboard for ${currentTeam.name}.`
-                            : 'Open team settings to select or create a team.'
-                        : 'Sign in to open your dashboard, or create an account to get started.'
-                }
+                description="Choose a restaurant for Dashboard work or manage your account separately."
             >
                 <nav
                     aria-label="Get started"
                     className="flex flex-col gap-3 sm:flex-row"
                 >
+                    <Button asChild className="min-h-11">
+                        <a href={restaurants.url()}>Dashboard</a>
+                    </Button>
                     {auth.user ? (
                         <Button asChild className="min-h-11">
-                            <a
-                                href={
-                                    currentTeam
-                                        ? dashboard.url(currentTeam.slug)
-                                        : teams.url()
-                                }
-                            >
-                                {currentTeam
-                                    ? 'Open dashboard'
-                                    : 'Manage teams'}
-                            </a>
+                            <a href={teams.url()}>Manage teams</a>
                         </Button>
                     ) : (
                         <>

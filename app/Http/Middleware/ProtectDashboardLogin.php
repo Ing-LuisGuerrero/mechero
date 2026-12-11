@@ -20,11 +20,11 @@ class ProtectDashboardLogin extends PreventRequestForgery
     /** @param Request $request */
     public function handle($request, Closure $next): Response
     {
-        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in')) {
+        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'products.*')) {
             return $next($request);
         }
 
-        if (! $request->routeIs('dashboard-sign-in')) {
+        if ($request->routeIs('dashboard-login.*')) {
             $request->headers->set('Accept', 'application/json');
         }
         if (! $this->cookies->allowsTransport($request)) {

@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { LayoutGrid, Utensils } from 'lucide-react';
+import { LayoutGrid, Store, Utensils } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -13,15 +13,16 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { dashboard } from '@/routes';
+import { dashboard, restaurants } from '@/routes';
 import { index as products } from '@/routes/products';
 import type { NavItem } from '@/types';
 
 export function AppSidebar() {
     const page = usePage();
-    const dashboardUrl = page.props.currentTeam
-        ? dashboard(page.props.currentTeam.slug)
-        : '/';
+    const dashboardUrl =
+        page.props.dashboard && page.props.currentTeam
+            ? dashboard(page.props.currentTeam.slug)
+            : restaurants();
 
     const mainNavItems: NavItem[] = [
         {
@@ -31,7 +32,7 @@ export function AppSidebar() {
         },
     ];
 
-    if (page.props.currentTeam) {
+    if (page.props.dashboard?.catalog && page.props.currentTeam) {
         mainNavItems.push({
             title: 'Products',
             href: products(page.props.currentTeam.slug),
@@ -49,7 +50,7 @@ export function AppSidebar() {
                             tooltip={page.props.name}
                             asChild
                         >
-                            <Link href={dashboardUrl} prefetch>
+                            <Link href={dashboardUrl}>
                                 <AppLogo />
                             </Link>
                         </SidebarMenuButton>
@@ -57,7 +58,21 @@ export function AppSidebar() {
                 </SidebarMenu>
                 <SidebarMenu>
                     <SidebarMenuItem>
-                        <TeamSwitcher />
+                        {page.props.dashboard ? (
+                            <SidebarMenuButton
+                                asChild
+                                tooltip="Choose a restaurant"
+                            >
+                                <a href={restaurants.url()}>
+                                    <Store />
+                                    <span className="truncate">
+                                        {page.props.currentTeam?.name}
+                                    </span>
+                                </a>
+                            </SidebarMenuButton>
+                        ) : (
+                            <TeamSwitcher />
+                        )}
                     </SidebarMenuItem>
                 </SidebarMenu>
             </SidebarHeader>
@@ -66,9 +81,11 @@ export function AppSidebar() {
                 <NavMain items={mainNavItems} />
             </SidebarContent>
 
-            <SidebarFooter>
-                <NavUser />
-            </SidebarFooter>
+            {!page.props.dashboard && (
+                <SidebarFooter>
+                    <NavUser />
+                </SidebarFooter>
+            )}
         </Sidebar>
     );
 }

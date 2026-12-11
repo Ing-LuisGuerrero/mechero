@@ -75,8 +75,9 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
     await expect(
-        page.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
+    await expect(page.getByText(/No restaurants are available/)).toBeVisible();
     const cookies = await context.cookies();
     expect(
         cookies.find((cookie) => cookie.name === 'mechero_dashboard_local')
@@ -118,7 +119,7 @@ test('a stale tab cannot cancel the newer tab login or clear its cookie', async 
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
     await expect(
-        newer.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        newer.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
 });
 
@@ -207,7 +208,7 @@ test('an uncertain completion is never automatically replayed', async ({
     await expect(page.getByLabel('Email address')).toBeVisible();
     expect(completions).toBe(1);
     await expect(
-        page.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toHaveCount(0);
 });
 
@@ -229,7 +230,7 @@ test('the browser completes configured TOTP after fresh password proof', async (
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
     await expect(
-        page.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
 });
 
@@ -275,7 +276,7 @@ test('the browser signs a real WebAuthn assertion and still requires configured 
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
     await expect(
-        page.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
 });
 
@@ -340,13 +341,37 @@ test('cancelling the browser passkey prompt consumes its server challenge', asyn
     ).toBeEnabled();
 });
 
+test('a form opened before another tab signs in cannot submit under the replacement session', async ({
+    page,
+    context,
+}) => {
+    await password(page, 'test@example.com');
+    await page.getByRole('link', { name: 'Test restaurant' }).click();
+    await page.getByRole('link', { name: 'Products', exact: true }).click();
+    await page.getByRole('link', { name: 'New product' }).click();
+    await page.getByLabel('Product name').fill('Stale tab draft');
+    const newer = await context.newPage();
+    await password(newer, 'test@example.com');
+    await expect(
+        newer.getByRole('link', { name: 'Test restaurant' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(
+        page.getByRole('heading', { name: 'Access unavailable' }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Choose a restaurant' }).click();
+    await expect(
+        page.getByRole('link', { name: 'Test restaurant' }),
+    ).toBeVisible();
+});
+
 test('accounts without configured MFA complete without another prompt and missing Web Locks disable sign-in', async ({
     page,
     context,
 }) => {
     await password(page, 'test@example.com');
     await expect(
-        page.getByRole('heading', { name: 'Dashboard sign-in complete' }),
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
     const unsupported = await context.newPage();
     await unsupported.addInitScript(() => {

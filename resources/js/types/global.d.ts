@@ -11,6 +11,11 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         sharedPageProps: {
             name: string;
+            dashboard?: {
+                catalog: boolean;
+                readOnly: boolean;
+                binding: string;
+            };
             auth: Auth;
             sidebarOpen: boolean;
             currentTeam: Team | null;

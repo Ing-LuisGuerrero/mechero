@@ -75,7 +75,7 @@ class TeamInvitationController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Invitation accepted.')]);
 
-        return to_route('dashboard');
+        return to_route('teams.index');
     }
 
     /**
@@ -87,8 +87,6 @@ class TeamInvitationController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Invitation declined.')]);
 
-        $team = $request->user()->preferredTeam();
-
-        return $team ? to_route('dashboard', ['current_team' => $team]) : to_route('teams.index');
+        return to_route('teams.index');
     }
 }

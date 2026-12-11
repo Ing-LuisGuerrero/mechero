@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\TeamRole;
+use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\EnsureTeamMembership;
 use App\Models\Team;
 use App\Models\TeamInvitation;
@@ -19,7 +20,7 @@ test('only the read-only public menu bypasses restaurant membership', function (
             continue;
         }
         if (array_intersect(['team', 'current_team'], $route->parameterNames())) {
-            expect($route->gatherMiddleware())->toContain(EnsureTeamMembership::class);
+            expect($route->gatherMiddleware())->toContain($route->named('dashboard', 'products.*') ? EnsureDashboardAccess::class : EnsureTeamMembership::class);
         }
     }
 });
@@ -27,10 +28,10 @@ test('only the read-only public menu bypasses restaurant membership', function (
 test('the dashboard establishes the route restaurant without changing the saved team', function () {
     $user = User::factory()->create();
     $saved = $user->currentTeam;
-    $restaurant = Team::factory()->create();
+    $restaurant = Team::factory()->create(['owner_id' => $user->id]);
     $restaurant->members()->attach($user, ['role' => TeamRole::Member]);
 
-    $this->actingAs($user)->get(route('dashboard', ['current_team' => $restaurant]))
+    $this->dashboardAs($user, $restaurant)->get(route('dashboard', ['current_team' => $restaurant]))
         ->assertOk()->assertInertia(fn (Assert $page) => $page->where('currentTeam.id', $restaurant->id));
 
     $context = app(RestaurantContext::class);

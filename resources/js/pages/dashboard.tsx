@@ -1,72 +1,48 @@
 import { Head, usePage } from '@inertiajs/react';
-import { useLayoutEffect, useState } from 'react';
-import PendingInvitationsModal from '@/components/pending-invitations-modal';
-import { dashboard } from '@/routes';
-import type { DashboardInvitation } from '@/types';
+import { ArrowRight, Utensils } from 'lucide-react';
+import { restaurants } from '@/routes';
+import { index } from '@/routes/products';
 
-type Props = {
-    pendingInvitations?: DashboardInvitation[];
-};
-
-export default function Dashboard({ pendingInvitations = [] }: Props) {
-    const signedIn = usePage().flash?.signedIn === true;
-    const [showInvitations, setShowInvitations] = useState(
-        pendingInvitations.length > 0,
-    );
-
-    useLayoutEffect(() => {
-        if (
-            !signedIn ||
-            window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ) {
-            return;
-        }
-
-        const mark = document.querySelector<SVGSVGElement>(
-            '[data-sidebar="sidebar"] [data-burner-mark]',
-        );
-        if (!mark?.getClientRects().length) {
-            return;
-        }
-
-        mark.classList.add('burner-igniting');
-        return () => mark.classList.remove('burner-igniting');
-    }, [signedIn]);
-
+export default function Dashboard() {
+    const { currentTeam, dashboard } = usePage().props;
     return (
-        <>
+        <main className="w-full max-w-2xl space-y-6 p-6 md:p-10">
             <Head title="Dashboard" />
-            <PendingInvitationsModal
-                invitations={pendingInvitations}
-                open={pendingInvitations.length > 0 && showInvitations}
-                onOpenChange={setShowInvitations}
-            />
-            <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
-                <h1 className="text-2xl font-semibold tracking-tight">
+            <header className="space-y-2">
+                <p className="text-sm font-medium text-muted-foreground">
                     Dashboard
+                </p>
+                <h1 className="text-3xl font-semibold tracking-tight wrap-anywhere">
+                    {currentTeam!.name}
                 </h1>
-                <div
-                    aria-hidden="true"
-                    className="grid flex-1 gap-4 md:grid-cols-3 md:grid-rows-[auto_1fr]"
+            </header>
+            {dashboard?.catalog ? (
+                <a
+                    href={index.url(currentTeam!.slug)}
+                    className="flex items-center gap-4 rounded-xl border bg-card p-5 hover:bg-accent"
                 >
-                    {[0, 1, 2].map((panel) => (
-                        <div
-                            key={panel}
-                            className="aspect-video rounded-xl border bg-card"
-                        />
-                    ))}
-                    <div className="min-h-48 rounded-xl border bg-card md:col-span-3" />
-                </div>
-            </div>
-        </>
+                    <Utensils className="size-5" />
+                    <span className="flex-1">
+                        <span className="font-medium">Product catalog</span>
+                        <span className="block text-sm text-muted-foreground">
+                            {dashboard.readOnly
+                                ? 'View saved products. This restaurant is read-only.'
+                                : 'Manage drafts and publish menu updates.'}
+                        </span>
+                    </span>
+                    <ArrowRight className="size-4" />
+                </a>
+            ) : (
+                <p className="text-muted-foreground">
+                    No management tools are available for your role yet.
+                </p>
+            )}
+            <a
+                className="text-sm underline underline-offset-4"
+                href={restaurants.url()}
+            >
+                Choose another restaurant
+            </a>
+        </main>
     );
 }
-
-Dashboard.layout = (props: { currentTeam?: { slug: string } | null }) => ({
-    breadcrumbs: [
-        {
-            title: 'Dashboard',
-            href: props.currentTeam ? dashboard(props.currentTeam.slug) : '/',
-        },
-    ],
-});

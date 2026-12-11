@@ -4,10 +4,11 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
     page,
     context,
 }) => {
-    await page.goto('/login');
+    await page.goto('/dashboard-login');
     await page.getByLabel('Email address').fill('test@example.com');
     await page.locator('#password').fill('password');
     await page.locator('button[type=submit]').click();
+    await page.getByRole('link', { name: 'Test restaurant' }).click();
     await page.getByRole('link', { name: 'Products', exact: true }).click();
     await page.getByRole('link', { name: 'New product' }).click();
     const name = page.getByLabel('Product name');
@@ -80,10 +81,11 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
     context,
 }) => {
     test.setTimeout(90_000);
-    await page.goto('/login');
+    await page.goto('/dashboard-login');
     await page.getByLabel('Email address').fill('test@example.com');
     await page.locator('#password').fill('password');
     await page.locator('button[type=submit]').click();
+    await page.getByRole('link', { name: 'Test restaurant' }).click();
     await page.getByRole('link', { name: 'Products', exact: true }).click();
     await expect(page).toHaveURL(/\/products$/);
     const catalogURL = page.url();

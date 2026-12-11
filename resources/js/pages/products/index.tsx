@@ -41,6 +41,7 @@ const statuses: CatalogProduct['status'][] = [
 
 export default function Products({ products, categories, branches }: Props) {
     const restaurant = usePage().props.currentTeam!.slug;
+    const readOnly = usePage().props.dashboard!.readOnly;
     const [query, setQuery] = useState('');
     const [categoryFilters, setCategoryFilters] = useState<string[]>([]);
     const [statusFilters, setStatusFilters] = useState<string[]>([]);
@@ -136,14 +137,18 @@ export default function Products({ products, categories, branches }: Props) {
                         Products
                     </h1>
                     <p className="mt-2 max-w-md text-sm text-muted-foreground">
-                        Find a product, edit the essentials, publish when ready.
+                        {readOnly
+                            ? 'This restaurant is read-only.'
+                            : 'Find a product, edit the essentials, publish when ready.'}
                     </p>
                 </div>
-                <Button asChild className="mt-1 min-h-11 shrink-0">
-                    <Link href={create(restaurant)}>
-                        <Plus aria-hidden="true" /> New product
-                    </Link>
-                </Button>
+                {!readOnly && (
+                    <Button asChild className="mt-1 min-h-11 shrink-0">
+                        <Link href={create(restaurant)}>
+                            <Plus aria-hidden="true" /> New product
+                        </Link>
+                    </Button>
+                )}
             </header>
             <section aria-label="Product catalog" className="space-y-4">
                 <div className="flex flex-wrap gap-2">
@@ -376,26 +381,30 @@ export default function Products({ products, categories, branches }: Props) {
                                         className="border-b last:border-b-0 focus-within:bg-secondary/20 hover:bg-secondary/20"
                                     >
                                         <td className="px-3 py-3 sm:px-5">
-                                            <button
-                                                className="flex min-h-11 w-full items-center justify-between gap-3 rounded text-left font-medium break-words focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-                                                onClick={(event) => {
-                                                    trigger.current =
-                                                        event.currentTarget;
-                                                    setSelected({
-                                                        id: item.id,
-                                                        key: `catalog:${restaurant}:${item.id}:${crypto.randomUUID()}`,
-                                                    });
-                                                }}
-                                                aria-haspopup="dialog"
-                                            >
-                                                <span className="min-w-0 break-words">
-                                                    {item.name}
-                                                </span>
-                                                <ChevronRight
-                                                    aria-hidden="true"
-                                                    className="hidden size-4 shrink-0 text-muted-foreground sm:block"
-                                                />
-                                            </button>
+                                            {readOnly ? (
+                                                item.name
+                                            ) : (
+                                                <button
+                                                    className="flex min-h-11 w-full items-center justify-between gap-3 rounded text-left font-medium break-words focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                                                    onClick={(event) => {
+                                                        trigger.current =
+                                                            event.currentTarget;
+                                                        setSelected({
+                                                            id: item.id,
+                                                            key: `catalog:${restaurant}:${item.id}:${crypto.randomUUID()}`,
+                                                        });
+                                                    }}
+                                                    aria-haspopup="dialog"
+                                                >
+                                                    <span className="min-w-0 break-words">
+                                                        {item.name}
+                                                    </span>
+                                                    <ChevronRight
+                                                        aria-hidden="true"
+                                                        className="hidden size-4 shrink-0 text-muted-foreground sm:block"
+                                                    />
+                                                </button>
+                                            )}
                                             <span className="mt-1 block md:hidden">
                                                 <ProductStatus
                                                     status={item.status}
@@ -470,7 +479,7 @@ export default function Products({ products, categories, branches }: Props) {
                     ))}
                 </ul>
             </section>
-            {product && selected && (
+            {!readOnly && product && selected && (
                 <ProductFlyout
                     key={selected.key}
                     rememberKey={selected.key}

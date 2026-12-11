@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\DashboardLoginUnavailable;
+use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ProtectDashboardLogin;
@@ -27,6 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // Run after session/CSRF-token initialization, before default CSRF and
         // any authentication, context resolution or Inertia shared payload.
         $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectDashboardLogin::class);
+        $middleware->appendToPriorityList(ProtectDashboardLogin::class, EnsureDashboardAccess::class);
         $middleware->web(prepend: [ProtectDashboardLogin::class], append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,

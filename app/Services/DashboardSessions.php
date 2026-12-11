@@ -194,6 +194,33 @@ class DashboardSessions
         });
     }
 
+    /** @return list<array{name: string, slug: string}> */
+    public function availableRestaurants(#[SensitiveParameter] string $credential): array
+    {
+        return DB::transaction(function () use ($credential): array {
+            $session = $this->findSession($credential);
+            $user = User::query()->sharedLock()->findOrFail($session->user_id);
+            $restaurants = Team::query()->where('is_personal', false)
+                ->whereHas('memberships', fn ($query) => $query->where('user_id', $user->id))
+                ->orderBy('id')->sharedLock()->get();
+            $session = DashboardSession::query()->sharedLock()->findOrFail($session->id);
+            $this->requireValid($session, $user, $this->clock->now());
+            $choices = $restaurants->filter(fn (Team $team) => $this->canEnter($team, $user, $session))
+                ->sortBy('name')->map(fn (Team $team) => ['name' => $team->name, 'slug' => $team->slug])->all();
+            $this->requireValid($session, $user, $this->clock->now());
+
+            return array_values($choices);
+        });
+    }
+
+    private function canEnter(Team $restaurant, User $user, DashboardSession $session): bool
+    {
+        $employment = $this->permissions->activeEmployment($restaurant, $user);
+
+        return $employment !== null && ($session->employment_versions[$employment->id] ?? 0) === $employment->dashboard_entry_version
+            && $this->permissions->has($restaurant, $user, AccessPermission::AccessDashboard);
+    }
+
     /**
      * Hold current session and restaurant authority through the protected work.
      * The callback must enforce the action's own permissions and target rules.
@@ -217,9 +244,7 @@ class DashboardSessions
             // lock without upgrading a read lock during a catalog write.
             $session = DashboardSession::query()->sharedLock()->findOrFail($session->id);
             $this->requireValid($session, $user, $this->clock->now());
-            $employment = $current === null ? null : $this->permissions->activeEmployment($current, $user);
-            if ($employment === null || ($session->employment_versions[$employment->id] ?? 0) !== $employment->dashboard_entry_version
-                || ! $this->permissions->has($current, $user, AccessPermission::AccessDashboard)) {
+            if ($current === null || ! $this->canEnter($current, $user, $session)) {
                 throw new AuthorizationException('Dashboard access is unavailable.');
             }
 

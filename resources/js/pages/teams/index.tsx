@@ -3,18 +3,31 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import CreateTeamModal from '@/components/create-team-modal';
 import LeaveTeamModal from '@/components/leave-team-modal';
+import PendingInvitationsModal from '@/components/pending-invitations-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { edit, index } from '@/routes/teams';
-import type { Team } from '@/types';
+import type { DashboardInvitation, Team } from '@/types';
 
-export default function TeamsIndex({ teams }: { teams: Team[] }) {
+export default function TeamsIndex({
+    teams,
+    pendingInvitations,
+}: {
+    teams: Team[];
+    pendingInvitations: DashboardInvitation[];
+}) {
+    const [showInvitations, setShowInvitations] = useState(true);
     const [leaveTeamDialogOpen, setLeaveTeamDialogOpen] = useState(false);
     const [teamLeaving, setTeamLeaving] = useState<Team | null>(null);
 
     return (
         <>
             <Head title="Teams" />
+            <PendingInvitationsModal
+                invitations={pendingInvitations}
+                open={showInvitations && pendingInvitations.length > 0}
+                onOpenChange={setShowInvitations}
+            />
             <section
                 aria-labelledby="teams-heading"
                 className="space-y-5 rounded-xl border bg-card p-5 sm:p-6"

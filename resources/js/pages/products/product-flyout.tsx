@@ -1,4 +1,4 @@
-import { router, useForm, useRemember } from '@inertiajs/react';
+import { router, useForm, usePage, useRemember } from '@inertiajs/react';
 import { Check, ChevronDown, ExternalLink, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import InputError from '@/components/input-error';
@@ -57,6 +57,7 @@ export default function ProductFlyout({
     onClose: () => void;
     onCloseAutoFocus: (event: Event) => void;
 }) {
+    const binding = usePage().props.dashboard!.binding;
     const form = useForm(rememberKey, values(product));
     const [baselineRevision, setBaselineRevision] = useRemember(
         product.draftRevision,
@@ -153,6 +154,7 @@ export default function ProductFlyout({
                 ? publish([restaurant, product.id])
                 : update([restaurant, product.id]),
             {
+                headers: { 'X-Dashboard-Context': binding },
                 preserveScroll: true,
                 onStart: () => setAction(kind),
                 onSuccess: () => {

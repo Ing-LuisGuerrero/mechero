@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/input-otp';
 import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
+import { restaurants } from '@/routes';
 
 type PendingLogin = { attempt_id: number; requires_mfa: boolean };
 type PasskeyChallenge = {
@@ -88,7 +89,6 @@ async function request<T>(
 export default function DashboardLogin() {
     const [pending, setPending] = useState<PendingLogin | null>(null);
     const [challenge, setChallenge] = useState<number | null>(null);
-    const [complete, setComplete] = useState(false);
     const [recovery, setRecovery] = useState(false);
     const [code, setCode] = useState('');
     const [error, setError] = useState('');
@@ -159,7 +159,7 @@ export default function DashboardLogin() {
         });
         if (alive.current) {
             setPending(null);
-            setComplete(true);
+            window.location.replace(restaurants.url());
         }
     }
 
@@ -241,23 +241,7 @@ export default function DashboardLogin() {
                 </p>
             )}
             <InputError role="alert" id="login-error" message={error} />
-            {complete ? (
-                <div className="grid gap-4" role="status">
-                    <h2 className="font-semibold">
-                        Dashboard sign-in complete
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                        Your Dashboard session is ready. Restaurant selection is
-                        not connected yet. Your account sign-in has not changed.
-                    </p>
-                    <Button
-                        variant="outline"
-                        onClick={() => setComplete(false)}
-                    >
-                        Sign in as someone else
-                    </Button>
-                </div>
-            ) : pending?.requires_mfa ? (
+            {pending?.requires_mfa ? (
                 <form
                     className="grid gap-6"
                     aria-describedby={error ? 'login-error' : undefined}

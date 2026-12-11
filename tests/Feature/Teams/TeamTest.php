@@ -392,7 +392,7 @@ test('users can switch teams', function () {
         ->from(route('teams.index'))
         ->post(route('teams.switch', $team));
 
-    $response->assertRedirectToRoute('dashboard', ['current_team' => $team->slug]);
+    $response->assertRedirectToRoute('teams.index');
 
     expect($user->fresh()->current_team_id)->toEqual($team->id);
 });

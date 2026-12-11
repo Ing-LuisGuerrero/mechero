@@ -26,7 +26,6 @@ export function NavMain({ items }: { items: NavItem[] }) {
                                 aria-current={
                                     isCurrentUrl(item.href) ? 'page' : undefined
                                 }
-                                prefetch
                             >
                                 {item.icon && <item.icon />}
                                 <span>{item.title}</span>

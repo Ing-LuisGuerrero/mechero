@@ -29,7 +29,8 @@ export default function ProductForm({
     categories,
     draftRevision,
 }: Props) {
-    const { currentTeam, errors } = usePage().props;
+    const { currentTeam, errors, dashboard } = usePage().props;
+    const headers = { 'X-Dashboard-Context': dashboard!.binding };
     const restaurant = currentTeam!.slug;
     const form = useForm({
         reviewed_draft: draftRevision,
@@ -50,6 +51,7 @@ export default function ProductForm({
 
     function track(request: 'save' | 'publish' | 'unpublish') {
         return {
+            headers,
             onStart: () => setAction(request),
             onFinish: () => setAction(null),
         };
@@ -58,6 +60,23 @@ export default function ProductForm({
     function change(field: keyof typeof form.data, value: string) {
         form.setData(field, value);
         form.clearErrors(field);
+    }
+
+    if (dashboard!.readOnly) {
+        return (
+            <main className="max-w-2xl space-y-4 p-6 md:p-10">
+                <Head title="Product catalog" />
+                <Link className="underline" href={index(restaurant)}>
+                    Products
+                </Link>
+                <h1 className="text-2xl font-semibold">
+                    {product?.name ?? 'Product catalog'}
+                </h1>
+                <p>This restaurant is read-only.</p>
+                {product && <p>{product.description}</p>}
+                {product?.price && <p>${product.price}</p>}
+            </main>
+        );
     }
 
     return (
@@ -206,6 +225,7 @@ export default function ProductForm({
                     e.preventDefault();
                     if (busy) return;
                     category.submit(storeCategory(restaurant), {
+                        headers,
                         preserveScroll: true,
                         onSuccess: (page) => {
                             change(

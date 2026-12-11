@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Tenancy\RestaurantContext;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -38,8 +39,28 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        // Laravel's redirect flash is shared by both browser lanes. Only the
+        // originating session and restaurant may consume catalog feedback.
+        $source = $request->session()->get('dashboard_redirect');
+        $destination = $request->attributes->get('dashboard')['binding'] ?? null;
+        if ($source !== $destination || $request->routeIs('restaurants', 'dashboard-sign-in')) {
+            Inertia::pullFlashed($request);
+            $request->session()->forget('errors');
+        }
+        if ($request->routeIs('restaurants')) {
+            return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants')];
+        }
         if ($request->routeIs('dashboard-sign-in')) {
             return ['name' => config('app.name')];
+        }
+        if ($request->routeIs('dashboard', 'products.*')) {
+            return [
+                ...parent::share($request),
+                'name' => config('app.name'),
+                'dashboard' => $request->attributes->get('dashboard'),
+                'currentTeam' => $this->context->restaurant()->only(['id', 'name', 'slug']),
+                'sidebarOpen' => $request->cookie('sidebar_state') !== 'false',
+            ];
         }
 
         $user = $request->user();

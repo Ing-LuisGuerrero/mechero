@@ -9,6 +9,7 @@ use App\Http\Requests\Teams\DeleteTeamRequest;
 use App\Http\Requests\Teams\SaveTeamRequest;
 use App\Models\Membership;
 use App\Models\Team;
+use App\Models\TeamInvitation;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,8 +26,28 @@ class TeamController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
+        $email = strtolower($user->email);
+
+        $pendingInvitations = TeamInvitation::query()
+            ->with(['inviter', 'team'])
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->whereNull('accepted_at')
+            ->where(fn ($query) => $query
+                ->whereNull('expires_at')
+                ->orWhere('expires_at', '>=', now()))
+            ->latest()
+            ->get()
+            ->map(fn (TeamInvitation $invitation) => [
+                'code' => $invitation->code,
+                'inviterName' => $invitation->inviter->name,
+                'team' => [
+                    'name' => $invitation->team->name,
+                    'slug' => $invitation->team->slug,
+                ],
+            ]);
 
         return Inertia::render('teams/index', [
+            'pendingInvitations' => $pendingInvitations,
             'teams' => $user->toUserTeams(includeCurrent: true),
         ]);
     }
@@ -118,7 +139,7 @@ class TeamController extends Controller
 
         $request->user()->switchTeam($team);
 
-        return to_route('dashboard', ['current_team' => $team->slug]);
+        return to_route('teams.index');
     }
 
     /**

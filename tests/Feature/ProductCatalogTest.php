@@ -32,9 +32,8 @@ it('denies catalog management to an employee even with every access template and
     $product->publish($product->draftRevision());
     $before = $product->fresh()->getAttributes();
 
-    $this->post(route('login.store'), ['email' => $employee->email, 'password' => 'password'])->assertRedirect();
-    $this->assertAuthenticatedAs($employee);
-    $this->call($method, "/$restaurant->slug/products".str_replace('{product}', (string) $product->id, $path), [
+    $this->dashboardAs($employee, $restaurant);
+    $this->{strtolower($method)}("/$restaurant->slug/products".str_replace('{product}', (string) $product->id, $path), [
         'name' => 'Unauthorized edit', 'category' => 'Unauthorized category', 'price' => '99.25',
         'category_id' => $category->id, 'reviewed_draft' => $product->draftRevision(), 'save_and_publish' => true,
     ])->assertForbidden();
@@ -61,7 +60,7 @@ it('authorizes the current active owner without ordinary roles or a legacy Owner
     $other = app(CreateTeam::class)->handle($owner, 'Navigation preference');
     $base = "/$restaurant->slug/products";
 
-    $this->post(route('login.store'), ['email' => $owner->email, 'password' => 'password'])->assertRedirect();
+    $this->dashboardAs($owner, $restaurant);
     $this->get($base)->assertOk();
     $this->get("$base/new")->assertOk();
     $this->post($base, ['name' => 'Owned taco'])->assertSessionHasNoErrors()->assertRedirect();
@@ -77,7 +76,7 @@ it('denies a previously authorized owner after their employment becomes :dataset
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
     $base = "/$restaurant->slug/products";
-    $this->actingAs($owner)->get($base)->assertOk();
+    $this->dashboardAs($owner, $restaurant)->get($base)->assertOk();
     $restaurant->memberships()->where('user_id', $owner->id)->update(['status' => $status->value]);
 
     $this->get($base)->assertForbidden();
@@ -90,7 +89,7 @@ it('denies a former protected owner despite a retained active employment and leg
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
     $base = "/$restaurant->slug/products";
-    $this->actingAs($owner)->get($base)->assertOk();
+    $this->dashboardAs($owner, $restaurant)->get($base)->assertOk();
     $replacement = User::factory()->make();
     $replacement->save();
     // Simulate changed authoritative state; this does not implement ownership transfer.
@@ -104,7 +103,7 @@ it('denies a former protected owner despite a retained active employment and leg
 it('rejects a personal-team fixture as a restaurant without changing it', function () {
     $owner = User::factory()->create();
     $personal = $owner->currentTeam;
-    $this->actingAs($owner)->get("/$personal->slug/products")->assertNotFound();
+    $this->dashboardAs($owner, $personal)->get("/$personal->slug/products")->assertNotFound();
     $this->post("/$personal->slug/products", ['name' => 'Unauthorized taco'])->assertNotFound();
 
     expect($personal->fresh()->is_personal)->toBeTrue();
@@ -117,7 +116,7 @@ it('allows authorized catalog reads but blocks business-configuration writes aft
     $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
     $product = $restaurant->products()->create(['name' => 'Saved taco']);
     $base = "/$restaurant->slug/products";
-    $this->actingAs($owner)->get($base)->assertOk();
+    $this->dashboardAs($owner, $restaurant)->get($base)->assertOk();
     $restaurant->newQuery()->whereKey($restaurant->id)->update(['withdrawn_at' => now()]);
 
     $this->get($base)->assertOk();
@@ -143,7 +142,7 @@ test('both branch menus change only on explicit publication', function () {
         $menus[] = "/{$restaurant->slug}/menu/$slug";
     }
 
-    $this->actingAs($user)->post($base, ['name' => 'Street taco'])->assertSessionHasNoErrors();
+    $this->dashboardAs($user, $restaurant)->post($base, ['name' => 'Street taco'])->assertSessionHasNoErrors();
     $product = $restaurant->products()->sole();
     $url = "$base/$product->id";
     $review = fn () => ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')];
@@ -201,7 +200,7 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
     $product = $restaurant->products()->create($draft);
     $url = "/$restaurant->slug/products/$product->id";
     $menu = "/$restaurant->slug/menu/centro";
-    $review = ['reviewed_draft' => $this->actingAs($user)->get($url)->inertiaProps('draftRevision')];
+    $review = ['reviewed_draft' => $this->dashboardAs($user, $restaurant)->get($url)->inertiaProps('draftRevision')];
     $this->post("$url/publish", $review)->assertSessionHasNoErrors();
 
     $newLabel = $field === 'name' ? 'Taco sampler' : 'Specials';
@@ -227,7 +226,7 @@ test('description edits and removals reach both branch menus only after publishi
     $draft = ['name' => 'Taco al pastor', 'price' => '25', 'category_id' => $restaurant->categories()->create(['name' => 'Tacos'])->id];
     $original = 'Pork and pineapple';
     $edited = 'Pork, pineapple, and onion';
-    $this->actingAs($user)->post($base, $draft + ['description' => $original])->assertSessionHasNoErrors();
+    $this->dashboardAs($user, $restaurant)->post($base, $draft + ['description' => $original])->assertSessionHasNoErrors();
     $url = $base.'/'.$restaurant->products()->sole()->id;
     $review = fn () => ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')];
     $previous = $review();
@@ -263,8 +262,9 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
 
     $this->get("/$own->slug/menu/other")->assertNotFound();
     $this->get("/$own->slug/menu/inactive")->assertNotFound();
-    $this->post("/$own->slug/products", ['name' => 'Guest product'])->assertRedirect(route('login'));
-    $this->actingAs($user)->get("/$other->slug/products")->assertForbidden();
+    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    $this->get("/$own->slug/products")->assertRedirect(route('dashboard-sign-in'));
+    $this->dashboardAs($user, $own)->get("/$other->slug/products")->assertForbidden();
     $this->get("/$own->slug/products")->assertInertia(fn (Assert $page) => $page->has('categories', 0)->has('products', 0));
     $this->post("/$own->slug/products/$product->id/publish")->assertNotFound();
     $this->put("/$own->slug/products/$product->id", ['name' => 'Other product', 'save_and_publish' => true, 'reviewed_draft' => $product->draftRevision(), 'return_to' => 'catalog'])->assertNotFound();
@@ -283,7 +283,7 @@ test('save and publish rejects a review after only the :dataset changes without 
     $base = "/$restaurant->slug/products";
     $url = "$base/$product->id";
     $menu = "/$restaurant->slug/menu/centro";
-    $this->actingAs($user)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()])->assertSessionHasNoErrors();
+    $this->dashboardAs($user, $restaurant)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()])->assertSessionHasNoErrors();
     $this->get($base)->assertInertia(fn (Assert $page) => $page
         ->where('products.0.description', 'Pork and pineapple')
         ->where('products.0.category', 'Tacos')
@@ -316,7 +316,7 @@ test('an incomplete combined save keeps its draft and leaves the published versi
     $category = $restaurant->categories()->create(['name' => 'Tacos']);
     $product = $restaurant->products()->create(['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50']);
     $url = "/$restaurant->slug/products/$product->id";
-    $this->actingAs($user)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()]);
+    $this->dashboardAs($user, $restaurant)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()]);
     $this->put($url, ['name' => 'Incomplete brief', 'save_and_publish' => true])->assertSessionHasErrors('reviewed_draft');
     $this->put($url, ['name' => 'Incomplete brief', 'category_id' => null, 'price' => null, 'save_and_publish' => true, 'reviewed_draft' => $product->draftRevision(), 'return_to' => 'catalog'])->assertSessionHasErrors(['category_id', 'price']);
     expect($product->fresh()->name)->toBe('Incomplete brief');
