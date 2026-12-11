@@ -1,14 +1,27 @@
 <?php
 
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DashboardLoginController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Middleware\EnsureOwnerCatalogAccess;
 use App\Http\Middleware\EnsureTeamMembership;
+use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\SetTeamUrlDefaults;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
+
+Route::prefix('dashboard-auth')->name('dashboard-login.')
+    ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
+    ->controller(DashboardLoginController::class)->group(function () {
+        Route::get('/', 'bootstrap')->name('bootstrap');
+        Route::post('password', 'password')->middleware('throttle:dashboard-password')->name('password');
+        Route::post('passkey-challenge', 'passkeyChallenge')->middleware('throttle:dashboard-passkeys')->name('passkey-challenge');
+        Route::post('passkey', 'passkey')->middleware('throttle:dashboard-passkeys')->name('passkey');
+        Route::post('complete', 'complete')->middleware('throttle:dashboard-two-factor')->name('complete');
+    });
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');
 

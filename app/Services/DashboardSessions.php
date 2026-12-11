@@ -22,7 +22,7 @@ use SensitiveParameter;
 use Webauthn\PublicKeyCredential;
 use Webauthn\PublicKeyCredentialRequestOptions;
 
-/** Internal backend only. Cookie, CSRF, throttling and browser integration are not supplied here. */
+/** Authentication and authority only; HTTP transport belongs to the Dashboard login endpoints. */
 class DashboardSessions
 {
     private const IDLE_MINUTES = 30;
@@ -62,7 +62,7 @@ class DashboardSessions
      * The public attempt ID binds the rendered challenge to its protected cookie.
      * Neither the ID nor the pending cookie is an authenticated area session.
      *
-     * @return array{attempt_id: int, credential: string}
+     * @return array{attempt_id: int, credential: string, requires_mfa: bool}
      */
     public function beginPasswordLogin(string $email, #[SensitiveParameter] string $password): array
     {
@@ -83,7 +83,7 @@ class DashboardSessions
         return ['challenge_id' => $challenge->id, 'credential' => $credential, 'options' => $options];
     }
 
-    /** @return array{attempt_id: int, credential: string} */
+    /** @return array{attempt_id: int, credential: string, requires_mfa: bool} */
     public function beginPasskeyLogin(
         int $challengeId,
         #[SensitiveParameter] string $credential,
@@ -114,8 +114,9 @@ class DashboardSessions
         #[SensitiveParameter] string $credential,
         #[SensitiveParameter] ?string $code = null,
         #[SensitiveParameter] ?string $recoveryCode = null,
+        #[SensitiveParameter] ?string $previousSession = null,
     ): string {
-        return DB::transaction(function () use ($attemptId, $credential, $code, $recoveryCode): string {
+        return DB::transaction(function () use ($attemptId, $credential, $code, $recoveryCode, $previousSession): string {
             $query = DashboardLoginAttempt::query()->whereKey($attemptId)->where('credential_hash', hash('sha256', $credential));
             $attempt = (clone $query)->first() ?? throw new AuthorizationException('Restart Dashboard authentication.');
             // Account, sorted restaurants, then attempt. Sample time only after
@@ -129,6 +130,11 @@ class DashboardSessions
             }
             $this->requirePendingLogin($attempt, $user, $this->clock->now());
             $this->secondFactor->verify($user, $code, $recoveryCode);
+            // This session-only lock comes last. Never acquire another account,
+            // restaurant, attempt or passkey lock while replacing the cookie.
+            if ($previousSession !== null) {
+                $this->end($previousSession);
+            }
             $now = $this->clock->now();
             $this->requirePendingLogin($attempt, $user, $now);
             $sessionCredential = $this->issue($user, $versions, $now);
@@ -226,7 +232,7 @@ class DashboardSessions
         });
     }
 
-    /** @return array{attempt_id: int, credential: string} */
+    /** @return array{attempt_id: int, credential: string, requires_mfa: bool} */
     private function createPendingLogin(User $user, ?int $passkeyId, CarbonImmutable $now): array
     {
         $credential = bin2hex(random_bytes(32));
@@ -239,7 +245,7 @@ class DashboardSessions
             'expires_at' => $now->addMinutes(self::PENDING_MFA_MINUTES),
         ]);
 
-        return ['attempt_id' => $attempt->id, 'credential' => $credential];
+        return ['attempt_id' => $attempt->id, 'credential' => $credential, 'requires_mfa' => $user->hasEnabledTwoFactorAuthentication()];
     }
 
     private function requirePasskeyChallenge(DashboardPasskeyChallenge $challenge, User $user, CarbonImmutable $now): void

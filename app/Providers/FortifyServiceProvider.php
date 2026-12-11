@@ -4,11 +4,14 @@ namespace App\Providers;
 
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
+use App\Enums\DashboardCookie;
+use App\Http\DashboardCookies;
 use App\Http\Responses\LoginResponse;
 use App\Http\Responses\PasskeyLoginResponse;
 use App\Http\Responses\RegisterResponse;
 use App\Http\Responses\TwoFactorLoginResponse;
 use App\Http\Responses\VerifyEmailResponse;
+use App\Models\DashboardLoginAttempt;
 use App\Models\TeamInvitation;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -115,6 +118,22 @@ class FortifyServiceProvider extends ServiceProvider
             return Limit::perMinute(10)->by(
                 ($credentialId ?: $request->session()->getId()).'|'.$request->ip(),
             );
+        });
+
+        // Inherit the starter kit's current budgets, with area-specific keys.
+        // Wider abuse tuning is separate from this transport integration.
+        RateLimiter::for('dashboard-password', function (Request $request) {
+            $email = $request->input('email');
+
+            return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
+        });
+        RateLimiter::for('dashboard-passkeys', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+        RateLimiter::for('dashboard-two-factor', function (Request $request) {
+            $credential = $this->app->make(DashboardCookies::class)->credential($request, DashboardCookie::PendingLogin);
+            $userId = $credential === null ? null : DashboardLoginAttempt::query()
+                ->where('credential_hash', hash('sha256', $credential))->value('user_id');
+
+            return Limit::perMinute(5)->by($userId === null ? 'unknown|'.$request->ip() : 'actor|'.$userId);
         });
     }
 
