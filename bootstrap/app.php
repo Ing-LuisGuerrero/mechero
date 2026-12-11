@@ -28,6 +28,8 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['code', 'recovery_code']);
+
         $exceptions->render(function (ValidationException $exception, Request $request): void {
             if ($request->routeIs('login.store')) {
                 $exception->redirectTo(route('login', $request->only('invitation')));

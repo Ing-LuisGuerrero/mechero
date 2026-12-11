@@ -14,8 +14,6 @@ use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 use Laravel\Passkeys\Actions\GenerateVerificationOptions;
 use Laravel\Passkeys\Actions\VerifyPasskey;
 use Laravel\Passkeys\Passkeys;
@@ -36,7 +34,7 @@ class DashboardSessions
     public function __construct(
         private DatabaseClock $clock,
         private EffectivePermissions $permissions,
-        private TwoFactorAuthenticationProvider $twoFactor,
+        private AccountSecondFactor $secondFactor,
         private GenerateVerificationOptions $passkeyOptions,
         private VerifyPasskey $verifyPasskey,
     ) {}
@@ -54,7 +52,7 @@ class DashboardSessions
     ): string {
         return DB::transaction(function () use ($email, $password, $code, $recoveryCode): string {
             $user = $this->requirePassword($email, $password);
-            $this->requireSecondFactor($user, $code, $recoveryCode);
+            $this->secondFactor->verify($user, $code, $recoveryCode);
 
             return $this->issue($user, $this->employmentVersions($user), $this->clock->now());
         });
@@ -130,7 +128,7 @@ class DashboardSessions
                 throw new AuthorizationException('Restart Dashboard authentication.');
             }
             $this->requirePendingLogin($attempt, $user, $this->clock->now());
-            $this->requireSecondFactor($user, $code, $recoveryCode);
+            $this->secondFactor->verify($user, $code, $recoveryCode);
             $now = $this->clock->now();
             $this->requirePendingLogin($attempt, $user, $now);
             $sessionCredential = $this->issue($user, $versions, $now);
@@ -245,20 +243,6 @@ class DashboardSessions
         }
 
         return $user;
-    }
-
-    private function requireSecondFactor(User $user, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $recoveryCode): void
-    {
-        if (! $user->hasEnabledTwoFactorAuthentication()) {
-            return;
-        }
-        $recovery = $recoveryCode === null ? null : collect($user->recoveryCodes())
-            ->first(fn (string $stored) => hash_equals($stored, $recoveryCode));
-        if ($recovery !== null) {
-            $user->replaceRecoveryCode($recovery);
-        } elseif ($code === null || ! $this->twoFactor->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)) {
-            throw new AuthorizationException('Fresh account authentication is required.');
-        }
     }
 
     /** @return array<int, int> */

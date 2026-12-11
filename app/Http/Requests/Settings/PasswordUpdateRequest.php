@@ -18,8 +18,11 @@ class PasswordUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'current_password' => $this->currentPasswordRules(),
+            // Credential verification belongs inside the account transaction.
+            'current_password' => ['required', 'string'],
             'password' => $this->passwordRules(),
+            'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/', 'prohibits:recovery_code'],
+            'recovery_code' => ['nullable', 'string', 'max:255', 'prohibits:code'],
         ];
     }
 }

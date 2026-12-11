@@ -4,6 +4,7 @@ namespace App\Actions\Fortify;
 
 use App\Concerns\PasswordValidationRules;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
 
@@ -22,8 +23,13 @@ class ResetUserPassword implements ResetsUserPasswords
             'password' => $this->passwordRules(),
         ])->validate();
 
-        $user->forceFill([
-            'password' => $input['password'],
-        ])->save();
+        DB::transaction(function () use ($user, $input): void {
+            $current = User::query()->lockForUpdate()->findOrFail($user->id);
+            $current->forceFill([
+                'password' => $input['password'],
+                'employee_session_version' => $current->employee_session_version + 1,
+            ])->save();
+            $user->setRawAttributes($current->getAttributes(), sync: true);
+        });
     }
 }

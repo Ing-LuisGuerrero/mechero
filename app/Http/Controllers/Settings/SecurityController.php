@@ -2,11 +2,15 @@
 
 namespace App\Http\Controllers\Settings;
 
+use App\Actions\Fortify\ChangeAccountPassword;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\PasswordUpdateRequest;
 use App\Http\Requests\Settings\TwoFactorAuthenticationRequest;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Laravel\Fortify\Features;
@@ -20,6 +24,7 @@ class SecurityController extends Controller
     {
         $props = [
             'canManageTwoFactor' => Features::canManageTwoFactorAuthentication(),
+            'twoFactorEnabled' => $request->user()->hasEnabledTwoFactorAuthentication(),
             'canManagePasskeys' => Features::canManagePasskeys(),
             'passkeys' => Features::canManagePasskeys()
                 ? $request->user()
@@ -43,7 +48,6 @@ class SecurityController extends Controller
         if (Features::canManageTwoFactorAuthentication()) {
             $request->ensureStateIsValid();
 
-            $props['twoFactorEnabled'] = $request->user()->hasEnabledTwoFactorAuthentication();
             $props['requiresConfirmation'] = Features::optionEnabled(Features::twoFactorAuthentication(), 'confirm');
         }
 
@@ -53,11 +57,18 @@ class SecurityController extends Controller
     /**
      * Update the user's password.
      */
-    public function update(PasswordUpdateRequest $request): RedirectResponse
+    public function update(PasswordUpdateRequest $request, ChangeAccountPassword $changePassword): RedirectResponse
     {
-        $request->user()->update([
-            'password' => $request->password,
-        ]);
+        try {
+            $changePassword->handle(
+                $request->user(), $request->validated('current_password'), $request->validated('password'),
+                $request->validated('code'), $request->validated('recovery_code'),
+            );
+        } catch (AuthenticationException) {
+            throw ValidationException::withMessages(['current_password' => __('The current password is incorrect.')]);
+        } catch (AuthorizationException) {
+            throw ValidationException::withMessages(['code' => __('Enter a valid authenticator or unused recovery code.')]);
+        }
 
         return back();
     }

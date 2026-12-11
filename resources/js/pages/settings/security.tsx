@@ -1,9 +1,10 @@
 import { Form, Head } from '@inertiajs/react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import SecurityController from '@/actions/App/Http/Controllers/Settings/SecurityController';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import SaveButton from '@/components/save-button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { edit } from '@/routes/security';
 import type { Props as ManagePasskeysProps } from '@/components/manage-passkeys';
@@ -20,6 +21,7 @@ type Props = {
 export default function Security(props: Props) {
     const passwordInput = useRef<HTMLInputElement>(null);
     const currentPasswordInput = useRef<HTMLInputElement>(null);
+    const [recovery, setRecovery] = useState(false);
 
     return (
         <>
@@ -41,6 +43,10 @@ export default function Security(props: Props) {
                     <h2 id="password-heading" className="text-base font-medium">
                         Update password
                     </h2>
+                    <p className="text-sm text-muted-foreground">
+                        Updating your password signs you out of all employee
+                        sessions on every device. Your account stays signed in.
+                    </p>
 
                     <Form
                         {...SecurityController.update.form()}
@@ -51,6 +57,8 @@ export default function Security(props: Props) {
                             'password',
                             'password_confirmation',
                             'current_password',
+                            'code',
+                            'recovery_code',
                         ]}
                         resetOnSuccess
                         setDefaultsOnSuccess
@@ -65,7 +73,13 @@ export default function Security(props: Props) {
                         }}
                         className="space-y-6"
                     >
-                        {({ errors, processing, wasSuccessful, isDirty }) => (
+                        {({
+                            errors,
+                            processing,
+                            wasSuccessful,
+                            isDirty,
+                            clearErrors,
+                        }) => (
                             <>
                                 <div className="grid gap-2">
                                     <Label htmlFor="current_password">
@@ -147,6 +161,72 @@ export default function Security(props: Props) {
                                         message={errors.password_confirmation}
                                     />
                                 </div>
+
+                                {props.twoFactorEnabled && (
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="password-factor">
+                                            {recovery
+                                                ? 'Recovery code'
+                                                : 'Authenticator code'}
+                                        </Label>
+                                        <Input
+                                            key={
+                                                recovery
+                                                    ? 'recovery'
+                                                    : 'authenticator'
+                                            }
+                                            id="password-factor"
+                                            name={
+                                                recovery
+                                                    ? 'recovery_code'
+                                                    : 'code'
+                                            }
+                                            autoComplete={
+                                                recovery
+                                                    ? 'off'
+                                                    : 'one-time-code'
+                                            }
+                                            inputMode={
+                                                recovery ? 'text' : 'numeric'
+                                            }
+                                            autoCapitalize="none"
+                                            spellCheck={false}
+                                            readOnly={processing}
+                                            required
+                                            aria-invalid={
+                                                !!(
+                                                    errors.code ||
+                                                    errors.recovery_code
+                                                )
+                                            }
+                                            aria-describedby="password-factor-error"
+                                        />
+                                        <InputError
+                                            id="password-factor-error"
+                                            role="alert"
+                                            message={
+                                                errors.code ||
+                                                errors.recovery_code
+                                            }
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={processing}
+                                            className="justify-self-start rounded-sm text-sm underline underline-offset-4 focus-visible:outline-ring disabled:opacity-50"
+                                            onClick={() => {
+                                                clearErrors(
+                                                    'code',
+                                                    'recovery_code',
+                                                );
+                                                setRecovery(!recovery);
+                                            }}
+                                        >
+                                            {recovery
+                                                ? 'Use an authenticator code'
+                                                : 'Use a recovery code'}
+                                        </button>
+                                    </div>
+                                )}
 
                                 <div className="flex flex-wrap items-center gap-3 border-t pt-4">
                                     <SaveButton
