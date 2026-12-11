@@ -2,9 +2,15 @@
 
 namespace App\Providers;
 
+use App\Http\DashboardCookies;
 use App\Models\Team;
+use App\Models\User;
+use App\Services\DashboardSessions;
 use App\Tenancy\RestaurantContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -27,6 +33,19 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Route::model('current_team', Team::class);
+
+        Auth::viaRequest('dashboard', function (Request $request): ?User {
+            $credential = app(DashboardCookies::class)->credential($request);
+            if ($credential === null) {
+                return null;
+            }
+
+            try {
+                return app(DashboardSessions::class)->authenticatedUser($credential);
+            } catch (AuthorizationException) {
+                return null;
+            }
+        });
 
         $this->configureDefaults();
     }

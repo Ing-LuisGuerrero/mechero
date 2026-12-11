@@ -139,6 +139,23 @@ class DashboardSessions
     }
 
     /**
+     * Resolve identity for Laravel's request guard, without renewing activity.
+     * This snapshot grants no restaurant/action authority: protected work must
+     * still use withAccess and enforce its own action permissions there.
+     */
+    public function authenticatedUser(#[SensitiveParameter] string $credential): User
+    {
+        return DB::transaction(function () use ($credential): User {
+            $session = $this->findSession($credential);
+            $user = User::query()->sharedLock()->findOrFail($session->user_id);
+            $session = DashboardSession::query()->sharedLock()->findOrFail($session->id);
+            $this->requireValid($session, $user, $this->clock->now());
+
+            return $user;
+        });
+    }
+
+    /**
      * Hold current session and restaurant authority through the protected work.
      * The callback must enforce the action's own permissions and target rules.
      * Reads never count as activity. Choose write mode before taking any lock.

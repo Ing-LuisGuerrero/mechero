@@ -42,6 +42,11 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+        'dashboard' => [
+            'driver' => 'dashboard',
+            'provider' => 'users',
+            'allow_insecure_cookies' => env('DASHBOARD_ALLOW_INSECURE_COOKIES', false),
+        ],
     ],
 
     /*
