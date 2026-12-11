@@ -10,14 +10,15 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * @property int $id
  * @property int $user_id
+ * @property int|null $passkey_id
  * @property string $credential_hash
  * @property string $security_fingerprint
  * @property CarbonImmutable $primary_verified_at
  * @property CarbonImmutable $expires_at
  * @property CarbonImmutable|null $completed_at
  */
-#[Fillable(['user_id', 'credential_hash', 'security_fingerprint', 'primary_verified_at', 'expires_at', 'completed_at'])]
-#[Hidden(['credential_hash', 'security_fingerprint'])]
+#[Fillable(['user_id', 'passkey_id', 'credential_hash', 'security_fingerprint', 'primary_verified_at', 'expires_at', 'completed_at'])]
+#[Hidden(['passkey_id', 'credential_hash', 'security_fingerprint'])]
 class DashboardLoginAttempt extends Model
 {
     public $timestamps = false;
@@ -27,6 +28,7 @@ class DashboardLoginAttempt extends Model
     protected function casts(): array
     {
         return [
+            'passkey_id' => 'integer',
             'primary_verified_at' => 'immutable_datetime',
             'expires_at' => 'immutable_datetime',
             'completed_at' => 'immutable_datetime',
