@@ -172,6 +172,115 @@ it('still counts the active owner when the last other administrator role is remo
     $this->assertDatabaseCount('role_assignments', 0);
 });
 
+it('finds Service access for PIN preparation when the covered branch is not active', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->north->update(['is_active' => false]);
+
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse()
+        ->and($this->north->fresh()->is_active)->toBeFalsy()
+        ->and($role->fresh()->grants)->toBe($role->grants);
+    $this->assertDatabaseCount('role_assignments', 1);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('finds Service access for PIN preparation through an all-branches role only when a non-closed branch exists', function () {
+    $this->restaurant->branches()->delete();
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
+
+    $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future', 'is_active' => false]);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue();
+    DB::table('branches')->where('id', $future->id)->update(['permanently_closed_at' => now()]);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
+        ->and($role->fresh()->grants)->toBe(['service:access' => ['scope' => 'all_branches', 'branch_ids' => []]]);
+});
+
+it('does not find Service access for PIN preparation through terminal permissions on another branch', function () {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $terminal = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $terminal);
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
+
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue();
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $south);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
+        ->and($north->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id]);
+});
+
+it('finds Service access for PIN preparation when at least one covered branch is not permanently closed', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    $this->south->update(['is_active' => false]);
+
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue()
+        ->and($role->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id, $this->south->id]);
+});
+
+it('does not find Service access for PIN preparation when employment is inactive or terminated', function (EmploymentStatus $status) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['status' => $status->value]);
+
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
+    $this->assertDatabaseCount('role_assignments', 1);
+})->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
+
+it('does not find Service access for PIN preparation when the employee has no Service permission', function (?Template $template) {
+    if ($template !== null) {
+        $role = ($this->createRole)($template, $template === Template::EmployeeAdministrator ? Scope::Restaurant : Scope::AllBranches);
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
+})->with([null, Template::TerminalAdministrator, Template::EmployeeAdministrator]);
+
+it('does not find Service access for PIN preparation after withdrawal even when the restaurant model is stale', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue();
+    DB::table('teams')->where('id', $this->restaurant->id)->update(['withdrawn_at' => now()]);
+
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
+        ->and($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse()
+        ->and($this->north->fresh()->is_active)->toBeTruthy();
+    $this->assertDatabaseCount('role_assignments', 1);
+});
+
+it('does not borrow Service access for PIN preparation from the preferred restaurant', function () {
+    $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
+    $other->branches()->create(['name' => 'Other branch', 'slug' => 'other', 'is_active' => false]);
+    $this->employee->switchTeam($other);
+
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
+        ->and($this->permissions->hasServiceAccessForPinPreparation($other, $this->employee))->toBeTrue()
+        ->and($this->permissions->hasServiceAccessForPinPreparation($other, $this->owner))->toBeFalse();
+});
+
+it('does not find Service access for PIN preparation when the restaurant is personal, deleted or nonexistent', function (string $context) {
+    if ($context === 'personal') {
+        DB::table('teams')->where('id', $this->restaurant->id)->update(['is_personal' => true]);
+    } elseif ($context === 'deleted') {
+        $this->restaurant->delete();
+    } else {
+        $this->restaurant->id = Team::max('id') + 1;
+    }
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse();
+})->with(['personal', 'deleted', 'nonexistent']);
+
+it('finds Service access for owner PIN preparation only when a non-closed branch exists', function () {
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeTrue();
+    DB::table('branches')->where('restaurant_id', $this->restaurant->id)->update(['permanently_closed_at' => now()]);
+    expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse();
+    $this->assertDatabaseCount('role_assignments', 0);
+});
+
 test('service north and terminal south compose without exchanging permissions or scopes', function () {
     $service = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $terminals = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);

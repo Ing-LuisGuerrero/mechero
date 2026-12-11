@@ -13,7 +13,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
-/** Grant evaluation and administrative staffing only. Session, device and establishment availability checks remain separate. */
+/** Evaluates grants, PIN preparation eligibility and administrative staffing, not authenticated area entry. */
 class EffectivePermissions
 {
     public function has(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch = null): bool
@@ -55,6 +55,28 @@ class EffectivePermissions
     {
         return $restaurant->memberships()->where('user_id', $user->id)
             ->where('status', EmploymentStatus::Active)->first();
+    }
+
+    /**
+     * Checks grant-based eligibility only; PIN setup still requires account confirmation and configured MFA.
+     * A branch need not be active for preparation. This does not authorize Service entry or change a PIN.
+     */
+    public function hasServiceAccessForPinPreparation(Team $restaurant, User $user): bool
+    {
+        return DB::transaction(function () use ($restaurant, $user) {
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->find($restaurant->id);
+            if ($restaurant === null || $restaurant->withdrawn_at !== null || $this->activeEmployment($restaurant, $user) === null) {
+                return false;
+            }
+
+            foreach ($restaurant->branches()->whereNull('permanently_closed_at')->get() as $branch) {
+                if ($this->has($restaurant, $user, AccessPermission::AccessService, $branch)) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
     }
 
     /**
