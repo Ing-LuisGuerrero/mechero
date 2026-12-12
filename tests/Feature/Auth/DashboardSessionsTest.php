@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\DashboardSession;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -254,7 +253,7 @@ describe('restaurant entry revocation', function () {
     beforeEach(function () {
         $this->employee = User::factory()->make();
         $this->employee->save();
-        $this->restaurant->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+        $this->restaurant->memberships()->create(['user_id' => $this->employee->id]);
         $this->roles = app(RoleAdministration::class);
         $this->createRole = function (RoleTemplate $template): RoleSnapshot {
             $scope = $template === RoleTemplate::EmployeeAdministrator ? PermissionScope::Restaurant : PermissionScope::AllBranches;
@@ -314,7 +313,7 @@ describe('restaurant entry revocation', function () {
         $newEmployee = User::factory()->make();
         $newEmployee->save();
         $credential = $this->sessions->authenticateWithPassword($newEmployee->email, 'password');
-        $this->restaurant->memberships()->create(['user_id' => $newEmployee->id, 'role' => TeamRole::Member]);
+        $this->restaurant->memberships()->create(['user_id' => $newEmployee->id]);
         $this->roles->assign($this->restaurant, $this->owner, $newEmployee, $this->terminalRole);
         expect(($this->useDashboard)($credential))->toBe([$newEmployee->id, $this->restaurant->id]);
 

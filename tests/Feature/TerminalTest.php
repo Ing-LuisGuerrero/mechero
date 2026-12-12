@@ -5,7 +5,6 @@ use App\Data\RoleDefinition;
 use App\Enums\AccessPermission;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\RoleSnapshot;
 use App\Models\ServiceTerminal;
 use App\Models\User;
@@ -34,7 +33,7 @@ beforeEach(function () {
     $this->url = route('terminals.index', [$this->restaurant, $this->north->id]);
     $this->target = $this->url.'/'.$this->device->id;
     $this->employee = User::factory()->create();
-    $this->restaurant->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+    $this->restaurant->memberships()->create(['user_id' => $this->employee->id]);
     $this->roles = app(RoleAdministration::class);
     $this->grant = function (AccessPermission $permission) {
         $definition = new RoleDefinition($this->restaurant->id, 'Terminal', RoleTemplate::TerminalAdministrator, PermissionScope::NamedBranches, [$this->north->id]);

@@ -1,10 +1,8 @@
 <?php
 
-use App\Enums\TeamRole;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\EnsureTeamMembership;
 use App\Models\Team;
-use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Tenancy\MissingRestaurantContext;
 use App\Tenancy\RestaurantContext;
@@ -28,7 +26,7 @@ test('the dashboard establishes the route restaurant without changing the saved 
     $user = User::factory()->create();
     $saved = $user->currentTeam;
     $restaurant = Team::factory()->create(['owner_id' => $user->id]);
-    $restaurant->members()->attach($user, ['role' => TeamRole::Member]);
+    $restaurant->members()->attach($user);
 
     $this->dashboardAs($user, $restaurant)->get(route('dashboard', ['current_team' => $restaurant]))
         ->assertOk()->assertInertia(fn (Assert $page) => $page->where('currentTeam.id', $restaurant->id));
@@ -46,7 +44,7 @@ test('a rename from the first tab respects its target and current access after s
     $user = User::factory()->create();
     $second = $user->currentTeam;
     $first = Team::factory()->create(['owner_id' => $user->id, 'name' => 'First Restaurant']);
-    $first->members()->attach($user, ['role' => TeamRole::Owner]);
+    $first->members()->attach($user);
     $user->switchTeam($first);
 
     $settings = $this->actingAs($user)->get(route('teams.edit', $first))->assertOk();
@@ -113,7 +111,7 @@ test('the account page only exposes a preferred restaurant while membership is a
     $user = User::factory()->create();
     $personal = $user->currentTeam;
     $preferred = Team::factory()->create();
-    $preferred->members()->attach($user, ['role' => TeamRole::Member]);
+    $preferred->members()->attach($user);
     $user->switchTeam($preferred);
 
     if ($revoked) {
@@ -140,10 +138,9 @@ test('the account page only exposes a preferred restaurant while membership is a
 it('keeps employee records and invitations out of account settings even for owners', function () {
     $owner = User::factory()->create();
     $restaurant = Team::factory()->create(['owner_id' => $owner->id]);
-    $restaurant->members()->attach($owner, ['role' => TeamRole::Owner]);
+    $restaurant->members()->attach($owner);
     $employee = User::factory()->create();
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
-    $invitation = TeamInvitation::factory()->for($restaurant)->create(['email' => $employee->email]);
+    $restaurant->members()->attach($employee);
 
     $url = route('teams.edit', $restaurant);
     $this->actingAs($owner)->get($url)->assertInertia(fn (Assert $page) => $page
@@ -152,10 +149,11 @@ it('keeps employee records and invitations out of account settings even for owne
     $this->patch("$url/members/$employee->id", ['role' => 'admin'])->assertNotFound();
     $this->delete("$url/members/$employee->id")->assertNotFound();
     $this->post("$url/invitations")->assertNotFound();
-    $this->delete("$url/invitations/$invitation->code")->assertNotFound();
+    $this->delete("$url/invitations/unknown")->assertNotFound();
     $this->actingAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->missing('pendingInvitations'));
-    $this->post("/invitations/$invitation->code/accept")->assertNotFound();
-    $this->delete("/invitations/$invitation->code")->assertNotFound();
-    expect($employee->teamMemberships()->where('team_id', $restaurant->id)->sole()->role)->toBe(TeamRole::Member);
-    $this->assertModelExists($invitation);
+    $this->post('/invitations/unknown/accept')->assertNotFound();
+    $this->delete('/invitations/unknown')->assertNotFound();
+    expect($employee->belongsToTeam($restaurant))->toBeTrue();
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('employee_invitations', 0);
 });

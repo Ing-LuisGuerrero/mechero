@@ -2,7 +2,6 @@
 
 namespace Database\Factories;
 
-use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -49,9 +48,7 @@ class UserFactory extends Factory
                 'name' => $user->name."'s Team",
             ]);
 
-            $team->members()->attach($user, [
-                'role' => TeamRole::Owner->value,
-            ]);
+            $team->members()->attach($user);
 
             $user->switchTeam($team);
         });

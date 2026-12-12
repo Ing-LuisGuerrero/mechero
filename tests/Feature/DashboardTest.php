@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\DashboardSession;
 use App\Models\RoleSnapshot;
 use App\Models\User;
@@ -37,7 +36,7 @@ it('lists only current Dashboard destinations and denies a restored grant until 
     $owner = User::factory()->create();
     $employee = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Admin]);
+    $restaurant->members()->attach($employee);
     $this->actingAs($owner)->dashboardAs($employee, $restaurant);
     $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
         ->component('auth/restaurants')->where('restaurants', [])->missing('auth')->missing('teams')->missing('currentTeam'));
@@ -62,7 +61,7 @@ it('refreshes Dashboard after delegation or action loss but preserves a form whi
     $owner = User::factory()->create();
     $employee = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $restaurant->members()->attach($employee);
     $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro']);
     $roles = app(RoleAdministration::class);
     $assigned = [];
@@ -96,7 +95,7 @@ it('shows only the directory granted to the Dashboard actor even when the accoun
     $owner = User::factory()->create();
     $employee = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $restaurant->members()->attach($employee);
     $other = app(CreateTeam::class)->handle($owner, 'Elsewhere');
     $grant = ['scope' => 'restaurant', 'branch_ids' => []];
     $role = RoleSnapshot::create([
@@ -122,7 +121,7 @@ it('denies both directories after losing employee administration while retaining
     $owner = User::factory()->create();
     $employee = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Admin]);
+    $restaurant->members()->attach($employee);
     $roles = app(RoleAdministration::class);
     foreach ([RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator] as $template) {
         $scope = $template === RoleTemplate::TerminalAdministrator ? PermissionScope::AllBranches : PermissionScope::Restaurant;

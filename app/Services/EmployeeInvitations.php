@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Models\EmployeeInvitation;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -179,7 +178,6 @@ class EmployeeInvitations
                     }
                     $employment->dashboard_entry_version++;
                 }
-                $employment->role = TeamRole::Member;
                 $employment->status = EmploymentStatus::Active;
                 $employment->save();
                 DB::table('role_assignments')->insert(['restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $invitation->role_snapshot_id]);

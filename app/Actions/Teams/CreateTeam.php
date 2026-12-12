@@ -3,7 +3,6 @@
 namespace App\Actions\Teams;
 
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +23,6 @@ class CreateTeam
 
             $team->memberships()->create([
                 'user_id' => $user->id,
-                'role' => TeamRole::Owner,
                 'status' => EmploymentStatus::Active,
             ]);
 

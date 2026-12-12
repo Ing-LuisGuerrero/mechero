@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -19,7 +18,7 @@ test('signed-in users visiting login reach the restaurant selector after their p
     $user = User::factory()->create();
     $accessible = $user->currentTeam;
     $revoked = Team::factory()->create();
-    $revoked->members()->attach($user, ['role' => TeamRole::Member]);
+    $revoked->members()->attach($user);
     $user->switchTeam($revoked);
     $revoked->members()->detach($user);
 

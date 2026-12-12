@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\RoleSnapshot;
 use App\Models\User;
 use App\Services\RoleAdministration;
@@ -58,7 +57,7 @@ it('rejects invalid templates, names and scopes before issuing a review', functi
 it('does not let an employee administrator or a withdrawn restaurant create roles', function () {
     $ticket = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
     $admin = User::factory()->create();
-    $this->restaurant->members()->attach($admin, ['role' => TeamRole::Admin]);
+    $this->restaurant->members()->attach($admin);
     $definition = new RoleDefinition($this->restaurant->id, 'Personnel', RoleTemplate::EmployeeAdministrator, PermissionScope::Restaurant);
     $roles = app(RoleAdministration::class);
     $role = $roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());

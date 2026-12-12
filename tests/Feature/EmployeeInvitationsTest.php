@@ -6,7 +6,6 @@ use App\Enums\AccessPermission as Permission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
-use App\Enums\TeamRole;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
 use App\Models\RoleSnapshot;
@@ -56,7 +55,7 @@ beforeEach(function () {
     $this->admin = function (Permission $action, array $ids) {
         $actor = User::factory()->make();
         $actor->save();
-        $this->restaurant->memberships()->create(['user_id' => $actor->id, 'role' => TeamRole::Member]);
+        $this->restaurant->memberships()->create(['user_id' => $actor->id]);
         $role = RoleSnapshot::query()->create([
             'restaurant_id' => $this->restaurant->id, 'name' => $action->value, 'template' => Template::EmployeeAdministrator,
             'grants' => array_intersect_key($this->personnel->grants, array_flip([Permission::AccessDashboard->value, $action->value])),
@@ -76,7 +75,7 @@ beforeEach(function () {
 
 describe('reactivation', function () {
     beforeEach(function () {
-        $this->member = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]);
+        $this->member = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id]);
         $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->all);
         $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->personnel);
         ($this->delegate)($this->recipient, [$this->all->id]);
@@ -262,7 +261,7 @@ it('sends only the employee name and outcome once to the current verified owner'
     $revision = ($this->review)($id)['revision'];
     $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, $accept);
     $newOwner = User::factory()->create();
-    $this->restaurant->memberships()->create(['user_id' => $newOwner->id, 'role' => TeamRole::Member]);
+    $this->restaurant->memberships()->create(['user_id' => $newOwner->id]);
     $this->restaurant->update(['owner_id' => $newOwner->id]);
     $this->artisan('employees:deliver')->assertSuccessful();
     $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, $accept);
@@ -278,7 +277,7 @@ it('suppresses undeliverable invitations without changing their stored state', f
         'expired' => $this->time = $this->time->addDays(3),
         'cancelled' => $this->invitations->cancel($this->restaurant, $this->owner, $id, 1),
         'closed branch' => DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]),
-        'employed' => $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]),
+        'employed' => $this->restaurant->memberships()->create(['user_id' => $this->recipient->id]),
         'lost authority' => $this->restaurant->memberships()->update(['status' => 'inactive']),
     };
     $before = EmployeeInvitation::find($id)->status;
@@ -432,7 +431,6 @@ it('shows only delegated choices to an inviter without revealing the invitation 
     $this->post($url, $data)->assertRedirect($url)->assertSessionHasNoErrors();
     $this->delete("$url/$id", ['revision' => 1])->assertForbidden();
     $this->assertDatabaseCount('employee_invitations', 2);
-    $this->assertDatabaseCount('team_invitations', 0);
 });
 
 it('keeps invitation viewing independent from issuing, resending and cancelling in Dashboard', function () {
@@ -604,7 +602,7 @@ it('never revives an offer after the authorizer loses authority or the restauran
 })->with(['withdrawal', 'employment', 'role']);
 
 it('blocks active and inactive employment and returns a terminated employee with only the new role', function () {
-    $membership = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]);
+    $membership = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id]);
     $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->personnel);
     ($this->delegate)($this->recipient, [$this->all->id]);
     expect($this->issue)->toThrow(DomainException::class);

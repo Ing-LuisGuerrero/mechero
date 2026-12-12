@@ -1,7 +1,6 @@
 <?php
 
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
@@ -75,7 +74,7 @@ test('the team edit page can be rendered', function () {
     $user = User::factory()->create();
     $team = Team::factory()->create();
 
-    $team->members()->attach($user, ['role' => TeamRole::Owner->value]);
+    $team->members()->attach($user);
 
     $response = $this
         ->actingAs($user)
@@ -93,7 +92,7 @@ test('teams can be updated by owners', function () {
     $user = User::factory()->create();
     $team = Team::factory()->create(['owner_id' => $user->id, 'name' => 'Original Name']);
 
-    $team->members()->attach($user, ['role' => TeamRole::Owner->value]);
+    $team->members()->attach($user);
 
     $response = $this
         ->actingAs($user)
@@ -112,10 +111,9 @@ test('teams can be updated by owners', function () {
 test('teams cannot be updated by members', function () {
     $owner = User::factory()->create();
     $member = User::factory()->create();
-    $team = Team::factory()->create();
+    $team = Team::factory()->create(['owner_id' => $owner->id]);
 
-    $team->members()->attach($owner, ['role' => TeamRole::Owner->value]);
-    $team->members()->attach($member, ['role' => TeamRole::Member->value]);
+    $team->members()->attach([$owner->id, $member->id]);
 
     $response = $this
         ->actingAs($member)
@@ -129,10 +127,9 @@ test('teams cannot be updated by members', function () {
 it('requires a reviewed departure and current password instead of deleting a membership', function () {
     $owner = User::factory()->create();
     $member = User::factory()->create();
-    $team = Team::factory()->create();
+    $team = Team::factory()->create(['owner_id' => $owner->id]);
 
-    $team->members()->attach($owner, ['role' => TeamRole::Owner->value]);
-    $team->members()->attach($member, ['role' => TeamRole::Member->value]);
+    $team->members()->attach([$owner->id, $member->id]);
 
     $url = route('teams.leave', $team);
     $this->actingAs($member)->delete($url)->assertSessionHasErrors(['password', 'confirmed', 'revision']);
@@ -152,15 +149,14 @@ test('leaving current team switches to alphabetically first remaining team', fun
     $owner = User::factory()->create();
     $member = User::factory()->create(['name' => 'Mike']);
 
-    $zuluTeam = Team::factory()->create(['name' => 'Zulu Team']);
-    $zuluTeam->members()->attach($owner, ['role' => TeamRole::Owner->value]);
-    $zuluTeam->members()->attach($member, ['role' => TeamRole::Member->value]);
+    $zuluTeam = Team::factory()->create(['name' => 'Zulu Team', 'owner_id' => $owner->id]);
+    $zuluTeam->members()->attach([$owner->id, $member->id]);
 
     $alphaTeam = Team::factory()->create(['name' => 'Alpha Team']);
-    $alphaTeam->members()->attach($member, ['role' => TeamRole::Member->value]);
+    $alphaTeam->members()->attach($member);
 
     $betaTeam = Team::factory()->create(['name' => 'Beta Team']);
-    $betaTeam->members()->attach($member, ['role' => TeamRole::Member->value]);
+    $betaTeam->members()->attach($member);
 
     $member->update(['current_team_id' => $zuluTeam->id]);
 
@@ -188,10 +184,10 @@ test('personal teams cannot be left', function () {
     expect($user->fresh()->belongsToTeam($personalTeam))->toBeTrue();
 });
 
-it('protects the current owner from departure even with a Member label', function () {
+it('prevents the current owner from leaving without any assigned roles', function () {
     $owner = User::factory()->create();
     $team = Team::factory()->create(['owner_id' => $owner->id]);
-    $team->members()->attach($owner, ['role' => TeamRole::Member]);
+    $team->members()->attach($owner);
 
     expect($owner->ownsTeam($team))->toBeTrue()
         ->and($owner->ownedTeams->contains($team))->toBeTrue()
@@ -202,12 +198,12 @@ it('protects the current owner from departure even with a Member label', functio
     expect($owner->fresh()->belongsToTeam($team))->toBeTrue();
 });
 
-it('lets a non-owner with an Owner label leave an :dataset employment after confirmation', function (EmploymentStatus $status) {
+it('lets an :dataset employee leave after confirmation without changing restaurant ownership', function (EmploymentStatus $status) {
     $owner = User::factory()->create();
     $employee = User::factory()->create();
     $team = Team::factory()->create(['owner_id' => $owner->id]);
-    $team->members()->attach($owner, ['role' => TeamRole::Member]);
-    $team->members()->attach($employee, ['role' => TeamRole::Owner, 'status' => $status]);
+    $team->members()->attach($owner);
+    $team->members()->attach($employee, ['status' => $status]);
 
     expect($employee->ownsTeam($team))->toBeFalse()
         ->and($employee->ownedTeams->contains($team))->toBeFalse()
@@ -237,7 +233,7 @@ test('users can switch teams', function () {
     $user = User::factory()->create();
     $team = Team::factory()->create();
 
-    $team->members()->attach($user, ['role' => TeamRole::Member->value]);
+    $team->members()->attach($user);
 
     $response = $this
         ->actingAs($user)

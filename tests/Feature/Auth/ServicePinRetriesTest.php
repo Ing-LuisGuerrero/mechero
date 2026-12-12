@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\RoleAdministration;
@@ -26,7 +25,7 @@ beforeEach(function () {
     $this->second = $this->restaurant->branches()->create(['name' => 'Two', 'slug' => 'two', 'is_active' => true]);
     $this->foreign = $this->other->branches()->create(['name' => 'Three', 'slug' => 'three', 'is_active' => true]);
     $this->employee = User::factory()->create();
-    $this->restaurant->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+    $this->restaurant->memberships()->create(['user_id' => $this->employee->id]);
     $this->roles = app(RoleAdministration::class);
     $definition = new RoleDefinition($this->restaurant->id, 'Service', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []);
     $this->role = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());

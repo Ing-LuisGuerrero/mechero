@@ -26,7 +26,6 @@ use LogicException;
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
  * @property-read User $owner
- * @property-read Collection<int, TeamInvitation> $invitations
  * @property-read Collection<int, Membership> $memberships
  * @property-read Collection<int, User> $members
  */
@@ -83,7 +82,6 @@ class Team extends Model
     {
         return $this->belongsToMany(User::class, 'team_members', 'team_id', 'user_id')
             ->using(Membership::class)
-            ->withPivot(['role'])
             ->withTimestamps();
     }
 
@@ -113,16 +111,6 @@ class Team extends Model
     public function branches(): HasMany
     {
         return $this->hasMany(Branch::class, 'restaurant_id');
-    }
-
-    /**
-     * Get all invitations for this team.
-     *
-     * @return HasMany<TeamInvitation, $this>
-     */
-    public function invitations(): HasMany
-    {
-        return $this->hasMany(TeamInvitation::class);
     }
 
     /**

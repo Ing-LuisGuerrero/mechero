@@ -5,20 +5,19 @@ use App\Data\RoleDefinition;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\RoleAdministration;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 
-it('denies catalog management to an employee even with every access template and a legacy Owner label', function (string $method, string $path) {
+it('denies catalog management to a non-owner even with every access template', function (string $method, string $path) {
     $owner = User::factory()->make();
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Catalog restaurant');
     $employee = User::factory()->make();
     $employee->save();
-    $restaurant->memberships()->create(['user_id' => $employee->id, 'role' => TeamRole::Owner]);
+    $restaurant->memberships()->create(['user_id' => $employee->id]);
     $employee->switchTeam($restaurant);
     $roles = app(RoleAdministration::class);
     foreach (RoleTemplate::cases() as $template) {
@@ -52,11 +51,10 @@ it('denies catalog management to an employee even with every access template and
     'withdrawal from the menu' => ['DELETE', '/{product}/publication'],
 ]);
 
-it('authorizes the current active owner without ordinary roles or a legacy Owner label', function () {
+it('authorizes the current active owner without ordinary roles', function () {
     $owner = User::factory()->make();
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');
-    $restaurant->memberships()->where('user_id', $owner->id)->update(['role' => TeamRole::Member->value]);
     $other = app(CreateTeam::class)->handle($owner, 'Navigation preference');
     $base = "/$restaurant->slug/products";
 
@@ -84,7 +82,7 @@ it('denies a previously authorized owner after their employment becomes :dataset
     $this->assertDatabaseCount('products', 0);
 })->with(['inactive' => EmploymentStatus::Inactive, 'terminated' => EmploymentStatus::Terminated]);
 
-it('denies a former protected owner despite a retained active employment and legacy Owner label', function () {
+it('denies catalog access to a former owner who remains an active employee', function () {
     $owner = User::factory()->make();
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Owned restaurant');

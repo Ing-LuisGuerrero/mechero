@@ -6,7 +6,6 @@ use App\Enums\AccessPermission as Permission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
-use App\Enums\TeamRole;
 use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -31,7 +30,7 @@ function employeeAt(Team $restaurant): User
 {
     $user = User::factory()->make();
     $user->save();
-    $restaurant->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Member]);
+    $restaurant->memberships()->create(['user_id' => $user->id]);
 
     return $user;
 }
@@ -145,7 +144,7 @@ it('lets an employee leave once with fresh MFA and notifies both parties without
 
 it('rejects a departure from a different session, restaurant, changed employment or newly protected owner', function () {
     $other = app(CreateTeam::class)->handle($this->owner, 'Other restaurant');
-    $other->members()->attach($this->employee, ['role' => TeamRole::Member]);
+    $other->members()->attach($this->employee);
     $url = route('teams.leave', $this->restaurant);
     $data = $this->actingAs($this->employee)->get($url)->inertiaProps('employee') + ['password' => 'password', 'confirmed' => true];
     $original = session()->getId();
@@ -400,11 +399,9 @@ test('restaurant creation establishes independent ownership and one active owner
     expect($this->restaurant->owner_id)->toBe($this->owner->id)
         ->and($this->restaurant->memberships()->where('user_id', $this->owner->id)->count())->toBe(1)
         ->and($this->permissions->activeEmployment($this->restaurant, $this->owner)->status)->toBe(EmploymentStatus::Active);
-    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('employee_invitations', 0);
     $this->assertDatabaseCount('role_assignments', 0);
 
-    // The starter-kit role label is not the source of protected ownership.
-    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['role' => TeamRole::Member->value]);
     expect($this->permissions->has($this->restaurant, $this->owner, Permission::AccessDashboard))->toBeTrue()
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse();
 });
@@ -415,7 +412,7 @@ it('counts the owner as an administrator only when their employment is active', 
     if ($status === 'absent') {
         $employment->delete();
     } else {
-        $employment->update(['status' => $status, 'role' => TeamRole::Member->value]);
+        $employment->update(['status' => $status]);
     }
 
     expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBe($qualified);
@@ -476,19 +473,16 @@ it('does not count an employee as an administrator when they only have viewing p
         'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
     ]);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $readOnly);
-    $this->restaurant->memberships()->where('user_id', $this->employee->id)->update(['role' => TeamRole::Admin->value]);
     $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
     $this->employee->switchTeam($other);
-    $this->restaurant->invitations()->create([
-        'email' => 'pending@example.test', 'role' => TeamRole::Admin,
-        'invited_by' => $this->owner->id, 'expires_at' => now()->addDays(3),
-    ]);
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    app(EmployeeInvitations::class)->issue($this->restaurant, $this->owner, 'pending@example.test', $admin->id, (string) Str::uuid());
     $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
 
     expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse()
         ->and($this->permissions->hasAdministrativeEmployee($other))->toBeTrue()
         ->and($this->north->fresh()->is_active)->toBeTruthy();
-    $this->assertDatabaseCount('team_invitations', 1);
+    $this->assertDatabaseCount('employee_invitations', 1);
 });
 
 it('uses current ownership when checking whether the owner is an active administrator', function () {
@@ -1105,7 +1099,7 @@ test('restaurant and branch identity isolation is enforced independently of the 
         ->and($this->permissions->has($other, $this->employee, Permission::AccessService, $foreignBranch))->toBeFalse()
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService))->toBeFalse();
     expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(DomainException::class);
-    $other->memberships()->create(['user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+    $other->memberships()->create(['user_id' => $this->employee->id]);
     expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(ModelNotFoundException::class);
 });
 
@@ -1127,7 +1121,7 @@ test('the database prevents duplicate employment and cross-restaurant role assig
     $employment = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     expect(fn () => DB::transaction(function () use ($case, $role, $employment) {
         if ($case === 'duplicate employment') {
-            Membership::create(['team_id' => $this->restaurant->id, 'user_id' => $this->employee->id, 'role' => TeamRole::Member]);
+            Membership::create(['team_id' => $this->restaurant->id, 'user_id' => $this->employee->id]);
         } else {
             $other = Team::factory()->create();
             DB::table('role_assignments')->insert(['restaurant_id' => $other->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id]);
@@ -1197,7 +1191,7 @@ test('an attempt cannot be reused for a different confirmed definition', functio
 test('a personal starter-kit fixture cannot be used as a verified restaurant', function () {
     $fixture = $this->owner->personalTeam();
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
-    $personal->members()->attach($this->owner, ['role' => TeamRole::Owner->value]);
+    $personal->members()->attach($this->owner);
     expect($fixture)->toBeNull()
         ->and($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
 });
@@ -1304,7 +1298,7 @@ test('directory and catalog cannot cross restaurants or admit personal fixtures'
         ->and(fn () => $directory->employees($other, $this->owner))->toThrow(AuthorizationException::class)
         ->and(fn () => $directory->catalog($other, $this->owner))->toThrow(AuthorizationException::class);
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
-    $personal->members()->attach($this->owner, ['role' => TeamRole::Owner->value]);
+    $personal->members()->attach($this->owner);
     expect(fn () => $directory->employees($personal, $this->owner))->toThrow(AuthorizationException::class)
         ->and(fn () => $directory->catalog($personal, $this->owner))->toThrow(AuthorizationException::class);
 });
@@ -1706,7 +1700,7 @@ it('limits invitation role choices to the acting administrator and their current
         ->toBe([$administrator->id, $north->id, $south->id, $terminal->id, $duplicate->id])
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AuthorizeTerminals, $this->south))->toBeFalse();
-    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('employee_invitations', 0);
     $this->assertDatabaseCount('role_assignments', 2);
     $this->assertDatabaseCount('role_delegations', 5);
 
@@ -1730,7 +1724,7 @@ it('offers non-active branch roles for invitations but excludes whole closed sco
         ->and($mixed->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id, $this->south->id]);
     DB::table('teams')->where('id', $this->restaurant->id)->update(['withdrawn_at' => now()]);
     expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([]);
-    $this->assertDatabaseCount('team_invitations', 0);
+    $this->assertDatabaseCount('employee_invitations', 0);
     $this->assertDatabaseCount('role_assignments', 0);
 })->with([Permission::InviteEmployees, Permission::AdministerInvitations]);
 

@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Enums\TeamRole;
 use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\EmployeeInvitations;
@@ -29,7 +28,7 @@ $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 
 app(CreateTeam::class)->handle($manager, 'Casa Azul');
 $employer = User::factory()->create(['email' => 'employer@example.test', 'name' => 'Leo Reyes']);
 $shop = app(CreateTeam::class)->handle($employer, 'Casa Sol');
-$shop->members()->attach($manager, ['role' => TeamRole::Member]);
+$shop->members()->attach($manager);
 $definition = new RoleDefinition($shop->id, 'Manager', RoleTemplate::EmployeeAdministrator, PermissionScope::Restaurant);
 $roles = app(RoleAdministration::class);
 $role = $roles->create($shop, $employer, $definition, $definition->revision(), (string) Str::uuid());
@@ -56,7 +55,7 @@ foreach ([
     ['Ana Cruz', 'Shift lead', RoleTemplate::TerminalAdministrator, PermissionScope::AllBranches, []],
 ] as [$name, $title, $template, $scope, $branches]) {
     $employee = User::factory()->create(['name' => $name]);
-    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $restaurant->members()->attach($employee);
     $definition = new RoleDefinition($restaurant->id, $title, $template, $scope, $branches);
     $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
     $roles->assign($restaurant, $owner, $employee, $role);
@@ -69,10 +68,10 @@ $definition = new RoleDefinition($cafe->id, 'Floor team', RoleTemplate::ServiceA
 $role = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
 app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->id, (string) Str::uuid());
 $returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
-$cafe->members()->attach($returning, ['role' => TeamRole::Member, 'status' => 'inactive']);
+$cafe->members()->attach($returning, ['status' => 'inactive']);
 $departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leaving@example.test']);
-$cafe->members()->attach($departing, ['role' => TeamRole::Member, 'status' => 'inactive']);
-$restaurant->members()->attach($departing, ['role' => TeamRole::Member]);
+$cafe->members()->attach($departing, ['status' => 'inactive']);
+$restaurant->members()->attach($departing);
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination', 'both-areas'] as $name) {
     $user = User::factory()->create([
@@ -83,7 +82,7 @@ foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termin
     ]);
     if ($name === 'termination') {
         $shop = app(CreateTeam::class)->handle($user, 'Café Luna');
-        $shop->members()->attach(User::factory()->create(['name' => 'Sofia Díaz']), ['role' => TeamRole::Member]);
+        $shop->members()->attach(User::factory()->create(['name' => 'Sofia Díaz']));
     }
     if ($name === 'passkey') {
         $authenticator = new PasskeyAuthenticator($user);

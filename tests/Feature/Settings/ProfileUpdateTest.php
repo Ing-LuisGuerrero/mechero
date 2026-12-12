@@ -127,11 +127,10 @@ test('correct password must be provided to delete account', function () {
     expect($user->fresh())->not->toBeNull();
 });
 
-test('an owner cannot delete their account even without an ordinary owner role label', function () {
+it('prevents account deletion while the account owns a restaurant without assigned roles', function () {
     $owner = User::factory()->make();
     $owner->save();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Protected restaurant');
-    $restaurant->memberships()->where('user_id', $owner->id)->update(['role' => 'member']);
 
     $this->actingAs($owner)->from(route('profile.edit'))->delete(route('profile.destroy'), ['password' => 'password'])
         ->assertRedirect(route('profile.edit'))

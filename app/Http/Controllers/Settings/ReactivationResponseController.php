@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Http\Controllers\Controller;
 use App\Models\EmployeeReactivation;
 use App\Models\RoleSnapshot;
@@ -68,7 +67,6 @@ class ReactivationResponseController extends Controller
                 DB::table('role_delegations')->where($keys)->delete();
                 DB::table('role_assignments')->where($keys)->delete();
                 DB::table('role_assignments')->insert(array_map(fn ($role) => $keys + ['role_snapshot_id' => $role->id], $roles));
-                $member->role = TeamRole::Member;
                 $member->dashboard_entry_version++;
                 $member->status = EmploymentStatus::Active;
                 $member->save();

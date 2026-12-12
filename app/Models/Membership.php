@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\Pivot;
@@ -15,7 +14,6 @@ use Illuminate\Support\Str;
  * @property int $id
  * @property int $team_id
  * @property int $user_id
- * @property TeamRole $role
  * @property EmploymentStatus $status
  * @property int $dashboard_entry_version
  * @property Carbon|null $created_at
@@ -23,7 +21,7 @@ use Illuminate\Support\Str;
  * @property-read Team $team
  * @property-read User $user
  */
-#[Fillable(['team_id', 'user_id', 'role', 'status'])]
+#[Fillable(['team_id', 'user_id', 'status'])]
 class Membership extends Pivot
 {
     /**
@@ -96,7 +94,6 @@ class Membership extends Pivot
     protected function casts(): array
     {
         return [
-            'role' => TeamRole::class,
             'status' => EmploymentStatus::class,
             'dashboard_entry_version' => 'integer',
         ];
