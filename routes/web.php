@@ -11,7 +11,6 @@ use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\ReactivationController;
 use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
-use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Controllers\TerminalController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -102,10 +101,5 @@ Route::prefix('{current_team}')
             Route::delete('{product}/publication', 'unpublish')->name('unpublish');
         });
     });
-
-Route::middleware(['auth'])->group(function () {
-    Route::post('invitations/{invitation}/accept', [TeamInvitationController::class, 'accept'])->name('invitations.accept');
-    Route::delete('invitations/{invitation}', [TeamInvitationController::class, 'decline'])->name('invitations.decline');
-});
 
 require __DIR__.'/settings.php';

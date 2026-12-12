@@ -1,18 +1,15 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
 import CreateTeamModal from '@/components/create-team-modal';
-import PendingInvitationsModal from '@/components/pending-invitations-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
 import { departure, edit, index } from '@/routes/teams';
-import type { DashboardInvitation, Team } from '@/types';
+import type { Team } from '@/types';
 
 export default function TeamsIndex({
     teams,
-    pendingInvitations,
     employmentOffers,
     reactivations,
     departures,
@@ -21,9 +18,7 @@ export default function TeamsIndex({
     reactivations: { id: number; name: string }[];
     employmentOffers: { id: number; name: string }[];
     teams: Team[];
-    pendingInvitations: DashboardInvitation[];
 }) {
-    const [showInvitations, setShowInvitations] = useState(true);
     const { errors } = usePage().props;
     const inactive = departures.filter((team) => team.status === 'inactive');
 
@@ -35,11 +30,6 @@ export default function TeamsIndex({
                     {errors.employment}
                 </p>
             )}
-            <PendingInvitationsModal
-                invitations={pendingInvitations}
-                open={showInvitations && pendingInvitations.length > 0}
-                onOpenChange={setShowInvitations}
-            />
             {reactivations.length > 0 && (
                 <section className="space-y-3 rounded-xl border bg-card p-5 sm:p-6">
                     <h2 className="text-lg font-semibold">
@@ -131,23 +121,23 @@ export default function TeamsIndex({
                                     </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    <Button asChild variant="outline" size="sm">
-                                        <Link
-                                            href={edit(team.slug)}
-                                            data-test={
-                                                team.role === 'member'
-                                                    ? 'team-view-button'
-                                                    : 'team-edit-button'
-                                            }
+                                    {team.role === 'owner' && (
+                                        <Button
+                                            asChild
+                                            variant="outline"
+                                            size="sm"
                                         >
-                                            {team.role === 'member'
-                                                ? 'View team'
-                                                : 'Edit team'}
-                                            <span className="sr-only">
-                                                : {team.name}
-                                            </span>
-                                        </Link>
-                                    </Button>
+                                            <Link
+                                                href={edit(team.slug)}
+                                                data-test="team-edit-button"
+                                            >
+                                                Edit team
+                                                <span className="sr-only">
+                                                    : {team.name}
+                                                </span>
+                                            </Link>
+                                        </Button>
+                                    )}
                                     {departures.some(
                                         (item) => item.slug === team.slug,
                                     ) && <LeaveRestaurant {...team} />}

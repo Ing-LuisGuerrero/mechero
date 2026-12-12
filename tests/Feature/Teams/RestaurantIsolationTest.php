@@ -8,7 +8,6 @@ use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Tenancy\MissingRestaurantContext;
 use App\Tenancy\RestaurantContext;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -46,12 +45,12 @@ test('the dashboard establishes the route restaurant without changing the saved 
 test('a rename from the first tab respects its target and current access after switching in another tab', function (bool $revoked) {
     $user = User::factory()->create();
     $second = $user->currentTeam;
-    $first = Team::factory()->create(['name' => 'First Restaurant']);
-    $first->members()->attach($user, ['role' => TeamRole::Admin]);
+    $first = Team::factory()->create(['owner_id' => $user->id, 'name' => 'First Restaurant']);
+    $first->members()->attach($user, ['role' => TeamRole::Owner]);
     $user->switchTeam($first);
 
     $settings = $this->actingAs($user)->get(route('teams.edit', $first))->assertOk();
-    expect($settings->inertiaProps('permissions.canUpdateTeam'))->toBeTrue();
+    expect($settings->inertiaProps('canUpdateTeam'))->toBeTrue();
     $renameUrl = route('teams.update', ['team' => $settings->inertiaProps('team.slug')]);
 
     // Laravel's HTTP test client reuses the application between requests.
@@ -138,45 +137,25 @@ test('the account page only exposes a preferred restaurant while membership is a
     }
 })->with(['accessible preference' => false, 'revoked preference' => true]);
 
-test('team settings only list invitations from the addressed restaurant', function () {
-    $user = User::factory()->create();
-    $restaurant = Team::factory()->create();
-    $restaurant->members()->attach($user, ['role' => TeamRole::Owner]);
-    $local = TeamInvitation::factory()->for($restaurant)->create();
-    TeamInvitation::factory()->for($user->currentTeam)->create();
-
-    $this->actingAs($user)->get(route('teams.edit', $restaurant))->assertOk()
-        ->assertInertia(fn (Assert $page) => $page->has('invitations', 1)->where('invitations.0.code', $local->code));
-});
-
-test('a restaurant owner cannot delete another owned restaurant’s invitation or membership here', function () {
+it('keeps employee records and invitations out of account settings even for owners', function () {
     $owner = User::factory()->create();
-    $other = $owner->currentTeam;
-    $restaurant = Team::factory()->create();
+    $restaurant = Team::factory()->create(['owner_id' => $owner->id]);
     $restaurant->members()->attach($owner, ['role' => TeamRole::Owner]);
-    $member = User::factory()->create();
-    $other->members()->attach($member, ['role' => TeamRole::Member]);
-    $invitation = TeamInvitation::factory()->for($other)->create();
+    $employee = User::factory()->create();
+    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $invitation = TeamInvitation::factory()->for($restaurant)->create(['email' => $employee->email]);
 
-    $this->actingAs($owner)->delete(route('teams.invitations.destroy', [$restaurant, $invitation]))->assertNotFound();
-    $this->delete(route('teams.members.destroy', [$restaurant, $member]))->assertNotFound();
-
+    $url = route('teams.edit', $restaurant);
+    $this->actingAs($owner)->get($url)->assertInertia(fn (Assert $page) => $page
+        ->missing('members')->missing('invitations')->missing('availableRoles'))->assertDontSee($employee->email);
+    $this->delete($url, ['name' => $restaurant->name])->assertStatus(405);
+    $this->patch("$url/members/$employee->id", ['role' => 'admin'])->assertNotFound();
+    $this->delete("$url/members/$employee->id")->assertNotFound();
+    $this->post("$url/invitations")->assertNotFound();
+    $this->delete("$url/invitations/$invitation->code")->assertNotFound();
+    $this->actingAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->missing('pendingInvitations'));
+    $this->post("/invitations/$invitation->code/accept")->assertNotFound();
+    $this->delete("/invitations/$invitation->code")->assertNotFound();
+    expect($employee->teamRole($restaurant))->toBe(TeamRole::Member);
     $this->assertModelExists($invitation);
-    expect($member->belongsToTeam($other))->toBeTrue();
-});
-
-test('invitation creation takes the restaurant from the route rather than the payload or preference', function () {
-    Notification::fake();
-    $owner = User::factory()->create();
-    $restaurant = Team::factory()->create();
-    $restaurant->members()->attach($owner, ['role' => TeamRole::Owner]);
-
-    $this->actingAs($owner)->post(route('teams.invitations.store', $restaurant), [
-        'email' => 'employee@example.com',
-        'role' => TeamRole::Member->value,
-        'team_id' => $owner->current_team_id,
-    ])->assertRedirect(route('teams.edit', $restaurant));
-
-    $this->assertDatabaseHas('team_invitations', ['email' => 'employee@example.com', 'team_id' => $restaurant->id]);
-    $this->assertDatabaseMissing('team_invitations', ['email' => 'employee@example.com', 'team_id' => $owner->current_team_id]);
 });

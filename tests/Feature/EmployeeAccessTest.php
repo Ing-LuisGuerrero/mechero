@@ -146,8 +146,7 @@ it('deactivates a personnel administrator once without affecting other restauran
     $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
     expect($email->getTo()[0]->getAddress())->toBe($this->employee->email)
         ->and($email->getTextBody())->toBe('Your employee access at Mechero was deactivated.');
-    $this->actingAs($this->owner)->get(route('teams.edit', $this->restaurant))->assertInertia(fn ($page) => $page->has('members', 1));
-    $this->delete(route('teams.members.destroy', [$this->restaurant, $this->employee]))->assertNotFound();
+    $this->actingAs($this->owner)->get(route('teams.edit', $this->restaurant))->assertInertia(fn ($page) => $page->missing('members'));
     $this->actingAs($this->employee)->get(route('teams.edit', $this->restaurant))->assertForbidden();
     $membership->update(['status' => EmploymentStatus::Active]);
     $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));

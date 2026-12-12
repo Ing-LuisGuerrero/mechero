@@ -2,7 +2,6 @@
 
 use App\Enums\TeamRole;
 use App\Models\Team;
-use App\Models\TeamInvitation;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -32,27 +31,6 @@ test('signed-in users visiting login reach the restaurant selector after their p
             ->where('currentTeam', null)
             ->has('teams', 1)
             ->where('teams.0.id', $accessible->id));
-});
-
-test('login screen includes team invitation context', function () {
-    $owner = User::factory()->create();
-    $team = Team::factory()->create(['name' => 'Laravel Team']);
-    $team->members()->attach($owner, ['role' => TeamRole::Owner->value]);
-
-    $invitation = TeamInvitation::factory()->create([
-        'team_id' => $team->id,
-        'email' => 'invited@example.com',
-        'invited_by' => $owner->id,
-    ]);
-
-    $response = $this->get(route('login', ['invitation' => $invitation->code]));
-
-    $response->assertOk();
-    $response->assertInertia(fn (Assert $page) => $page
-        ->component('auth/login')
-        ->where('teamInvitation.code', $invitation->code)
-        ->where('teamInvitation.teamName', 'Laravel Team'),
-    );
 });
 
 test('users can authenticate using the login screen', function () {
@@ -118,13 +96,13 @@ test('users with two factor enabled are redirected to two factor challenge', fun
     $this->assertGuest();
 });
 
-test('invalid credentials return to the login form with its invitation context', function (array $query) {
+it('returns failed sign-ins to login without forwarding obsolete invitation codes', function (array $query) {
     $user = User::factory()->create();
 
     $this->from(route('home'))->post(route('login.store', $query), [
         'email' => $user->email,
         'password' => 'wrong-password',
-    ])->assertRedirectToRoute('login', $query)->assertSessionHasErrors('email');
+    ])->assertRedirectToRoute('login')->assertSessionHasErrors('email');
 
     $this->assertGuest();
 })->with([[[]], [['invitation' => 'test-invitation']]]);
