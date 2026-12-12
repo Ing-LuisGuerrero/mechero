@@ -12,6 +12,6 @@ class RegisterResponse implements RegisterResponseContract
     {
         return $request->wantsJson()
             ? new JsonResponse(['two_factor' => false], 201)
-            : to_route('teams.index');
+            : redirect()->intended(route('teams.index'));
     }
 }

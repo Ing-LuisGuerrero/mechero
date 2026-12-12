@@ -140,7 +140,7 @@ Recipient operations reload the verified account before locking the restaurant. 
 
 Dashboard → Invitations separates the creation form from invitation history. Invite employees allows creation without exposing other recipients. View invitations permits history without granting actions. Administrators can cancel pending offers even with an empty delegation list. The eligible roles for resend and replacement come from the acting administrator’s current list. Dashboard checks session and restaurant binding on every change and rejects stale revisions.
 
-Settings → Teams lists pending employee invitations for the verified personal account. Opening an invitation reviews the role without joining. Accept and decline submit the reviewed revision; a changed role requires a fresh decision. Acceptance does not switch teams or sign in to Dashboard or Service.
+Invitation emails link directly to the offer. Laravel keeps the review destination through sign-in or registration and email verification in the same browser session. Settings → Teams also lists pending invitations for the verified personal account. Opening an invitation reviews the role without joining. Accept and decline submit the reviewed revision; a changed role requires a fresh decision. Acceptance does not switch teams or sign in to Dashboard or Service.
 
 ## Owners can deactivate or terminate employment
 

@@ -17,11 +17,13 @@ use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Symfony\Component\Mailer\Exception\TransportException;
 
@@ -250,7 +252,7 @@ it('emails the current offer and original deadline once per issuance or explicit
     foreach ($messages as $sent) {
         $email = $sent->getOriginalMessage();
         expect($email->getTo())->toHaveCount(1)->and($email->getTo()[0]->getAddress())->toBe('elena@example.test')
-            ->and($email->getTextBody())->toContain('Casa Norte', "Service access #{$this->all->id}", '2027-01-02 23:50:00.123456 UTC', route('teams.index'))
+            ->and($email->getTextBody())->toContain('Casa Norte', "Service access #{$this->all->id}", '2027-01-02 23:50:00.123456 UTC', route('offers.show', $id))
             ->not->toContain($attempt, ($this->review)($id)['revision'], $this->owner->email);
     }
 });
@@ -338,6 +340,35 @@ it('refuses mailers that log private messages without consuming the delivery att
     $this->artisan('employees:deliver')->assertFailed();
     $this->assertDatabaseHas('employee_invitation_notices', ['attempts' => 0]);
 })->with(['log', 'failover']);
+
+it('shows the latest role when a recipient signs in from an older invitation email', function () {
+    $id = ($this->issue)();
+    $url = route('offers.show', $id);
+    $this->get($url)->assertRedirectToRoute('login');
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
+    $this->post(route('login.store'), ['email' => $this->recipient->email, 'password' => 'password'])->assertRedirect($url);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('offer.status', 'pending')->where('offer.role.id', $this->all->id));
+    expect($this->recipient->teams()->exists())->toBeFalse();
+});
+
+it('returns a new recipient to the invitation after email verification without accepting it', function () {
+    Notification::fake();
+    $email = 'new@example.test';
+    $id = $this->invitations->issue($this->restaurant, $this->owner, $email, $this->named->id, (string) Str::uuid());
+    $url = route('offers.show', $id);
+    $this->get($url)->assertRedirectToRoute('login');
+    $this->get(route('register'))->assertOk();
+    $this->post(route('register.store'), [
+        'name' => 'New recipient', 'email' => $email, 'password' => 'password', 'password_confirmation' => 'password',
+    ])->assertRedirect($url);
+    $this->get($url)->assertRedirectToRoute('verification.notice');
+    $user = User::whereEmail($email)->firstOrFail();
+    $verification = Notification::sent($user, VerifyEmail::class)->sole()->toMail($user)->actionUrl;
+    $this->get($verification)->assertRedirect($url);
+    $this->get($url)->assertInertia(fn ($page) => $page->component('settings/employment-offer')
+        ->where('id', $id)->where('offer.status', 'pending')->where('offer.role.grants.service:access.branches.0.name', 'Centro'));
+    expect($user->teams()->exists())->toBeFalse();
+});
 
 it('requires the invited verified personal account to review or answer an invitation', function () {
     $id = ($this->issue)();

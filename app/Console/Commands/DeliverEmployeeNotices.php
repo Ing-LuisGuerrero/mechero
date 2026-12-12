@@ -176,7 +176,7 @@ class DeliverEmployeeNotices extends Command
                 'subject' => 'Your Mechero employee invitation',
                 'body' => "Restaurant: {$restaurant->name}\nOffered role: {$offer->role->name} #{$offer->role->id}\n"
                     .'Expires: '.$offer->expires_at->utc()->format('Y-m-d H:i:s.u').' UTC'."\n\n"
-                    .'Sign in or create a personal account and verify this email address. Review the latest permissions in Settings → Teams before accepting or declining. Opening this link does not accept the invitation.'."\n".route('teams.index'),
+                    .'Sign in or create a personal account and verify this email address. Review the latest permissions before accepting or declining. Opening this link does not accept the invitation.'."\n".route('offers.show', $id),
             ];
         }
 
