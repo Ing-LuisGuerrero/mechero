@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * @property int $id
@@ -42,10 +44,20 @@ class Membership extends Pivot
     {
         static::updated(function (Membership $membership) {
             if ($membership->wasChanged('status') && $membership->status !== EmploymentStatus::Active) {
+                $membership->invalidateServiceEntry($membership->team->branches()->pluck('id')->all());
                 EmployeeInvitation::cancelPending($membership->team_id, $membership->user_id);
                 EmployeeReactivation::cancelPending($membership->team_id, $membership);
             }
         });
+    }
+
+    /** @param array<int, int> $branchIds */
+    public function invalidateServiceEntry(array $branchIds): void
+    {
+        $version = (string) Str::uuid();
+        DB::table('service_entry_versions')->upsert(array_map(fn (int $id) => [
+            'membership_id' => $this->id, 'branch_id' => $id, 'version' => $version,
+        ], $branchIds), ['branch_id', 'membership_id'], ['version']);
     }
 
     /**

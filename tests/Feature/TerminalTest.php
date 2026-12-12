@@ -50,7 +50,7 @@ beforeEach(function () {
 
 it('lists only eligible names and verifies just the selected employee until branch access changes', function () {
     $this->employee->update(['name' => $this->owner->name]);
-    ($this->grant)(AccessPermission::ViewTerminals);
+    $dashboard = ($this->grant)(AccessPermission::ViewTerminals);
     $names = fn () => $this->selection->names($this->restaurant, $this->proof);
     expect($names())->toHaveCount(1);
     $grant = function ($branch) {
@@ -60,7 +60,7 @@ it('lists only eligible names and verifies just the selected employee until bran
 
         return $role;
     };
-    $grant($this->south);
+    $south = $grant($this->south);
     expect($names())->toHaveCount(1);
     $north = $grant($this->north);
     [$owner, $employee] = $names();
@@ -70,8 +70,16 @@ it('lists only eligible names and verifies just the selected employee until bran
     expect($verify($owner, fn () => true)->id)->toBe($this->owner->id)
         ->and($verify($employee, fn () => true)->id)->toBe($this->employee->id)
         ->and($verify($employee, fn ($restaurant, $user) => $user->is($this->owner)))->toBeNull();
+    $overlap = $grant($this->north);
+    foreach ([$south, $dashboard, $overlap] as $unrelated) {
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $unrelated);
+        expect($names())->toBe([$owner, $employee]);
+    }
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
     expect($verify($employee, fn () => throw new LogicException))->toBeNull()->and($names())->toBe([$owner]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    expect($verify($employee, fn () => throw new LogicException))->toBeNull()
+        ->and($verify($names()[1], fn () => true)->id)->toBe($this->employee->id);
 });
 
 it('blocks names and verification after :dataset', function (string $change) {

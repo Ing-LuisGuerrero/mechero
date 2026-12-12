@@ -26,10 +26,11 @@ class TerminalEmployees
             $roleIds = RoleSnapshot::query()->where('restaurant_id', $current->id)->get()
                 ->filter(fn (RoleSnapshot $role) => $this->permissions->grants($role, AccessPermission::AccessService, $branch))->modelKeys();
             $assigned = DB::table('role_assignments')->where('restaurant_id', $current->id)->whereIn('role_snapshot_id', $roleIds)->select('membership_id');
+            $versions = DB::table('service_entry_versions')->where('branch_id', $branch->id)->pluck('version', 'membership_id');
             $names = $current->memberships()->where('status', EmploymentStatus::Active)
                 ->where(fn ($query) => $query->where('user_id', $current->owner_id)->orWhereIn('id', $assigned))
                 ->with('user:id,name')->orderBy('id')->get()->map(fn (Membership $member) => [
-                    'name' => $member->user->name, 'selection' => $this->selection($member, $device),
+                    'name' => $member->user->name, 'selection' => $this->selection($member, $device, $versions->get($member->id)),
                 ])->sortBy('name')->all();
             abort_unless($device->status($this->clock->now()) === 'authorized', 403);
 
@@ -46,8 +47,9 @@ class TerminalEmployees
     {
         return DB::transaction(function () use ($restaurant, $credential, $selection, $verify) {
             [$current, $device, $branch] = $this->context($restaurant, $credential);
+            $versions = DB::table('service_entry_versions')->where('branch_id', $branch->id)->pluck('version', 'membership_id');
             $member = $current->memberships()->where('status', EmploymentStatus::Active)
-                ->get()->first(fn (Membership $member) => hash_equals($this->selection($member, $device), $selection));
+                ->get()->first(fn (Membership $member) => hash_equals($this->selection($member, $device, $versions->get($member->id)), $selection));
             if (! $member) {
                 return null;
             }
@@ -76,8 +78,8 @@ class TerminalEmployees
         return [$current, $device, $branch];
     }
 
-    private function selection(Membership $member, ServiceTerminal $device): string
+    private function selection(Membership $member, ServiceTerminal $device, ?string $version): string
     {
-        return hash_hmac('sha256', json_encode([$device->id, $device->credential_hash, $member->id, $member->dashboard_entry_version], JSON_THROW_ON_ERROR), config('app.key'));
+        return hash_hmac('sha256', json_encode([$device->id, $device->credential_hash, $device->branch_id, $member->id, $version], JSON_THROW_ON_ERROR), config('app.key'));
     }
 }

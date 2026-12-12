@@ -306,7 +306,18 @@ class RoleAdministration
             $assignment = ['restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id];
             if ($action === AccessPermission::RemoveRoles) {
                 $hadDashboardEntry = $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard);
-                DB::table('role_assignments')->where($assignment)->delete();
+                $removed = DB::table('role_assignments')->where($assignment)->delete();
+                if ($removed && $employee->id !== $restaurant->owner_id && isset($role->grants[AccessPermission::AccessService->value])) {
+                    $remaining = $this->permissions->roles($restaurant, $employee);
+                    $lost = [];
+                    foreach ($restaurant->branches()->get() as $branch) {
+                        if ($this->permissions->grants($role, AccessPermission::AccessService, $branch)
+                            && ! $remaining->contains(fn (RoleSnapshot $other) => $this->permissions->grants($other, AccessPermission::AccessService, $branch))) {
+                            $lost[] = $branch->id;
+                        }
+                    }
+                    $employment->invalidateServiceEntry($lost);
+                }
                 if ($hadDashboardEntry && ! $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard)) {
                     // Restoring a role must not revive a session ended by
                     // losing the final additive Dashboard-entry grant.
