@@ -15,7 +15,14 @@ type Pairing = {
     } | null;
 };
 
-export default function TerminalSetup() {
+type Device = { name: string; id: number; expires: string };
+
+export default function TerminalSetup({
+    onConnection,
+}: {
+    onConnection: (active: boolean) => void;
+}) {
+    const [device, setDevice] = useState<Device | null>(null);
     const [pairing, setPairing] = useState<Pairing | null>(null);
     const [busy, setBusy] = useState('load');
     const [message, setMessage] = useState('');
@@ -25,7 +32,11 @@ export default function TerminalSetup() {
             .then(async (response) => {
                 if (!response.ok) throw new Error();
                 const result = await response.json();
-                if (current) setPairing(result.pairing);
+                if (current) {
+                    setPairing(result.pairing);
+                    setDevice(result.device);
+                    onConnection(!!result.device || !!result.pairing);
+                }
             })
             .catch(() => {
                 if (current) setMessage('Could not check pairing. Try again.');
@@ -36,19 +47,29 @@ export default function TerminalSetup() {
         return () => {
             current = false;
         };
-    }, []);
+    }, [onConnection]);
 
-    async function update(action: 'start' | 'cancel' | 'check') {
+    async function update(action: 'start' | 'cancel' | 'check' | 'complete') {
         setBusy(action);
         setMessage('');
         try {
             const response = await terminalRequest(
-                action === 'cancel' ? 'pairing/cancel' : 'pairing',
-                action === 'check' ? undefined : { code: pairing?.code },
+                action === 'cancel' || action === 'complete'
+                    ? `pairing/${action}`
+                    : 'pairing',
+                action === 'check'
+                    ? undefined
+                    : {
+                          code: pairing?.code,
+                          revision: pairing?.review?.revision,
+                          confirmed: action === 'complete',
+                      },
             );
             if (!response.ok) throw new Error();
             const result = await response.json();
             setPairing(result.pairing);
+            setDevice(result.device);
+            onConnection(!!result.device || !!result.pairing);
             if (action === 'check' && !result.pairing?.review)
                 setMessage(
                     result.pairing
@@ -66,6 +87,21 @@ export default function TerminalSetup() {
     if (busy === 'load') return <p role="status">Checking terminal…</p>;
     return (
         <div className="grid gap-3 text-sm">
+            {device && !pairing && (
+                <div className="rounded-lg border p-4 wrap-anywhere">
+                    <p className="font-semibold">
+                        {device.name} #{device.id}
+                    </p>
+                    <p>
+                        Authorized until{' '}
+                        {new Date(device.expires).toLocaleString()}
+                    </p>
+                    <p className="mt-2 text-muted-foreground">
+                        To change branches or leave terminal mode, revoke this
+                        terminal in Dashboard first.
+                    </p>
+                </div>
+            )}
             {pairing ? (
                 <>
                     {pairing.review ? (
@@ -78,6 +114,19 @@ export default function TerminalSetup() {
                                 {pairing.review.branch}
                             </p>
                             <p>Authorization lasts 30 days.</p>
+                            {device && (
+                                <p>Renewing signs out the current employee.</p>
+                            )}
+                            <PendingActionButton
+                                className="mt-4 w-full"
+                                processing={busy === 'complete'}
+                                disabled={!!busy}
+                                onClick={() => update('complete')}
+                                status="Completing pairing."
+                                pendingLabel="Connecting…"
+                            >
+                                Complete pairing
+                            </PendingActionButton>
                         </div>
                     ) : (
                         <>
@@ -134,7 +183,7 @@ export default function TerminalSetup() {
                     status="Starting pairing."
                     pendingLabel="Starting…"
                 >
-                    Start pairing
+                    {device ? 'Renew authorization' : 'Start pairing'}
                 </PendingActionButton>
             )}
             {message && <p role="status">{message}</p>}

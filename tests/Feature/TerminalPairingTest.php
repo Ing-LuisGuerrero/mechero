@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
@@ -25,7 +26,7 @@ beforeEach(function () {
     $this->url = "https://localhost/{$this->restaurant->slug}/branches/{$this->branch->id}/terminals";
     $this->pairing = app(TerminalPairing::class);
     $this->browser = hash('sha256', 'original');
-    $this->pairing->start($this->browser);
+    $this->proof = $this->pairing->start($this->browser)['proof'];
     $this->request = $this->pairing->pending($this->browser);
     $this->review = function () {
         $data = ['code' => $this->request['code'], 'name' => 'Front desk'];
@@ -58,11 +59,10 @@ it('binds a single use to the original screen and never extends the deadline on 
     $data = ($this->review)();
     $this->postJson("$this->url/confirm", $data)->assertOk();
     $this->time = $this->time->addMinutes(4)->subMicrosecond();
-    $attempt = fn ($browser) => $this->pairing->complete($browser, $data['code'], $data['revision'], function ($branch, $name) {
-        expect($branch->id)->toBe($this->branch->id)->and($name)->toBe('Front desk');
-    });
+    $attempt = fn ($browser) => $this->pairing->complete($browser, $data['code'], $data['revision'], $this->proof);
     expect(fn () => $attempt($other))->toThrow(HttpException::class);
     $attempt($this->browser);
+    $this->assertDatabaseHas('service_terminals', ['branch_id' => $this->branch->id, 'name' => 'Front desk']);
     expect(fn () => $attempt($this->browser))->toThrow(HttpException::class);
     expect($this->pairing->pending($other))->not->toBeNull();
     $this->time = $this->time->addMicrosecond();
@@ -81,8 +81,49 @@ it('does not authorize a terminal after :dataset', function (string $change, str
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
         'closure' => $this->branch->forceFill(['permanently_closed_at' => $this->time])->save(),
     };
-    expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], fn () => throw new LogicException))->toThrow($exception);
+    expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow($exception);
 })->with([
     ['cancel', HttpException::class], ['expiry', HttpException::class], ['confirmation expiry', HttpException::class],
     ['renaming', HttpException::class], ['withdrawal', HttpException::class], ['closure', ModelNotFoundException::class], ['sign-out', AuthorizationException::class],
 ]);
+
+it('rotates only on committed renewal, never resurrects revoked access and requires fresh pairing to move', function () {
+    $approve = function () {
+        $this->request = $this->pairing->pending($this->browser);
+        $data = ($this->review)();
+        $this->postJson("$this->url/confirm", $data)->assertOk();
+
+        return fn ($proof) => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $proof);
+    };
+    $approve()($this->proof);
+    $original = ServiceTerminal::sole();
+    $this->time = $this->time->addMinutes(7);
+    $stage = $this->pairing->start($this->browser);
+    $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
+    $destination = str_replace("/{$this->branch->id}/terminals", "/{$south->id}/terminals", $this->url);
+    $this->postJson($destination.'/pair', ['code' => $stage['code'], 'name' => 'South'])->assertConflict();
+    $renew = $approve();
+    expect(fn () => $renew($this->proof))->toThrow(HttpException::class)
+        ->and($original->fresh()->expiresAt()->equalTo($original->expiresAt()))->toBeTrue()
+        ->and($original->fresh()->credential_hash)->toBe(hash('sha256', $this->proof));
+    $renew($stage['proof']);
+    $deadline = $this->time->addDays(30);
+    $this->time = $this->time->addMinute();
+    expect(fn () => $renew($stage['proof']))->toThrow(HttpException::class)
+        ->and(ServiceTerminal::sole()->expiresAt()->equalTo($deadline))->toBeTrue()
+        ->and($original->fresh()->credential_hash)->toBe(hash('sha256', $stage['proof']));
+    $next = $this->pairing->start($this->browser);
+    $renew = $approve();
+    $target = $this->url.'/'.$original->id;
+    $revision = $this->getJson($target.'/revocation')->assertOk()->json('revision');
+    $this->deleteJson($target, ['confirmed' => true, 'revision' => $revision])->assertOk();
+    expect(fn () => $renew($next['proof']))->toThrow(HttpException::class);
+    $this->pairing->cancel($this->browser, $next['code']);
+    $this->url = $destination;
+    $fresh = $this->pairing->start($this->browser);
+    $move = $approve();
+    expect(fn () => $move($next['proof']))->toThrow(HttpException::class)->and(ServiceTerminal::sole()->credential_hash)->toBeNull();
+    $move($fresh['proof']);
+    expect($original->fresh()->status($this->time))->toBe('revoked')
+        ->and(ServiceTerminal::whereNotNull('credential_hash')->sole()->branch_id)->toBe($south->id);
+});

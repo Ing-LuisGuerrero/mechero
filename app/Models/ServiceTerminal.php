@@ -13,8 +13,10 @@ use Illuminate\Database\Eloquent\Model;
  * @property CarbonImmutable $authorized_at
  * @property CarbonImmutable|null $revoked_at
  * @property string|null $credential_hash
+ * @property string|null $browser_hash
+ * @property string|null $generation
  */
-#[Hidden(['credential_hash'])]
+#[Hidden(['credential_hash', 'browser_hash', 'generation'])]
 class ServiceTerminal extends Model
 {
     public $timestamps = false;

@@ -30,6 +30,7 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::get('pairing', 'pairing')->name('pairing');
         Route::post('pairing', 'pairing')->name('start');
         Route::post('pairing/cancel', 'pairing')->name('cancel');
+        Route::post('pairing/complete', 'pairing')->name('complete');
     });
 
 foreach (['dashboard', 'service'] as $area) {

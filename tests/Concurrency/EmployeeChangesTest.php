@@ -6,12 +6,14 @@ use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\EmployeeReactivation;
+use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
+use App\Services\TerminalPairing;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
@@ -53,6 +55,12 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
 {
     $worker = new Process([PHP_BINARY, base_path('tests/Support/respond-to-offer.php')]);
     $worker->setInput(json_encode([DB::scalar('SELECT current_schema()'), $recipient->id, $path, $revision], JSON_THROW_ON_ERROR));
+
+    return afterRestaurantLock($restaurant, $worker, $first);
+}
+
+function afterRestaurantLock(Team $restaurant, Process $worker, Closure $first): string
+{
     try {
         DB::transaction(function () use ($restaurant, $worker, $first) {
             Team::query()->lockForUpdate()->findOrFail($restaurant->id);
@@ -76,6 +84,35 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
         $worker->stop();
     }
 }
+
+it('rejects a competing renewal after :dataset commits first', function (string $change) {
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north']);
+    $browser = hash('sha256', 'screen');
+    $device = ServiceTerminal::forceCreate(['browser_hash' => $browser, 'name' => 'Desk', 'branch_id' => $branch->id,
+        'generation' => 'original', 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
+    $pairing = app(TerminalPairing::class);
+    $stage = $pairing->start($browser);
+    $sessions = app(DashboardSessions::class);
+    $credential = $sessions->authenticateWithPassword($this->owner->email, 'password');
+    $revision = $sessions->withAccess($this->team, $credential, true, function ($actor, $restaurant, $management, $session) use ($browser, $pairing, $stage, $branch) {
+        $review = fn ($confirmation) => $pairing->review($restaurant, $actor, $session->id, $branch->id, $stage['code'], 'Desk', $confirmation);
+        $revision = $review([])['revision'];
+        $review(['identifier' => $pairing->pending($browser)['identifier'], 'password' => 'password', 'revision' => $revision]);
+
+        return $revision;
+    }, true);
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $args = [$browser, $stage['code'], $revision, $stage['proof']];
+    $worker->setInput(json_encode([$this->schema, 'renew', $args], JSON_THROW_ON_ERROR));
+    $result = afterRestaurantLock($this->team, $worker, function () use ($pairing, $args, $device, $change) {
+        if ($change === 'renewal') {
+            $pairing->complete(...$args);
+        } else {
+            $device->forceFill(['browser_hash' => null, 'credential_hash' => null, 'revoked_at' => now()])->save();
+        }
+    });
+    expect($result)->toBe('denied')->and(ServiceTerminal::sole()->credential_hash)->toBe($change === 'renewal' ? hash('sha256', $stage['proof']) : null);
+})->with(['renewal', 'revocation']);
 
 it('rechecks a waiting invitation response after :dataset commits', function (string $change, string $status) {
     $actor = $this->owner;

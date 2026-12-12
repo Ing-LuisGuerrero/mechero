@@ -64,6 +64,7 @@ class TerminalController extends Controller
         abort_unless(hash_equals($revision, $data['revision']), 409, 'Review the terminal again.');
         $device->revoked_at = $now;
         $device->credential_hash = null;
+        $device->browser_hash = null;
         $device->save();
 
         return response()->json($this->details($device, $target, $now));

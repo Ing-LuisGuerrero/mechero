@@ -118,3 +118,64 @@ test('the QR destination and manual code both require approval and can be cancel
     }
     await admin.close();
 });
+
+test('a lost final response leaves one usable device and a cancelled renewal keeps the original deadline', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+}) => {
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await page.goto('/terminal');
+    await page.getByRole('button', { name: 'Switch to terminal mode' }).click();
+    await page.getByRole('button', { name: 'Start pairing' }).click();
+    await approve(page, admin, true);
+    const proofs = async () =>
+        (await context.cookies()).filter((c) =>
+            c.name.startsWith('__Host-mechero_device_'),
+        );
+    const [proof] = await proofs();
+    expect(
+        proof.secure &&
+            proof.httpOnly &&
+            proof.domain === 'localhost' &&
+            proof.path === '/',
+    ).toBeTruthy();
+    await page.route(
+        '**/terminal/pairing/complete',
+        async (route) => {
+            const result = await route.fetch();
+            expect(result.ok()).toBe(true);
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await page.getByRole('button', { name: 'Complete pairing' }).click();
+    await expect(page.getByText(/Reload to check/)).toBeVisible();
+    await page.reload();
+    const deadline = await page.getByText(/Authorized until/).innerText();
+    await page.getByRole('button', { name: 'Renew authorization' }).click();
+    await approve(page, admin, false);
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(page.getByText(deadline)).toBeVisible();
+    expect((await proofs()).map((c) => c.name)).toEqual([proof.name]);
+    await page.getByRole('button', { name: 'Renew authorization' }).click();
+    await approve(page, admin, false);
+    await page.getByRole('button', { name: 'Complete pairing' }).click();
+    await expect(page.getByText(/Authorized until/)).toBeVisible();
+    const renewed = await proofs();
+    expect(renewed).toHaveLength(1);
+    expect(renewed[0].name).not.toBe(proof.name);
+    await admin.getByRole('button', { name: 'Centro' }).click();
+    await expect(
+        admin.getByRole('heading', { name: /Reception #/ }),
+    ).toHaveCount(1);
+    await admin.getByRole('button', { name: 'Revoke access' }).click();
+    await admin.getByRole('button', { name: 'Confirm revocation' }).click();
+    await expect(admin.getByText('revoked', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(
+        page.getByRole('button', { name: 'Start pairing' }),
+    ).toBeVisible();
+    await admin.close();
+});

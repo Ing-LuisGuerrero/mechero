@@ -171,7 +171,7 @@ it('allows pairing without list permission and rechecks the administrator’s br
         ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $credential)]);
     $pairing = app(TerminalPairing::class);
     $browser = hash('sha256', 'terminal');
-    $pairing->start($browser);
+    $stage = $pairing->start($browser);
     $request = $pairing->pending($browser);
     $data = ['code' => $request['code'], 'name' => 'Patio'];
     $url = str_replace('http:', 'https:', $this->url);
@@ -181,7 +181,7 @@ it('allows pairing without list permission and rechecks the administrator’s br
     $this->postJson($url.'/confirm', $data + ['identifier' => $request['identifier'], 'revision' => $revision, 'password' => 'password', 'confirmed' => true])->assertOk();
     ($this->grant)(AccessPermission::ViewTerminals);
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
-    expect(fn () => $pairing->complete($browser, $data['code'], $revision, fn () => throw new LogicException))->toThrow(HttpException::class);
+    expect(fn () => $pairing->complete($browser, $data['code'], $revision, $stage['proof']))->toThrow(HttpException::class);
 });
 
 it('lets a revoke-only administrator confirm one device even after closure and withdrawal', function () {
