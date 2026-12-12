@@ -38,6 +38,15 @@ class Membership extends Pivot
      */
     public $incrementing = true;
 
+    protected static function booted(): void
+    {
+        static::updated(function (Membership $membership) {
+            if ($membership->wasChanged('status') && $membership->status !== EmploymentStatus::Active) {
+                EmployeeInvitation::cancelPending($membership->team_id, $membership->user_id);
+            }
+        });
+    }
+
     /**
      * Get the team that the membership belongs to.
      *

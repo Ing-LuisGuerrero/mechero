@@ -20,7 +20,7 @@ use InvalidArgumentException;
 /** Internal use cases. HTTP callers must additionally enforce the approved area/assurance boundary. */
 class RoleAdministration
 {
-    public function __construct(private EffectivePermissions $permissions) {}
+    public function __construct(private EffectivePermissions $permissions, private EmployeeInvitations $invitations) {}
 
     /**
      * Read-only preparation, not a confirmation credential or a reservation.
@@ -179,6 +179,7 @@ class RoleAdministration
                     'restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $roleId,
                 ]);
             }
+            $this->invitations->recheckAuthorizer($restaurant, $administrator);
         });
     }
 
@@ -214,7 +215,7 @@ class RoleAdministration
                     }
                 } elseif ($restaurant->withdrawn_at === null
                     && $this->canChangeAssignment($restaurant, $actor, $employee, $role, AccessPermission::AssignRoles)
-                    && $this->branchesAreSelectable($restaurant, $role->grants)) {
+                    && $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
                     $choices['assignable'][] = $role->id;
                 }
             }
@@ -235,7 +236,7 @@ class RoleAdministration
         }
 
         return DB::transaction(function () use ($restaurant, $actor, $action) {
-            $restaurant = $this->lockRestaurant($restaurant);
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
             if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
                 throw new AuthorizationException('Dashboard entry is required for invitation role selection.');
             }
@@ -246,7 +247,7 @@ class RoleAdministration
             $choices = [];
             foreach (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get() as $role) {
                 if ($this->permissions->canDelegate($restaurant, $actor, $role, $action)
-                    && $this->branchesAreSelectable($restaurant, $role->grants)) {
+                    && $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
                     $choices[] = $role->id;
                 }
             }
@@ -314,6 +315,7 @@ class RoleAdministration
                 if (! $this->permissions->isPersonnelAdministrator($restaurant, $employee)) {
                     DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
                 }
+                $this->invitations->recheckAuthorizer($restaurant, $employee);
 
                 return;
             }
@@ -388,21 +390,8 @@ class RoleAdministration
     /** @param array<string, array{scope: string, branch_ids: list<int>}> $grants */
     private function validateBranches(Team $restaurant, array $grants): void
     {
-        if (! $this->branchesAreSelectable($restaurant, $grants)) {
+        if (! $this->permissions->branchesAreSelectable($restaurant, $grants)) {
             throw new DomainException('Every named branch must be selectable in this restaurant.');
         }
-    }
-
-    /** @param array<string, array{scope: string, branch_ids: list<int>}> $grants */
-    private function branchesAreSelectable(Team $restaurant, array $grants): bool
-    {
-        foreach ($grants as $grant) {
-            if ($grant['scope'] === PermissionScope::NamedBranches->value
-                && $restaurant->branches()->whereIn('id', $grant['branch_ids'])->whereNull('permanently_closed_at')->count() !== count($grant['branch_ids'])) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

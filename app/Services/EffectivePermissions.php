@@ -171,6 +171,19 @@ class EffectivePermissions
                 ->where('membership_id', $employment->id)->where('role_snapshot_id', $role->id)->exists();
     }
 
+    /** @param array<string, array{scope: string, branch_ids: list<int>}> $grants */
+    public function branchesAreSelectable(Team $restaurant, array $grants): bool
+    {
+        foreach ($grants as $grant) {
+            if ($grant['scope'] === PermissionScope::NamedBranches->value
+                && $restaurant->branches()->whereIn('id', $grant['branch_ids'])->whereNull('permanently_closed_at')->count() !== count($grant['branch_ids'])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @return Collection<int, RoleSnapshot> */
     public function roles(Team $restaurant, User $user): Collection
     {

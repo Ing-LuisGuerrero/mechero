@@ -53,6 +53,14 @@ class Team extends Model
                 throw new LogicException('A restaurant slug cannot change after creation.');
             }
         });
+
+        static::updated(function (Team $team) {
+            if ($team->wasChanged('withdrawn_at') && $team->withdrawn_at !== null) {
+                EmployeeInvitation::cancelPending($team->id);
+            } elseif ($team->wasChanged('owner_id')) {
+                EmployeeInvitation::cancelPending($team->id, $team->getOriginal('owner_id'));
+            }
+        });
     }
 
     /**

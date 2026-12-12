@@ -1,0 +1,210 @@
+<?php
+
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\AccessPermission as Permission;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope as Scope;
+use App\Enums\RoleTemplate as Template;
+use App\Enums\TeamRole;
+use App\Models\EmployeeInvitation;
+use App\Models\RoleSnapshot;
+use App\Models\User;
+use App\Services\DatabaseClock;
+use App\Services\EffectivePermissions;
+use App\Services\EmployeeInvitations;
+use App\Services\RoleAdministration;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+beforeEach(function () {
+    $this->time = CarbonImmutable::parse('2026-12-30 23:50:00.123456', 'UTC');
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturnUsing(fn () => $this->time);
+    $this->app->instance(DatabaseClock::class, $clock);
+    $this->invitations = app(EmployeeInvitations::class);
+    $this->roles = app(RoleAdministration::class);
+    $this->permissions = app(EffectivePermissions::class);
+    $this->owner = User::factory()->make();
+    $this->owner->save();
+    $this->recipient = User::factory()->make(['email' => 'elena@example.test']);
+    $this->recipient->save();
+    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa Norte');
+    $this->branch = $this->restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => false]);
+    $create = function (Template $template, Scope $scope, array $ids = []) {
+        $definition = new RoleDefinition($this->restaurant->id, $template->label(), $template, $scope, $ids);
+
+        return $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    };
+    $this->named = $create(Template::ServiceAccess, Scope::NamedBranches, [$this->branch->id]);
+    $this->all = $create(Template::ServiceAccess, Scope::AllBranches);
+    $this->personnel = $create(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->delegate = function (User $actor, array $ids) {
+        $revision = $this->roles->delegationList($this->restaurant, $this->owner, $actor)['revision'];
+        $this->roles->setDelegationList($this->restaurant, $this->owner, $actor, $ids, $revision);
+    };
+    $this->admin = function (Permission $action, array $ids) {
+        $actor = User::factory()->make();
+        $actor->save();
+        $this->restaurant->memberships()->create(['user_id' => $actor->id, 'role' => TeamRole::Member]);
+        $role = RoleSnapshot::query()->create([
+            'restaurant_id' => $this->restaurant->id, 'name' => $action->value, 'template' => Template::EmployeeAdministrator,
+            'grants' => array_intersect_key($this->personnel->grants, array_flip([Permission::AccessDashboard->value, $action->value])),
+            'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => hash('sha256', $action->value),
+        ]);
+        $this->roles->assign($this->restaurant, $this->owner, $actor, $role);
+        if ($ids) {
+            ($this->delegate)($actor, $ids);
+        }
+
+        return $actor;
+    };
+    $this->issue = fn () => $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->named->id, (string) Str::uuid());
+    $this->review = fn (int $id) => $this->invitations->review($this->restaurant, $this->recipient, $id);
+    $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
+});
+
+it('keeps the exact three-day deadline after resend and replacement', function (int $offset, string $expected) {
+    $id = ($this->issue)();
+    $original = ($this->review)($id);
+    expect($original['expires_at']->toISOString())->toBe('2027-01-02T23:50:00.123456Z')
+        ->and($original['role']['grants']['service:access']['branches'][0]['name'])->toBe('Centro')
+        ->and($original['service'])->toBeTrue()->and($original['dashboard'])->toBeFalse();
+    $this->time = $this->time->addDays(2);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
+    $attempt = (string) Str::uuid();
+    foreach ([1, 2] as $retry) {
+        $this->invitations->resend($this->restaurant, $this->owner, $id, 2, $attempt);
+    }
+    $current = ($this->review)($id);
+    expect($current['expires_at']->equalTo($original['expires_at']))->toBeTrue()
+        ->and(fn () => ($this->accept)($id, $original['revision']))->toThrow(DomainException::class);
+    $this->assertDatabaseCount('employee_invitation_notices', 2);
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->time = $this->time->addDay()->addMicroseconds($offset);
+    expect(($this->accept)($id, $current['revision']))->toBe($expected);
+    if ($expected === 'expired') {
+        expect(($this->issue)())->not->toBe($id);
+        $this->assertDatabaseCount('role_assignments', 0);
+    } else {
+        expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->all->id]);
+    }
+})->with([[-1, 'accepted'], [0, 'expired'], [1, 'expired']]);
+
+it('requires the exact currently verified account without consuming a mismatched invitation', function () {
+    $attempt = (string) Str::uuid();
+    $issue = fn () => $this->invitations->issue($this->restaurant, $this->owner, 'ELENA@example.test', $this->named->id, $attempt);
+    $id = $issue();
+    $review = ($this->review)($id);
+    expect($issue())->toBe($id)->and($this->issue)->toThrow(DomainException::class)
+        ->and(fn () => $this->invitations->review($this->restaurant, $this->owner, $id))->toThrow(AuthorizationException::class);
+    $this->recipient->forceFill(['email_verified_at' => null])->save();
+    expect(fn () => ($this->accept)($id, $review['revision']))->toThrow(AuthorizationException::class);
+    $this->recipient->forceFill(['email_verified_at' => now(), 'email' => 'elena+other@example.test'])->save();
+    expect(fn () => ($this->accept)($id, $review['revision']))->toThrow(AuthorizationException::class);
+    $this->recipient->update(['email' => 'elena@example.test']);
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+    $this->assertDatabaseCount('team_members', 1);
+    expect(($this->accept)($id, $review['revision']))->toBe('accepted');
+    $this->roles->remove($this->restaurant, $this->owner, $this->recipient, $this->named);
+    expect(($this->accept)($id, $review['revision']))->toBe('accepted');
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('employee_invitation_notices', 2);
+    $this->assertDatabaseHas('employee_invitation_notices', ['event' => 'accepted', 'recipient_id' => $this->owner->id]);
+});
+
+it('transfers authority on replacement but never on resend and cancels only the affected offers', function () {
+    $issuer = ($this->admin)(Permission::InviteEmployees, [$this->named->id, $this->personnel->id]);
+    $editor = ($this->admin)(Permission::AdministerInvitations, [$this->all->id]);
+    $issue = fn ($role) => $this->invitations->issue($this->restaurant, $issuer, $this->recipient->email, $role->id, (string) Str::uuid());
+    expect(fn () => $issue($this->all))->toThrow(AuthorizationException::class)
+        ->and(fn () => $issue($this->personnel))->toThrow(AuthorizationException::class);
+    $id = $issue($this->named);
+    $other = $this->invitations->issue($this->restaurant, $issuer, 'other@example.test', $this->named->id, (string) Str::uuid());
+    $this->invitations->replaceRole($this->restaurant, $editor, $id, 1, $this->all->id);
+    $this->invitations->resend($this->restaurant, $this->owner, $id, 2, (string) Str::uuid());
+    ($this->delegate)($issuer, []);
+    $review = ($this->review)($id);
+    expect($review['inviter'])->toBe($issuer->name)->and($review['authorizer'])->toBe($editor->name)
+        ->and(EmployeeInvitation::find($other)->status)->toBe('cancelled');
+    ($this->delegate)($editor, []);
+    ($this->delegate)($editor, [$this->all->id]);
+    expect(($this->accept)($id, $review['revision']))->toBe('cancelled');
+});
+
+it('allows cancellation without delegation but denies resend and view-only administration', function () {
+    $id = ($this->issue)();
+    $viewer = ($this->admin)(Permission::ViewInvitations, []);
+    $admin = ($this->admin)(Permission::AdministerInvitations, []);
+    $directory = $this->invitations->directory($this->restaurant, $viewer);
+    expect($directory[0]['email'])->toBe($this->recipient->email)
+        ->and($directory[0]['status'])->toBe('pending')
+        ->and(fn () => $this->invitations->directory($this->restaurant, $admin))->toThrow(AuthorizationException::class);
+    expect(fn () => $this->invitations->cancel($this->restaurant, $viewer, $id, 1))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->invitations->resend($this->restaurant, $admin, $id, 1, (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and($this->invitations->cancel($this->restaurant, $admin, $id, 1))->toBe('cancelled');
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+});
+
+it('requires a corrected offer after permanent closure and a fresh review even after switching back', function () {
+    $id = ($this->issue)();
+    $original = ($this->review)($id);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 2, $this->named->id);
+    expect(fn () => ($this->accept)($id, $original['revision']))->toThrow(DomainException::class);
+    DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]);
+    $review = ($this->review)($id);
+    expect($review['selectable'])->toBeFalse()->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 3, $this->all->id);
+    expect(($this->accept)($id, ($this->review)($id)['revision']))->toBe('accepted');
+});
+
+it('never revives an offer after the authorizer loses authority or the restaurant withdraws', function (string $loss) {
+    $actor = ($this->admin)(Permission::InviteEmployees, [$this->named->id]);
+    $id = $this->invitations->issue($this->restaurant, $actor, $this->recipient->email, $this->named->id, (string) Str::uuid());
+    $review = ($this->review)($id);
+    if ($loss === 'withdrawal') {
+        $this->restaurant->update(['withdrawn_at' => now()]);
+        $this->restaurant->update(['withdrawn_at' => null]);
+    } elseif ($loss === 'employment') {
+        $membership = $this->permissions->activeEmployment($this->restaurant, $actor);
+        $membership->update(['status' => EmploymentStatus::Inactive]);
+        $membership->update(['status' => EmploymentStatus::Active]);
+    } else {
+        $role = $this->permissions->roles($this->restaurant, $actor)->sole();
+        $this->roles->remove($this->restaurant, $this->owner, $actor, $role);
+        $this->roles->assign($this->restaurant, $this->owner, $actor, $role);
+        ($this->delegate)($actor, [$this->named->id]);
+    }
+    expect(($this->accept)($id, $review['revision']))->toBe('cancelled');
+})->with(['withdrawal', 'employment', 'role']);
+
+it('blocks active and inactive employment and returns a terminated employee with only the new role', function () {
+    $membership = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->personnel);
+    ($this->delegate)($this->recipient, [$this->all->id]);
+    expect($this->issue)->toThrow(DomainException::class);
+    $membership->update(['status' => EmploymentStatus::Inactive]);
+    expect($this->issue)->toThrow(DomainException::class);
+    $membership->update(['status' => EmploymentStatus::Terminated]);
+    $id = ($this->issue)();
+    expect(($this->accept)($id, ($this->review)($id)['revision']))->toBe('accepted')
+        ->and($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->named->id]);
+    $this->assertDatabaseCount('role_delegations', 0);
+    $this->assertDatabaseCount('team_members', 2);
+});
+
+it('keeps a decline final and rejects a response in a different restaurant', function () {
+    $id = ($this->issue)();
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $review = ($this->review)($id);
+    expect(fn () => $this->invitations->respond($other, $this->recipient, $id, $review['revision'], true))->toThrow(ModelNotFoundException::class)
+        ->and($this->invitations->respond($this->restaurant, $this->recipient, $id, $review['revision'], false))->toBe('declined')
+        ->and(($this->accept)($id, $review['revision']))->toBe('declined')
+        ->and(($this->issue)())->not->toBe($id);
+    $this->assertDatabaseCount('role_assignments', 0);
+    expect(DB::table('employee_invitation_notices')->where('event', 'declined')->count())->toBe(1);
+});
