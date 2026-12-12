@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { RoleDetails, type Role } from '@/components/role-details';
 import { Badge } from '@/components/ui/badge';
 import { edit as assignments } from '@/routes/assignments';
+import { review } from '@/routes/deactivation';
 import { edit } from '@/routes/delegation';
 import { index as invitations } from '@/routes/employee-invitations';
 
@@ -17,7 +18,9 @@ export default function Employees({
     employees,
     assignmentTargets,
     delegationTargets,
+    ownerMembership,
 }: {
+    ownerMembership: number | null;
     employees: Employee[];
     assignmentTargets: number[];
     delegationTargets: number[];
@@ -47,9 +50,13 @@ export default function Employees({
                     Select an assigned role to see its permissions and scope.
                 </p>
             </header>
-            {(errors.delegation || errors.assignment) && (
+            {(errors.delegation ||
+                errors.assignment ||
+                errors.deactivation) && (
                 <p role="alert" className="text-sm text-destructive">
-                    {errors.delegation || errors.assignment}
+                    {errors.delegation ||
+                        errors.assignment ||
+                        errors.deactivation}
                 </p>
             )}
             <ul className="divide-y rounded-xl border bg-card">
@@ -100,6 +107,20 @@ export default function Employees({
                                     Delegation list · #{employee.membership_id}
                                 </Link>
                             )}
+                            {ownerMembership !== null &&
+                                ownerMembership !== employee.membership_id &&
+                                employee.status === 'active' && (
+                                    <Link
+                                        className="basis-full text-sm font-medium text-destructive underline underline-offset-4"
+                                        aria-label={`Deactivate ${employee.name}, employee #${employee.membership_id}`}
+                                        href={review([
+                                            currentTeam!.slug,
+                                            employee.membership_id,
+                                        ])}
+                                    >
+                                        Deactivate
+                                    </Link>
+                                )}
                         </div>
                         <div className="min-w-0">
                             {!employee.roles.length ? (

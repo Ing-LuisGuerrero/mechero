@@ -43,7 +43,8 @@ class EnsureDashboardAccess
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
-                'dashboard', 'employees', 'roles', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
+                'dashboard', 'employees', 'roles', 'deactivation.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
+                'deactivation.store',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
                 'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
@@ -58,7 +59,7 @@ class EnsureDashboardAccess
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*'))
+                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*', 'deactivation.*'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))
                     || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
@@ -66,7 +67,7 @@ class EnsureDashboardAccess
                 }
                 // An open form belongs to the original session and destination,
                 // even if another tab signs in again as the same owner.
-                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove'))
+                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store'))
                     || ! hash_equals($binding, (string) $request->header('X-Dashboard-Context')))) {
                     throw new AuthorizationException;
                 }

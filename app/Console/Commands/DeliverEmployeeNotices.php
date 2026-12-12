@@ -18,15 +18,19 @@ use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Transport\RoundRobinTransport;
 
-class DeliverInvitationNotices extends Command
+class DeliverEmployeeNotices extends Command
 {
-    protected $signature = 'invitations:deliver';
+    protected $signature = 'employees:deliver';
 
-    protected $description = 'Send due employee invitation emails without replaying access changes';
+    protected $description = 'Send due employee emails without replaying access changes';
 
     public function handle(DatabaseClock $clock, EmployeeInvitations $invitations, EffectivePermissions $permissions): int
     {
-        $due = DB::table('employee_invitation_notices')->where('deliver_at', '<=', $clock->now()->format('Y-m-d H:i:s.u'))
+        $now = $clock->now()->format('Y-m-d H:i:s.u');
+        $due = DB::table('employee_invitation_notices')->where('deliver_at', '<=', $now)
+            ->select('id', 'created_at', 'deliver_at', 'attempts', 'event', 'invitation_id as target_id')
+            ->unionAll(DB::table('employee_deactivations')->where('deliver_at', '<=', $now)
+                ->selectRaw("id, created_at, deliver_at, attempts, 'deactivated' as event, membership_id as target_id"))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
         if ($due->isEmpty()) {
             return self::SUCCESS;
@@ -37,7 +41,7 @@ class DeliverInvitationNotices extends Command
         if (config('mail.to') || config("mail.mailers.$mailer.to")
             || $transport instanceof LogTransport || $transport instanceof RoundRobinTransport
             || ($transport instanceof ArrayTransport && ! app()->environment('testing'))) {
-            $this->error('Invitation delivery requires a direct, non-logging mail transport.');
+            $this->error('Employee email requires a direct, non-logging mail transport.');
 
             return self::FAILURE;
         }
@@ -51,14 +55,17 @@ class DeliverInvitationNotices extends Command
                 1 => $now->addHour(),
                 default => null,
             };
-            $row = DB::table('employee_invitation_notices')->where('id', $notice->id);
+            $deactivation = $notice->event === 'deactivated';
+            $row = DB::table($deactivation ? 'employee_deactivations' : 'employee_invitation_notices')->where('id', $notice->id);
             if (! (clone $row)->where('deliver_at', $notice->deliver_at)->where('attempts', $notice->attempts)
                 ->update(['attempts' => $notice->attempts + 1, 'deliver_at' => $retry?->format('Y-m-d H:i:s.u')])) {
                 continue;
             }
 
             $mail = CarbonImmutable::parse($notice->created_at, 'UTC')->gt($now->subDays(30))
-                ? DB::transaction(fn () => $this->messageFor($notice->invitation_id, $notice->event, $invitations, $permissions)) : null;
+                ? DB::transaction(fn () => $deactivation
+                    ? $this->deactivationMessage($notice->target_id)
+                    : $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions)) : null;
             if ($mail !== null) {
                 try {
                     $sent = Mail::raw($mail['body'], fn (Message $message) => $message->to($mail['to'])->subject($mail['subject']));
@@ -76,12 +83,24 @@ class DeliverInvitationNotices extends Command
         }
 
         if ($failed) {
-            $this->error('One or more invitation emails could not be sent.');
+            $this->error('One or more employee emails could not be sent.');
 
             return self::FAILURE;
         }
 
         return self::SUCCESS;
+    }
+
+    /** @return array{to: string, subject: string, body: string}|null */
+    private function deactivationMessage(int $membership): ?array
+    {
+        $recipient = Team::query()->join('team_members', 'teams.id', '=', 'team_members.team_id')
+            ->join('users', 'users.id', '=', 'team_members.user_id')
+            ->where('teams.is_personal', false)->where('team_members.id', $membership)
+            ->whereNotNull('users.email_verified_at')->toBase()->first(['teams.name', 'users.email']);
+
+        return $recipient ? ['to' => $recipient->email, 'subject' => 'Mechero access update',
+            'body' => "Your employee access at {$recipient->name} was deactivated."] : null;
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

@@ -3,7 +3,7 @@
 use App\Models\TeamInvitation;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('invitations:deliver')->everyMinute()->withoutOverlapping();
+Schedule::command('employees:deliver')->everyMinute()->withoutOverlapping();
 
 Schedule::call(function () {
     TeamInvitation::query()

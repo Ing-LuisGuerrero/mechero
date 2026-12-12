@@ -11,13 +11,16 @@ use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\DashboardSessions;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\RoleAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 function employeeAt(Team $restaurant): User
@@ -43,6 +46,79 @@ beforeEach(function () {
 
         return $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
     };
+});
+
+it('deactivates a personnel administrator once without affecting other restaurants or exposing the owner note', function (bool $withdrawn) {
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
+    $sessions = app(DashboardSessions::class);
+    $credential = $sessions->authenticateWithPassword($this->employee->email, 'password');
+    expect($sessions->availableRestaurants($credential))->toHaveCount(2);
+    $membership = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    if ($withdrawn) {
+        $this->restaurant->update(['withdrawn_at' => now()]);
+    }
+    $url = route('deactivation.review', [$this->restaurant, $membership->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertOk()
+        ->assertHeader('Cache-Control', 'no-store, private')->assertInertia(fn ($page) => $page->component('deactivation')
+        ->missing('auth')->missing('teams')->where('employee.name', $this->employee->name))->inertiaProps('employee');
+    $data = $review + ['confirmed' => true, 'reason' => str_repeat('é', 1000)];
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
+        ->and($membership->dashboard_entry_version)->toBe(1)
+        ->and($this->employee->belongsToTeam($this->restaurant))->toBeFalse()
+        ->and($this->employee->teamRole($this->restaurant))->toBeNull()
+        ->and($sessions->availableRestaurants($credential))->toBe([$other->only('name', 'slug')]);
+    $this->assertDatabaseHas('role_assignments', ['membership_id' => $membership->id, 'role_snapshot_id' => $role->id]);
+    $event = DB::table('employee_deactivations')->sole();
+    expect(Crypt::decryptString($event->reason))->toBe($data['reason']);
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page
+        ->where('employees.1.role_state', 'historical')->missing('employees.1.reason'));
+    $this->artisan('employees:deliver')->assertSuccessful();
+    $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+    expect($email->getTo()[0]->getAddress())->toBe($this->employee->email)
+        ->and($email->getTextBody())->toBe('Your employee access at Mechero was deactivated.');
+    $this->actingAs($this->owner)->get(route('teams.edit', $this->restaurant))->assertInertia(fn ($page) => $page->has('members', 1));
+    $this->delete(route('teams.members.destroy', [$this->restaurant, $this->employee]))->assertNotFound();
+    $this->actingAs($this->employee)->get(route('teams.edit', $this->restaurant))->assertForbidden();
+    $membership->update(['status' => EmploymentStatus::Active]);
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    expect($membership->refresh()->status)->toBe(EmploymentStatus::Active)
+        ->and($sessions->availableRestaurants($credential))->toHaveCount(1);
+    $this->assertDatabaseCount('employee_deactivations', 1);
+})->with([false, true]);
+
+it('denies deactivation to personnel administrators and protects owner and foreign employments', function () {
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $target = employeeAt($this->restaurant);
+    $url = fn ($id) => route('deactivation.review', [$this->restaurant, $id]);
+    $local = $url($this->permissions->activeEmployment($this->restaurant, $target)->id);
+    $this->dashboardAs($this->employee, $this->restaurant)->get($local)->assertForbidden();
+    $this->post($local, ['confirmed' => true])->assertForbidden();
+    $protected = $url($this->permissions->activeEmployment($this->restaurant, $this->owner)->id);
+    $this->dashboardAs($this->owner, $this->restaurant)->get($protected)->assertForbidden();
+    $this->post($protected)->assertForbidden();
+    $foreign = app(CreateTeam::class)->handle($this->owner, 'Elsewhere');
+    $this->get($url($foreign->memberships()->first()->id))->assertNotFound();
+    $this->assertDatabaseCount('employee_deactivations', 0);
+});
+
+it('requires explicit confirmation and rejects private note overflow, changed targets and newer activations', function () {
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('deactivation.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('employee');
+    $this->post($url, $review)->assertSessionHasErrors('confirmed');
+    $data = $review + ['confirmed' => true];
+    $this->post($url, $data + ['reason' => str_repeat('x', 1001)])->assertSessionHasErrors('reason')->assertSessionMissing('_old_input.reason');
+    $other = $this->permissions->activeEmployment($this->restaurant, employeeAt($this->restaurant));
+    $this->post(route('deactivation.store', [$this->restaurant, $other->id]), $data)->assertSessionHasErrors('deactivation');
+    $member->increment('dashboard_entry_version');
+    $this->post($url, $data)->assertSessionHasErrors('deactivation');
+    $this->assertDatabaseCount('employee_deactivations', 0);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active)->and($other->refresh()->status)->toBe(EmploymentStatus::Active);
 });
 
 test('restaurant creation establishes independent ownership and one active owner employment without an invitation', function () {

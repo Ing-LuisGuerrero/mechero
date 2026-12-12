@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Teams;
 
+use App\Enums\EmploymentStatus;
 use App\Enums\TeamRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Teams\UpdateTeamMemberRequest;
@@ -24,6 +25,7 @@ class TeamMemberController extends Controller
 
         $team->memberships()
             ->where('user_id', $user->id)
+            ->where('status', EmploymentStatus::Active)
             ->firstOrFail()
             ->update(['role' => $newRole]);
 
@@ -43,6 +45,7 @@ class TeamMemberController extends Controller
 
         $team->memberships()
             ->where('user_id', $user->id)
+            ->where('status', EmploymentStatus::Active)
             ->firstOrFail()
             ->delete();
 

@@ -39,6 +39,7 @@ class EmployeeAccessController extends Controller
         }
 
         return Inertia::render('employees', [
+            'ownerMembership' => $owner ? $ownerId : null,
             'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
         ]);
     }

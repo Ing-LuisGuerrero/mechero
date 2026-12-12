@@ -4,6 +4,7 @@ namespace App\Concerns;
 
 use App\Data\TeamPermissions;
 use App\Data\UserTeam;
+use App\Enums\EmploymentStatus;
 use App\Enums\TeamPermission;
 use App\Enums\TeamRole;
 use App\Models\Membership;
@@ -25,6 +26,7 @@ trait HasTeams
     public function teams(): BelongsToMany
     {
         return $this->belongsToMany(Team::class, 'team_members', 'user_id', 'team_id')
+            ->wherePivot('status', EmploymentStatus::Active->value)
             ->withPivot(['role'])
             ->withTimestamps();
     }
@@ -129,6 +131,7 @@ trait HasTeams
     {
         return $this->teamMemberships()
             ->where('team_id', $team->id)
+            ->where('status', EmploymentStatus::Active)
             ->first()
             ?->role;
     }

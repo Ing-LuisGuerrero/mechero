@@ -161,6 +161,37 @@ test('an owner can distinguish historical assignments and inspect same-name role
     ).toBeVisible();
 });
 
+test('an owner can cancel or confirm deactivation and retain historical roles', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await expect(
+        page.getByRole('link', { name: /Deactivate (Rosa López|Ana Cruz)/ }),
+    ).toHaveCount(0);
+    const deactivate = page.getByRole('link', {
+        name: /Deactivate Marco Ruiz/,
+    });
+    await deactivate.click();
+    await expect(page.getByText('Active → Inactive')).toBeVisible();
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await deactivate.click();
+    await page
+        .getByLabel('Private owner note (optional)')
+        .fill('Private scheduling note');
+    await page.getByRole('button', { name: 'Deactivate employee' }).click();
+    const employee = page
+        .getByRole('listitem')
+        .filter({ hasText: 'Marco Ruiz' });
+    await expect(employee).toContainText(
+        'Historical roles · No current access',
+    );
+    await expect(employee).toContainText('Floor team');
+    await expect(deactivate).toHaveCount(0);
+    await expect(page.getByText('Private scheduling note')).toHaveCount(0);
+});
+
 test('an owner reviews an edited role and retries a lost confirmation without creating another copy', async ({
     page,
 }) => {
