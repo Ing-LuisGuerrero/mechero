@@ -74,7 +74,7 @@ $departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leavin
 $cafe->members()->attach($departing, ['role' => TeamRole::Member, 'status' => 'inactive']);
 $restaurant->members()->attach($departing, ['role' => TeamRole::Member]);
 
-foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination'] as $name) {
+foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination', 'both-areas'] as $name) {
     $user = User::factory()->create([
         'email' => $name.'@example.test',
         'two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'),

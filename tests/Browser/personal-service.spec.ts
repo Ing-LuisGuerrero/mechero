@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
 async function signIn(page: Page, email: string) {
@@ -6,6 +6,54 @@ async function signIn(page: Page, email: string) {
     await page.locator('#password').fill('password');
     await page.locator('button[type=submit]').click();
 }
+
+async function expectAreaCookies(context: BrowserContext, ...names: string[]) {
+    const cookies = (await context.cookies()).filter(({ name }) =>
+        name.startsWith('__Host-mechero_'),
+    );
+    expect(cookies.map(({ name }) => name).sort()).toEqual(
+        names.map((name) => `__Host-mechero_${name}`).sort(),
+    );
+    for (const { value: _, ...attributes } of cookies) {
+        expect(attributes).toMatchObject({
+            domain: 'localhost',
+            path: '/',
+            secure: true,
+            httpOnly: true,
+            sameSite: 'Lax',
+            expires: -1,
+        });
+    }
+}
+
+test('cancelling Dashboard MFA leaves the same employee able to finish Service MFA', async ({
+    page,
+    context,
+}) => {
+    const service = await context.newPage();
+    await page.goto('/dashboard-login');
+    await signIn(page, 'both-areas@example.test');
+    await expect(page.getByLabel('Authenticator code')).toBeVisible();
+    await service.goto('/service-login');
+    await signIn(service, 'both-areas@example.test');
+    await expect(service.getByLabel('Authenticator code')).toBeVisible();
+    await expectAreaCookies(
+        context,
+        'dashboard_pending',
+        'personal_service_pending',
+    );
+
+    await page
+        .getByRole('button', { name: 'Cancel sign-in', exact: true })
+        .click();
+    await expect(page.getByLabel('Email address')).toBeVisible();
+    await expectAreaCookies(context, 'personal_service_pending');
+    await service.getByRole('button', { name: 'Use a recovery code' }).click();
+    await service.getByLabel('Recovery code').fill('browser-recovery-code');
+    await service.getByRole('button', { name: 'Verify code' }).click();
+    await expect(service.getByText(/No branches are available/)).toBeVisible();
+    await expectAreaCookies(context, 'personal_service');
+});
 
 test('Service requires a branch choice and signs out its tabs without ending Dashboard or account access', async ({
     page,
@@ -29,6 +77,7 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await dashboard.goto('/dashboard-login');
     await signIn(dashboard, 'directory@example.test');
     await expect(dashboard.getByText('Casa Norte')).toBeVisible();
+    await expectAreaCookies(context, 'dashboard', 'personal_service');
     const other = await context.newPage();
     await other.goto('/service');
     await other.getByRole('link', { name: 'Centro at Casa Verde' }).click();
@@ -37,6 +86,7 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await other.getByText('Sign out of Service').click();
     await expect(other).toHaveURL(/\/service-login$/);
     await expect(page).toHaveURL(/\/service-login$/);
+    await expectAreaCookies(context, 'dashboard');
     await dashboard.reload();
     await expect(dashboard.getByText('Casa Norte')).toBeVisible();
     await page.goto('/settings/teams');

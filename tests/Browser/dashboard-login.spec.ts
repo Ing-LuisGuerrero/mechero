@@ -370,12 +370,12 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
     await expect(page.getByLabel('Authenticator code')).toBeVisible();
     expect(
         (await context.cookies()).find(
-            (cookie) => cookie.name === 'mechero_dashboard_pending_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
         )?.httpOnly,
     ).toBe(true);
     expect(
         (await context.cookies()).some(
-            (cookie) => cookie.name === 'mechero_dashboard_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard',
         ),
     ).toBe(false);
     let release!: () => void;
@@ -407,7 +407,7 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
     await expect(page.getByLabel('Email address')).toBeVisible();
     expect(
         (await context.cookies()).some(
-            (cookie) => cookie.name === 'mechero_dashboard_pending_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
         ),
     ).toBe(false);
     await page.getByLabel('Email address').fill('cancel@example.test');
@@ -432,12 +432,12 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
     await expect(page.getByText(/No restaurants are available/)).toBeVisible();
     const cookies = await context.cookies();
     expect(
-        cookies.find((cookie) => cookie.name === 'mechero_dashboard_local')
+        cookies.find((cookie) => cookie.name === '__Host-mechero_dashboard')
             ?.httpOnly,
     ).toBe(true);
     expect(
         cookies.some(
-            (cookie) => cookie.name === 'mechero_dashboard_pending_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
         ),
     ).toBe(false);
     await page.goto('/settings/profile');
@@ -460,7 +460,7 @@ test('a stale tab cannot cancel the newer tab login or clear its cookie', async 
     await expect(page.getByLabel('Email address')).toBeVisible();
     expect(
         (await context.cookies()).some(
-            (cookie) => cookie.name === 'mechero_dashboard_pending_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
         ),
     ).toBe(true);
     await newer
@@ -688,7 +688,7 @@ test('cancelling the browser passkey prompt consumes its server challenge', asyn
     );
     expect(
         (await context.cookies()).some(
-            (cookie) => cookie.name === 'mechero_dashboard_passkey_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard_passkey',
         ),
     ).toBe(false);
     await expect(
@@ -856,7 +856,7 @@ test('visible input renews Dashboard and sign-out closes its tabs without loggin
     await expect(page).toHaveURL(/\/dashboard-login$/);
     expect(
         (await context.cookies()).some(
-            (cookie) => cookie.name === 'mechero_dashboard_local',
+            (cookie) => cookie.name === '__Host-mechero_dashboard',
         ),
     ).toBe(false);
     await page.goto('/settings/teams');
