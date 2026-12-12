@@ -9,6 +9,7 @@ use App\Models\Team;
 use App\Models\User;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use SensitiveParameter;
 
@@ -16,13 +17,26 @@ class PersonalServiceSessions extends PersonalAreaSessions
 {
     protected const string MODEL = PersonalServiceSession::class;
 
+    /** @return Collection<int, Team> */
+    private function restaurants(User $user): Collection
+    {
+        return Team::query()->where('is_personal', false)
+            ->whereHas('memberships', fn ($query) => $query->where('user_id', $user->id))
+            ->orderBy('id')->sharedLock()->get();
+    }
+
     /** @return array<int, string> Branch IDs are unique across restaurants. */
     protected function employmentVersions(User $user): array
     {
-        $restaurants = Team::query()->where('is_personal', false)
-            ->whereHas('memberships', fn ($query) => $query->where('user_id', $user->id))
-            ->orderBy('id')->sharedLock()->pluck('id');
+        return $this->versions($user, $this->restaurants($user)->modelKeys());
+    }
 
+    /**
+     * @param  array<int, int>  $restaurants
+     * @return array<int, string>
+     */
+    private function versions(User $user, array $restaurants): array
+    {
         $versions = [];
         foreach (DB::table('service_entry_versions')->join('team_members', 'membership_id', '=', 'team_members.id')
             ->where('user_id', $user->id)->whereIn('team_id', $restaurants)->get(['branch_id', 'version']) as $row) {
@@ -30,6 +44,34 @@ class PersonalServiceSessions extends PersonalAreaSessions
         }
 
         return $versions;
+    }
+
+    /** @return list<array{name: string, slug: string, branches: list<array{id: int, name: string}>}> */
+    public function destinations(#[SensitiveParameter] string $credential): array
+    {
+        return DB::transaction(function () use ($credential) {
+            $session = $this->findSession($credential);
+            $actor = User::query()->sharedLock()->findOrFail($session->user_id);
+            $restaurants = $this->restaurants($actor);
+            $session = PersonalServiceSession::query()->sharedLock()->findOrFail($session->id);
+            $this->requireValid($session, $actor, $this->clock->now());
+            $versions = $this->versions($actor, $restaurants->modelKeys());
+            $choices = [];
+            foreach ($restaurants->sortBy('name') as $restaurant) {
+                $branches = [];
+                foreach ($this->permissions->availableServiceBranches($restaurant, $actor) as $branch) {
+                    if (($session->employment_versions[$branch['id']] ?? null) === ($versions[$branch['id']] ?? null)) {
+                        $branches[] = $branch;
+                    }
+                }
+                if ($branches) {
+                    $choices[] = ['name' => $restaurant->name, 'slug' => $restaurant->slug, 'branches' => $branches];
+                }
+            }
+            $this->requireValid($session, $actor, $this->clock->now());
+
+            return $choices;
+        });
     }
 
     /**

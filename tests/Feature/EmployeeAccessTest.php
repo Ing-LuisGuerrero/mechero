@@ -63,6 +63,9 @@ it('requires fresh personal Service authentication only where the last branch gr
     $read = fn ($credential, $branch) => $service->withAccess($this->restaurant, $branch, $credential,
         fn ($user, $restaurant, $destination) => [$user->id, $restaurant->id, $destination->name]);
     $old = $login();
+    expect($service->destinations($old))->toBe([['name' => 'Mechero', 'slug' => $this->restaurant->slug, 'branches' => [
+        ['id' => $this->north->id, 'name' => 'North'], ['id' => $this->south->id, 'name' => 'South'],
+    ]]]);
     expect($read($old, $this->north))->toBe([$this->employee->id, $this->restaurant->id, 'North']);
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
     expect(fn () => $read($old, $this->north))->toThrow(AuthorizationException::class);
@@ -70,7 +73,9 @@ it('requires fresh personal Service authentication only where the last branch gr
     expect(fn () => $read($old, $this->north))->toThrow(AuthorizationException::class)
         ->and($read($old, $this->south)[2])->toBe('South')
         ->and($read($login(), $this->north)[2])->toBe('North');
+    expect($service->destinations($old)[0]['branches'])->toBe([['id' => $this->south->id, 'name' => 'South']]);
     $this->south->update(['is_active' => false]);
+    expect($service->destinations($old))->toBe([]);
     expect(fn () => $read($old, $this->south))->toThrow(AuthorizationException::class);
 });
 

@@ -48,7 +48,7 @@ class TeamController extends Controller
                 ...get_object_vars($user->toUserTeam($team)),
                 'canRename' => Gate::allows('update', $team),
                 'dashboard' => $permissions->has($team, $user, AccessPermission::AccessDashboard),
-                'serviceBranches' => $permissions->availableServiceBranches($team, $user),
+                'serviceBranches' => array_column($permissions->availableServiceBranches($team, $user), 'name'),
             ]),
         ]);
     }
