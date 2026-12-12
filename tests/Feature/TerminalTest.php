@@ -11,8 +11,10 @@ use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\RoleAdministration;
+use App\Services\TerminalEmployees;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function () {
     $this->time = CarbonImmutable::parse('2026-12-31 23:59:00.123456', 'UTC');
@@ -26,6 +28,9 @@ beforeEach(function () {
     $this->terminal = fn ($branch) => ServiceTerminal::forceCreate(['name' => 'Counter', 'branch_id' => $branch->id,
         'authorized_at' => $this->time, 'credential_hash' => hash('sha256', random_bytes(32))]);
     $this->device = ($this->terminal)($this->north);
+    $this->proof = bin2hex(random_bytes(32));
+    $this->device->forceFill(['credential_hash' => hash('sha256', $this->proof)])->save();
+    $this->selection = app(TerminalEmployees::class);
     $this->url = route('terminals.index', [$this->restaurant, $this->north->id]);
     $this->target = $this->url.'/'.$this->device->id;
     $this->employee = User::factory()->create();
@@ -41,6 +46,60 @@ beforeEach(function () {
         return $role;
     };
     $this->withCredentials();
+});
+
+it('lists only eligible names and verifies just the selected employee until branch access changes', function () {
+    $this->employee->update(['name' => $this->owner->name]);
+    ($this->grant)(AccessPermission::ViewTerminals);
+    $names = fn () => $this->selection->names($this->restaurant, $this->proof);
+    expect($names())->toHaveCount(1);
+    $grant = function ($branch) {
+        $definition = new RoleDefinition($this->restaurant->id, 'Service', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$branch->id]);
+        $role = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+
+        return $role;
+    };
+    $grant($this->south);
+    expect($names())->toHaveCount(1);
+    $north = $grant($this->north);
+    [$owner, $employee] = $names();
+    expect(array_keys($employee))->toBe(['name', 'selection'])
+        ->and($employee['name'])->toBe($owner['name'])->and($employee['selection'])->not->toBe($owner['selection']);
+    $verify = fn ($entry, $check) => $this->selection->verifySelection($this->restaurant, $this->proof, $entry['selection'], $check);
+    expect($verify($owner, fn () => true)->id)->toBe($this->owner->id)
+        ->and($verify($employee, fn () => true)->id)->toBe($this->employee->id)
+        ->and($verify($employee, fn ($restaurant, $user) => $user->is($this->owner)))->toBeNull();
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
+    expect($verify($employee, fn () => throw new LogicException))->toBeNull()->and($names())->toBe([$owner]);
+});
+
+it('blocks names and verification after :dataset', function (string $change) {
+    $entry = $this->selection->names($this->restaurant, $this->proof)[0]['selection'];
+    match ($change) {
+        'expiry' => $this->time = $this->time->addDays(30),
+        'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
+        'suspension' => $this->north->update(['is_active' => false]),
+        'closure' => $this->north->forceFill(['permanently_closed_at' => $this->time])->save(),
+        'rotation' => $this->device->forceFill(['credential_hash' => hash('sha256', random_bytes(32))])->save(),
+        'revocation' => $this->device->forceFill(['revoked_at' => $this->time])->save(),
+        'restaurant change' => $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Other'),
+    };
+    expect(fn () => $this->selection->names($this->restaurant, $this->proof))->toThrow(HttpException::class)
+        ->and(fn () => $this->selection->verifySelection($this->restaurant, $this->proof, $entry, fn () => throw new LogicException))->toThrow(HttpException::class);
+})->with(['expiry', 'withdrawal', 'suspension', 'closure', 'rotation', 'revocation', 'restaurant change']);
+
+it('rejects another device’s selection and expiry during verification', function () {
+    $entry = $this->selection->names($this->restaurant, $this->proof)[0]['selection'];
+    $proof = bin2hex(random_bytes(32));
+    ($this->terminal)($this->north)->forceFill(['credential_hash' => hash('sha256', $proof)])->save();
+    expect($this->selection->verifySelection($this->restaurant, $proof, $entry, fn () => throw new LogicException))->toBeNull();
+    $result = $this->selection->verifySelection($this->restaurant, $this->proof, $entry, function () {
+        $this->time = $this->time->addDays(30);
+
+        return true;
+    });
+    expect($result)->toBeNull();
 });
 
 it('lists only the authorized branch and distinguishes duplicate names without revealing credentials', function () {

@@ -34,21 +34,27 @@ class EffectivePermissions
         }
 
         foreach ($this->roles($restaurant, $user) as $role) {
-            $grant = $role->grants[$permission->value] ?? null;
-            if ($grant === null) {
-                continue;
-            }
-            if (! $permission->isBranchScoped()) {
-                if ($grant['scope'] === PermissionScope::Restaurant->value) {
-                    return true;
-                }
-            } elseif ($grant['scope'] === PermissionScope::AllBranches->value
-                || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true))) {
+            if ($this->grants($role, $permission, $branch)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    public function grants(RoleSnapshot $role, AccessPermission $permission, ?Branch $branch): bool
+    {
+        $grant = $role->grants[$permission->value] ?? null;
+        if ($grant === null) {
+            return false;
+        }
+        if (! $permission->isBranchScoped()) {
+            return $grant['scope'] === PermissionScope::Restaurant->value;
+        }
+
+        return $branch !== null && $role->restaurant_id === $branch->restaurant_id
+            && ($grant['scope'] === PermissionScope::AllBranches->value
+                || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true)));
     }
 
     public function activeEmployment(Team $restaurant, User $user): ?Membership
