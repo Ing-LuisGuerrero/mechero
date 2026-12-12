@@ -16,6 +16,7 @@ use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\EmployeeInvitations;
+use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -49,6 +50,28 @@ beforeEach(function () {
 
         return $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
     };
+});
+
+it('requires fresh personal Service authentication only where the last branch grant was lost', function () {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    foreach ([$north, $south] as $role) {
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    $service = app(PersonalServiceSessions::class);
+    $login = fn () => $service->authenticateWithPassword($this->employee->email, 'password');
+    $read = fn ($credential, $branch) => $service->withAccess($this->restaurant, $branch, $credential,
+        fn ($user, $restaurant, $destination) => [$user->id, $restaurant->id, $destination->name]);
+    $old = $login();
+    expect($read($old, $this->north))->toBe([$this->employee->id, $this->restaurant->id, 'North']);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $north);
+    expect(fn () => $read($old, $this->north))->toThrow(AuthorizationException::class);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    expect(fn () => $read($old, $this->north))->toThrow(AuthorizationException::class)
+        ->and($read($old, $this->south)[2])->toBe('South')
+        ->and($read($login(), $this->north)[2])->toBe('North');
+    $this->south->update(['is_active' => false]);
+    expect(fn () => $read($old, $this->south))->toThrow(AuthorizationException::class);
 });
 
 it('shows only current area choices without entering a remembered restaurant or branch', function () {

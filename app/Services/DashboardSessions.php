@@ -14,7 +14,6 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Laravel\Passkeys\Actions\GenerateVerificationOptions;
 use Laravel\Passkeys\Actions\VerifyPasskey;
 use Laravel\Passkeys\Passkeys;
@@ -24,39 +23,20 @@ use Webauthn\PublicKeyCredential;
 use Webauthn\PublicKeyCredentialRequestOptions;
 
 /** Authentication and authority only; HTTP transport belongs to the Dashboard login endpoints. */
-class DashboardSessions
+class DashboardSessions extends PersonalAreaSessions
 {
-    private const IDLE_MINUTES = 30;
-
-    private const ABSOLUTE_HOURS = 12;
+    protected const string MODEL = DashboardSession::class;
 
     private const PENDING_MFA_MINUTES = 5;
 
     public function __construct(
-        private DatabaseClock $clock,
-        private EffectivePermissions $permissions,
-        private AccountSecondFactor $secondFactor,
+        DatabaseClock $clock,
+        EffectivePermissions $permissions,
+        AccountSecondFactor $secondFactor,
         private GenerateVerificationOptions $passkeyOptions,
         private VerifyPasskey $verifyPasskey,
-    ) {}
-
-    /**
-     * Complete one fresh password/configured-MFA ceremony without authenticating
-     * the account guard. The returned secret is for the Dashboard cookie only.
-     * This is not the multi-step browser or passkey login flow.
-     */
-    public function authenticateWithPassword(
-        string $email,
-        #[SensitiveParameter] string $password,
-        #[SensitiveParameter] ?string $code = null,
-        #[SensitiveParameter] ?string $recoveryCode = null,
-    ): string {
-        return DB::transaction(function () use ($email, $password, $code, $recoveryCode): string {
-            $user = $this->requirePassword($email, $password);
-            $this->secondFactor->verify($user, $code, $recoveryCode);
-
-            return $this->issue($user, $this->employmentVersions($user), $this->clock->now());
-        });
+    ) {
+        parent::__construct($clock, $permissions, $secondFactor);
     }
 
     /**
@@ -177,23 +157,6 @@ class DashboardSessions
         }
     }
 
-    /**
-     * Resolve identity for Laravel's request guard, without renewing activity.
-     * This snapshot grants no restaurant/action authority: protected work must
-     * still use withAccess and enforce its own action permissions there.
-     */
-    public function authenticatedUser(#[SensitiveParameter] string $credential): User
-    {
-        return DB::transaction(function () use ($credential): User {
-            $session = $this->findSession($credential);
-            $user = User::query()->sharedLock()->findOrFail($session->user_id);
-            $session = DashboardSession::query()->sharedLock()->findOrFail($session->id);
-            $this->requireValid($session, $user, $this->clock->now());
-
-            return $user;
-        });
-    }
-
     /** @return list<array{name: string, slug: string}> */
     public function availableRestaurants(#[SensitiveParameter] string $credential): array
     {
@@ -258,55 +221,6 @@ class DashboardSessions
         });
     }
 
-    public function remainingMilliseconds(#[SensitiveParameter] string $credential): int
-    {
-        return $this->sessionClock($credential, false);
-    }
-
-    /** Only deliberate visible activity reports may call this method. */
-    public function recordActivity(#[SensitiveParameter] string $credential): int
-    {
-        return $this->sessionClock($credential, true);
-    }
-
-    private function sessionClock(#[SensitiveParameter] string $credential, bool $activity): int
-    {
-        return DB::transaction(function () use ($credential, $activity): int {
-            $session = $this->findSession($credential);
-            $user = User::query()->sharedLock()->findOrFail($session->user_id);
-            $query = DashboardSession::query();
-            $activity ? $query->lockForUpdate() : $query->sharedLock();
-            $session = $query->findOrFail($session->id);
-            $now = $this->clock->now();
-            $this->requireValid($session, $user, $now);
-            if ($activity) {
-                $session->update(['idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES)->min($session->absolute_expires_at)]);
-            }
-
-            return (int) $now->diffInMilliseconds($session->idle_expires_at->min($session->absolute_expires_at));
-        });
-    }
-
-    /** Ends this browser profile's Dashboard credential only, including all its tabs. */
-    public function end(#[SensitiveParameter] string $credential): void
-    {
-        DB::transaction(function () use ($credential): void {
-            $session = DashboardSession::query()->where('credential_hash', hash('sha256', $credential))->lockForUpdate()->first();
-            if ($session !== null && $session->ended_at === null) {
-                $session->update(['ended_at' => $this->clock->now()]);
-            }
-        });
-    }
-
-    /** Future employee lanes must capture/check this same account-wide version. */
-    public function endAllFor(User $user): void
-    {
-        DB::transaction(function () use ($user): void {
-            $current = User::query()->lockForUpdate()->findOrFail($user->id);
-            $current->increment('employee_session_version');
-        });
-    }
-
     /** @return array{attempt_id: int, credential: string, requires_mfa: bool} */
     private function createPendingLogin(User $user, ?int $passkeyId, CarbonImmutable $now): array
     {
@@ -357,20 +271,8 @@ class DashboardSessions
         }
     }
 
-    private function requirePassword(string $email, #[SensitiveParameter] string $password): User
-    {
-        // Issuance, recovery-code consumption and security-version writers all
-        // serialize on this account row, without logging into the web guard.
-        $user = User::query()->where('email', $email)->lockForUpdate()->first();
-        if ($user === null || ! $user->hasVerifiedEmail() || ! Hash::check($password, $user->password)) {
-            throw new AuthorizationException('Fresh account authentication is required.');
-        }
-
-        return $user;
-    }
-
     /** @return array<int, int> */
-    private function employmentVersions(User $user): array
+    protected function employmentVersions(User $user): array
     {
         // Capture ending versions under the role-removal restaurant locks,
         // including employments without entry. Use stable restaurant order.
@@ -380,23 +282,6 @@ class DashboardSessions
 
         return Membership::query()->where('user_id', $user->id)->whereIn('team_id', $restaurantIds)
             ->pluck('dashboard_entry_version', 'id')->map(fn ($version) => (int) $version)->all();
-    }
-
-    /** @param array<int, int> $versions */
-    private function issue(User $user, array $versions, CarbonImmutable $now): string
-    {
-        $credential = bin2hex(random_bytes(32));
-        DashboardSession::query()->create([
-            'user_id' => $user->id,
-            'credential_hash' => hash('sha256', $credential),
-            'security_version' => $user->employee_session_version,
-            'employment_versions' => $versions,
-            'authenticated_at' => $now,
-            'idle_expires_at' => $now->addMinutes(self::IDLE_MINUTES),
-            'absolute_expires_at' => $now->addHours(self::ABSOLUTE_HOURS),
-        ]);
-
-        return $credential;
     }
 
     private function requirePendingLogin(DashboardLoginAttempt $attempt, User $user, CarbonImmutable $now): void
@@ -418,20 +303,5 @@ class DashboardSessions
             $user->two_factor_secret, $user->two_factor_confirmed_at?->toISOString(),
             $user->employee_session_version,
         ], JSON_THROW_ON_ERROR));
-    }
-
-    private function findSession(#[SensitiveParameter] string $credential): DashboardSession
-    {
-        return DashboardSession::query()->where('credential_hash', hash('sha256', $credential))->first()
-            ?? throw new AuthorizationException('Fresh Dashboard authentication is required.');
-    }
-
-    private function requireValid(DashboardSession $session, User $user, CarbonImmutable $now): void
-    {
-        if ($session->ended_at !== null || $session->security_version !== $user->employee_session_version
-            || ! $user->hasVerifiedEmail() || $now->greaterThanOrEqualTo($session->idle_expires_at)
-            || $now->greaterThanOrEqualTo($session->absolute_expires_at)) {
-            throw new AuthorizationException('Fresh Dashboard authentication is required.');
-        }
     }
 }

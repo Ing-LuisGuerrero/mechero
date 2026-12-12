@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\EmployeeAccessDirectory;
+use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -32,6 +33,33 @@ beforeEach(function () {
         $this->restaurant, $credential, false,
         fn (User $actor, Team $restaurant) => [$actor->id, $restaurant->id],
     );
+});
+
+it('rejects credentials from the other area and renews or ends only the chosen area', function () {
+    $service = app(PersonalServiceSessions::class);
+    $dashboard = $this->sessions->authenticateWithPassword($this->owner->email, 'password');
+    $personal = $service->authenticateWithPassword($this->owner->email, 'password');
+    expect(fn () => $service->authenticatedUser($dashboard))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->sessions->authenticatedUser($personal))->toThrow(AuthorizationException::class);
+    $this->time = $this->time->addMinutes(20);
+    expect($service->recordActivity($personal))->toBe(1800000)
+        ->and($this->sessions->remainingMilliseconds($dashboard))->toBe(600000);
+    $this->sessions->end($dashboard);
+    $this->actingAs(User::factory()->create());
+    expect($service->authenticatedUser($personal)->id)->toBe($this->owner->id);
+    $this->time = $this->time->addMinutes(30);
+    expect(fn () => $service->recordActivity($personal))->toThrow(AuthorizationException::class);
+});
+
+it('requires configured MFA for personal Service and honors account-wide revocation', function () {
+    $service = app(PersonalServiceSessions::class);
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['once']))])->save();
+    expect(fn () => $service->authenticateWithPassword($this->owner->email, 'password'))->toThrow(AuthorizationException::class);
+    $personal = $service->authenticateWithPassword($this->owner->email, 'password', recoveryCode: 'once');
+    expect(fn () => $this->sessions->authenticateWithPassword($this->owner->email, 'password', recoveryCode: 'once'))->toThrow(AuthorizationException::class);
+    $this->sessions->endAllFor($this->owner);
+    expect(fn () => $service->authenticatedUser($personal))->toThrow(AuthorizationException::class);
 });
 
 it('issues independent Dashboard credentials without logging into the account guard or storing the secrets', function () {
