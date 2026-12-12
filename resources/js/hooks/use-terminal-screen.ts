@@ -178,6 +178,9 @@ export function useTerminalScreen() {
             if (response.status === 422 && action === 'unlock') {
                 message =
                     'Could not unlock Service. Select your name and try again.';
+            } else if (response.status === 429 && action === 'unlock') {
+                message =
+                    'Service is busy. No PIN attempt was counted. Try again shortly.';
             } else if (!response.ok) throw new Error();
         } catch {
             message =

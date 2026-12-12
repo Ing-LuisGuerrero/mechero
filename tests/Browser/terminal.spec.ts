@@ -225,6 +225,15 @@ test('switching ends access in both tabs even if the next employee cancels or a 
         'Nora Sol',
     ]);
     await expect(tab.locator('body')).not.toContainText(/@|PIN|owner|Floor/i);
+    await page.route(
+        '**/terminal/unlock',
+        (route) => route.fulfill({ status: 429 }),
+        { times: 1 },
+    );
+    await unlock(page);
+    await expect(page.getByRole('alert')).toContainText(
+        'No PIN attempt was counted',
+    );
     await unlock(page, 'Alma Vidal', '731905');
     await expect(page.getByRole('alert')).toContainText('Could not unlock');
     await tab.getByRole('button', { name: 'Mario Cruz' }).click();

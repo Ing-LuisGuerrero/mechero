@@ -4,6 +4,7 @@ use App\Exceptions\AreaLoginUnavailable;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\LimitTerminalTraffic;
 use App\Http\Middleware\ProtectAreaLogin;
 use App\Http\Middleware\SelectBrowserMode;
 use App\Http\Middleware\SetTeamUrlDefaults;
@@ -35,7 +36,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // any authentication, context resolution or Inertia shared payload.
         $middleware->prependToPriorityList(StartSession::class, SelectBrowserMode::class);
         $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectAreaLogin::class);
-        $middleware->appendToPriorityList(ProtectAreaLogin::class, EnsureDashboardAccess::class);
+        $middleware->appendToPriorityList(ProtectAreaLogin::class, LimitTerminalTraffic::class);
+        $middleware->appendToPriorityList(LimitTerminalTraffic::class, EnsureDashboardAccess::class);
         $middleware->web(prepend: [SelectBrowserMode::class, ProtectAreaLogin::class], append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,

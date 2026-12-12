@@ -36,6 +36,15 @@ beforeEach(function () {
     };
 });
 
+it('counts a denied pairing lookup even when Dashboard rolls back the review', function () {
+    config(['terminal' => ['source' => 2, 'profile' => 1, 'pairing' => 3, 'screen' => 3, 'unlock' => 2]]);
+    $data = ['code' => $this->request['code'], 'name' => 'Front desk'];
+    $this->postJson("$this->url/pair", ['code' => 'xxxxxxxxxxxx'] + $data)->assertConflict();
+    $this->postJson("$this->url/pair", $data)->assertTooManyRequests();
+    $this->time = $this->time->addSecond();
+    $this->postJson("$this->url/pair", $data)->assertOk();
+});
+
 it('requires a matching screen and fresh account verification even for the owner preparing an inactive branch', function () {
     $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['single-use']))])->save();

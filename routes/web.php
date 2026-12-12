@@ -16,6 +16,7 @@ use App\Http\Controllers\TerminalModeController;
 use App\Http\Controllers\TerminalSessionController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\LimitTerminalTraffic;
 use App\Http\Middleware\SetTeamUrlDefaults;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
@@ -24,6 +25,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 Route::inertia('/', 'welcome')->name('home');
 
 Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaults::class)
+    ->middleware(LimitTerminalTraffic::class)
     ->controller(TerminalModeController::class)->group(function () {
         Route::get('/', 'show')->name('show');
         Route::post('enter', 'switchMode')->name('enter');
@@ -80,8 +82,8 @@ Route::prefix('{current_team}')
         Route::prefix('branches/{branch}/terminals')->whereNumber('branch')->name('terminals.')
             ->controller(TerminalController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
                 Route::get('/', 'index')->name('index');
-                Route::post('pair', 'pair')->name('pair');
-                Route::post('confirm', 'pair')->name('confirm');
+                Route::post('pair', 'pair')->middleware(LimitTerminalTraffic::class)->name('pair');
+                Route::post('confirm', 'pair')->middleware(LimitTerminalTraffic::class)->name('confirm');
                 Route::get('{terminal}/revocation', 'revocation')->whereNumber('terminal')->name('review');
                 Route::delete('{terminal}', 'revocation')->whereNumber('terminal')->name('revoke');
             });
