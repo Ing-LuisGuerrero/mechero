@@ -1615,7 +1615,13 @@ test('assignment choices keep branch preparation separate from closed scopes and
     expect($this->roles->assignmentChoices($this->restaurant, $actor, $this->employee))->toBe([
         'assignable' => [$mixed->id, $south->id, $all->id], 'removable' => [$north->id],
     ]);
+    $url = route('delegation.edit', [$this->restaurant, $this->permissions->activeEmployment($this->restaurant, $actor)->id]);
+    $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page
+        ->where('roles.0.removalOnly', false)->where('roles.1.removalOnly', false));
     DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    $this->get($url)->assertInertia(fn ($page) => $page
+        ->where('roles.0.removalOnly', true)->where('roles.1.removalOnly', true)
+        ->where('roles.2.removalOnly', false)->where('roles.3.removalOnly', false));
     expect($this->roles->assignmentChoices($this->restaurant, $actor, $this->employee))->toBe([
         'assignable' => [$south->id, $all->id], 'removable' => [$north->id],
     ])->and(fn () => $this->roles->assign($this->restaurant, $actor, $this->employee, $mixed))->toThrow(DomainException::class);

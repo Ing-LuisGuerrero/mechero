@@ -29,4 +29,16 @@ class RoleSnapshot extends Model
     {
         return ['template' => RoleTemplate::class, 'grants' => 'array'];
     }
+
+    /** @param list<int> $closedBranchIds */
+    public function namesClosedBranch(array $closedBranchIds): bool
+    {
+        foreach ($this->grants as $grant) {
+            if (array_intersect($grant['branch_ids'], $closedBranchIds)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -113,6 +113,12 @@ class Team extends Model
         return $this->hasMany(Branch::class, 'restaurant_id');
     }
 
+    /** @return list<int> */
+    public function closedBranchIds(): array
+    {
+        return array_values($this->branches()->whereNotNull('permanently_closed_at')->pluck('id')->all());
+    }
+
     /**
      * Get the attributes that should be cast.
      *

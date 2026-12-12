@@ -15,7 +15,7 @@ type Props = {
     administrator: { membership_id: number; name: string };
     selected: number[];
     revision: string;
-    roles: (Role & { protected: boolean })[];
+    roles: (Role & { protected: boolean; removalOnly: boolean })[];
 };
 
 export default function Delegation({
@@ -153,6 +153,15 @@ export default function Delegation({
                                     <p className="text-sm">
                                         Only the owner can grant this role.
                                         Remove it from this list before saving.
+                                    </p>
+                                )}
+                                {role.removalOnly && (
+                                    <p className="text-sm">
+                                        <strong>Removal only.</strong> A branch
+                                        named in this role has permanently
+                                        closed. You can delegate removal of
+                                        existing assignments, but not new
+                                        assignments or invitations.
                                     </p>
                                 )}
                                 <PermissionList role={role} />

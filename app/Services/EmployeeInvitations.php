@@ -116,7 +116,7 @@ class EmployeeInvitations
                 throw new AuthorizationException;
             }
 
-            $closed = $restaurant->branches()->whereNotNull('permanently_closed_at')->pluck('id');
+            $closed = $restaurant->closedBranchIds();
 
             return array_values(EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->with(['role', 'authorizer'])
                 ->orderByDesc('id')->get()->map(function (EmployeeInvitation $offer) use ($restaurant, $closed) {
@@ -126,8 +126,7 @@ class EmployeeInvitations
                         'id' => $offer->id, 'email' => $offer->email, 'revision' => $offer->revision,
                         'role' => $offer->role->only('id', 'name'), 'expires_at' => $offer->expires_at,
                         'status' => $status,
-                        'needsReplacement' => $status === 'pending' && collect($offer->role->grants)
-                            ->contains(fn ($grant) => $closed->intersect($grant['branch_ids'])->isNotEmpty()),
+                        'needsReplacement' => $status === 'pending' && $offer->role->namesClosedBranch($closed),
                     ];
                 })->all());
         });

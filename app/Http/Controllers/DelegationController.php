@@ -27,6 +27,7 @@ class DelegationController extends Controller
         }
 
         $selected = array_column($list['roles'], 'id');
+        $closed = $current_team->closedBranchIds();
         $choices = [];
         foreach (RoleSnapshot::query()->where('restaurant_id', $current_team->id)->orderBy('id')->get() as $role) {
             $protected = $this->permissions->grantsPersonnelAdministration($role->grants);
@@ -37,6 +38,7 @@ class DelegationController extends Controller
                 'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
                 'grants' => EmployeeAccessDirectory::grantView($role->grants, $list['branches']),
                 'protected' => $protected,
+                'removalOnly' => ! $protected && $role->namesClosedBranch($closed),
             ];
         }
 

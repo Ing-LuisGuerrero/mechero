@@ -33,7 +33,7 @@ class ReactivationController extends Controller
         return Inertia::render('reactivation', [
             'employee' => $member->user->name, 'membership' => $membership, 'previous' => $this->previous($member),
             'catalog' => $directory->catalog($current_team, $request->user())['roles'],
-            'closedBranchIds' => $current_team->branches()->whereNotNull('permanently_closed_at')->pluck('id'),
+            'closedBranchIds' => $current_team->closedBranchIds(),
             'status' => $visible ? $status : null, 'pending' => $status === 'pending' ? $last->only('role_ids', 'expires_at') : null,
             'revision' => $this->revision($member, $last, $status), 'attempt' => (string) Str::uuid(),
         ]);
