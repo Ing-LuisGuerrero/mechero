@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
+use App\Services\DeleteAccount;
+use DomainException;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,9 +20,12 @@ class ProfileController extends Controller
     /**
      * Show the user's profile settings page.
      */
-    public function edit(Request $request): Response
+    public function edit(Request $request, DeleteAccount $deletion): Response
     {
+        Inertia::encryptHistory();
+
         return Inertia::render('settings/profile', [
+            'deletion' => fn () => $deletion->review($request->user(), $request->session()->getId()),
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => $request->session()->get('status'),
         ]);
@@ -44,16 +50,22 @@ class ProfileController extends Controller
     /**
      * Delete the user's profile.
      */
-    public function destroy(ProfileDeleteRequest $request): RedirectResponse
+    public function destroy(ProfileDeleteRequest $request, DeleteAccount $deletion): RedirectResponse
     {
-        $user = $request->user();
+        $data = $request->validated();
+        try {
+            $deletion->confirm($request->user(), $request->session()->getId(), $data['attempt'], $data['revision'],
+                $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null);
+        } catch (AuthorizationException) {
+            return back()->withErrors(['password' => 'Could not verify your account. Check your credentials and try again.']);
+        } catch (DomainException $error) {
+            return back()->withErrors(['revision' => $error->getMessage()]);
+        }
 
-        Auth::logout();
-
-        $user->delete();
-
+        Auth::logoutCurrentDevice();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        Inertia::clearHistory();
 
         return redirect('/');
     }

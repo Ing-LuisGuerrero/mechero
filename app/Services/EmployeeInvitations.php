@@ -147,7 +147,7 @@ class EmployeeInvitations
             return [
                 'status' => 'pending', 'revision' => $this->reviewKey($invitation, $recipient), 'expires_at' => $invitation->expires_at,
                 'restaurant' => $restaurant->only('id', 'name'),
-                'inviter' => User::query()->findOrFail($invitation->inviter_id)->name,
+                'inviter' => $invitation->inviter_id === null ? 'Deleted account' : User::query()->findOrFail($invitation->inviter_id)->name,
                 'authorizer' => $invitation->authorizer_id === $invitation->inviter_id ? null : $invitation->authorizer->name,
                 'role' => ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
                     'grants' => EmployeeAccessDirectory::grantView($role->grants, $restaurant->branches()->pluck('name', 'id')->all())],

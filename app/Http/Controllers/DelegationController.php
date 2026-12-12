@@ -19,7 +19,7 @@ class DelegationController extends Controller
 
     public function edit(Request $request, Team $current_team, int $membership): Response|RedirectResponse
     {
-        $target = $current_team->memberships()->findOrFail($membership)->user;
+        $target = $current_team->memberships()->whereNotNull('user_id')->findOrFail($membership)->user;
         try {
             $list = $this->roles->delegationList($current_team, $request->user('dashboard'), $target);
         } catch (DomainException) {
@@ -50,7 +50,7 @@ class DelegationController extends Controller
 
     public function update(Request $request, Team $current_team, int $membership): RedirectResponse
     {
-        $target = $current_team->memberships()->findOrFail($membership)->user;
+        $target = $current_team->memberships()->whereNotNull('user_id')->findOrFail($membership)->user;
         $data = $request->validate([
             'revision' => ['required', 'string', 'size:64'],
             'roles' => ['present', 'list'],

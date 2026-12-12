@@ -51,7 +51,7 @@ class EmployeeAccessDirectory
 
                     return [
                         'membership_id' => $employment->id,
-                        'name' => $employment->user->name,
+                        'name' => $employment->user_id === null ? 'Deleted account' : $employment->user->name,
                         'status' => $employment->status->value,
                         'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
                         'roles' => $assignedRoles,

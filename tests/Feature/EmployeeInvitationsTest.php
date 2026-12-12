@@ -74,6 +74,35 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('keeps independently reauthorized offers when their original inviter deletes their account', function () {
+    $actor = ($this->admin)(Permission::InviteEmployees, [$this->named->id]);
+    $issue = fn (string $email) => $this->invitations->issue($this->restaurant, $actor, $email, $this->named->id, (string) Str::uuid());
+    $current = $issue('current@example.test');
+    $other = $issue($this->recipient->email);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $other, 1, $this->all->id);
+    $review = $this->actingAs($actor)->get(route('profile.edit'))->inertiaProps('deletion');
+    expect($review['pending'])->toBe(1);
+    $this->withCookie(config('session.cookie'), session()->getId())->delete(route('profile.destroy'), $review + ['password' => 'password'])->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('employee_invitations', ['id' => $current, 'status' => 'cancelled', 'authorizer_id' => null]);
+    $this->assertDatabaseEmpty('role_delegations');
+    $review = ($this->review)($other);
+    expect($review['inviter'])->toBe('Deleted account')->and($review['authorizer'])->toBe($this->owner->name);
+    expect(($this->accept)($other, $review['revision']))->toBe('accepted');
+});
+
+it('requires a fresh invitation for a new account using a deleted recipient’s email', function () {
+    $id = ($this->issue)();
+    $review = $this->actingAs($this->recipient)->get(route('profile.edit'))->inertiaProps('deletion');
+    $this->withCookie(config('session.cookie'), session()->getId())->delete(route('profile.destroy'), $review + ['password' => 'password'])->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'cancelled', 'email' => 'Deleted account']);
+    $this->artisan('employees:deliver')->assertSuccessful();
+    expect(Mail::mailer()->getSymfonyTransport()->messages())->toBeEmpty();
+    $this->recipient = User::factory()->create(['email' => $this->recipient->email]);
+    expect(fn () => ($this->review)($id))->toThrow(AuthorizationException::class);
+    $new = ($this->issue)();
+    expect(($this->accept)($new, ($this->review)($new)['revision']))->toBe('accepted');
+});
+
 it('prunes delivery records before an untouched invitation expires from history and never reissues a retired attempt', function () {
     $attempt = (string) Str::uuid();
     $issue = fn () => $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->named->id, $attempt);

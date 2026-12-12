@@ -110,6 +110,9 @@ class DeliverEmployeeNotices extends Command
             return null;
         }
         $offer = EmployeeReactivation::query()->findOrFail($id);
+        if ($offer->employee_id === null) {
+            return null;
+        }
         $employee = User::query()->findOrFail($offer->employee_id);
         if (in_array($event, ['send', 'resend'], true)) {
             if (! $employee->hasVerifiedEmail() || $offer->currentStatus($restaurant, $clock->now()) !== 'pending'

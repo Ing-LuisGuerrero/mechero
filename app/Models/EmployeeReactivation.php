@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\DB;
  * @property int $id
  * @property int $restaurant_id
  * @property int $membership_id
- * @property int $owner_id
- * @property int $employee_id
+ * @property int|null $owner_id
+ * @property int|null $employee_id
  * @property list<int> $previous_roles
  * @property list<int> $role_ids
  * @property int $revision

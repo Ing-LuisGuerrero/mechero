@@ -12,8 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $id
  * @property int $restaurant_id
  * @property string $email
- * @property int $inviter_id
- * @property int $authorizer_id
+ * @property int|null $inviter_id
+ * @property int|null $authorizer_id
  * @property bool $authorized_as_owner
  * @property int $role_snapshot_id
  * @property int $revision

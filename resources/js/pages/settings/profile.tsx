@@ -1,6 +1,6 @@
 import { Form, Head, useForm, usePage } from '@inertiajs/react';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
-import DeleteUser from '@/components/delete-user';
+import DeleteUser, { type DeletionReview } from '@/components/delete-user';
 import InputError from '@/components/input-error';
 import PendingActionButton from '@/components/pending-action-button';
 import SaveButton from '@/components/save-button';
@@ -15,9 +15,11 @@ type PageProps = {
 };
 
 export default function Profile({
+    deletion,
     mustVerifyEmail,
     status,
 }: {
+    deletion: DeletionReview;
     mustVerifyEmail: boolean;
     status?: string;
 }) {
@@ -166,7 +168,7 @@ export default function Profile({
                         )}
                     </Form>
                 </section>
-                <DeleteUser />
+                <DeleteUser review={deletion} />
             </div>
         </>
     );

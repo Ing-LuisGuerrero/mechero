@@ -87,6 +87,9 @@ $cafe->members()->attach($returning, ['status' => 'inactive']);
 $departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leaving@example.test']);
 $cafe->members()->attach($departing, ['status' => 'inactive']);
 $restaurant->members()->attach($departing);
+$deleting = User::factory()->create(['name' => 'Sonia Ríos', 'email' => 'deleting@example.test']);
+$shop->members()->attach($deleting);
+$other->members()->attach($deleting, ['status' => 'inactive']);
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination', 'both-areas'] as $name) {
     $user = User::factory()->create([

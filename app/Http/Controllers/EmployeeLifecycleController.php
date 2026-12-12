@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Services\AccountSecondFactor;
 use App\Services\DatabaseClock;
+use App\Services\EmploymentChanges;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -26,12 +27,13 @@ use Inertia\Response;
 /** Owner actions run under EnsureDashboardAccess. Personal departure locks the account before the restaurant. */
 class EmployeeLifecycleController extends Controller
 {
-    public function __construct(private DatabaseClock $clock, private AccountSecondFactor $secondFactor) {}
+    public function __construct(private DatabaseClock $clock, private AccountSecondFactor $secondFactor, private EmploymentChanges $changes) {}
 
     public function note(Request $request, Team $current_team, int $membership): JsonResponse
     {
         abort_unless($current_team->owner_id === $request->user()->id, 403);
-        $target = $this->target($current_team, $membership);
+        $target = $current_team->memberships()->findOrFail($membership);
+        abort_if($target->user_id === $current_team->owner_id, 403);
         abort_if($target->status === EmploymentStatus::Active, 404);
 
         // Never fall back to a previous note when the latest change has none.
@@ -153,34 +155,9 @@ class EmployeeLifecycleController extends Controller
             $expires = $this->clock->now()->addMinutes(5);
         }
 
-        $target->status = $terminate ? EmploymentStatus::Terminated : EmploymentStatus::Inactive;
-        $target->dashboard_entry_version++;
-        $target->save();
-        DB::table('role_delegations')->where('restaurant_id', $current_team->id)->where('membership_id', $membership)->delete();
-        $roles = DB::table('role_assignments')->where('restaurant_id', $current_team->id)
-            ->where('membership_id', $membership)->orderBy('role_snapshot_id')->pluck('role_snapshot_id');
-        $changedAt = $this->clock->now();
-        $now = $changedAt->format('Y-m-d H:i:s.u');
-        $deadline = $terminate ? $changedAt->addMonthsNoOverflow(12)->format('Y-m-d H:i:s.u') : null;
-        if ($terminate) {
-            // A return reuses the membership. Only open deactivations belong to this period.
-            DB::table('employment_changes')->where('restaurant_id', $current_team->id)->where('membership_id', $membership)
-                ->where('event', 'deactivated')->whereNull('retention_ends_at')->whereNotNull('historical_role_ids')
-                ->update(['retention_ends_at' => $deadline]);
-        }
-        $change = DB::table('employment_changes')->insertGetId([
-            'event' => $event,
-            'historical_role_ids' => $roles->toJson(JSON_THROW_ON_ERROR), 'retention_ends_at' => $deadline,
-            'restaurant_id' => $current_team->id, 'membership_id' => $membership,
-            'attempt' => $data['attempt'], 'revision' => $data['revision'],
-            'reason' => isset($data['reason']) ? Crypt::encryptString($data['reason']) : null,
-            'created_at' => $now, 'deliver_at' => $now,
-        ]);
-        if ($departure) {
-            DB::table('departure_owner_notices')->insert(['change_id' => $change, 'created_at' => $now, 'deliver_at' => $now]);
-            if ($actor->isCurrentTeam($current_team)) {
-                $actor->update(['current_team_id' => $actor->fallbackTeam()?->id]);
-            }
+        $this->changes->record($current_team, $target, $event, $data['attempt'], $data['revision'], $data['reason'] ?? null);
+        if ($departure && $actor->isCurrentTeam($current_team)) {
+            $actor->update(['current_team_id' => $actor->fallbackTeam()?->id]);
         }
         if (isset($expires) && $this->clock->now()->gte($expires)) {
             throw new AuthorizationException('Termination confirmation expired.');
@@ -200,6 +177,7 @@ class EmployeeLifecycleController extends Controller
     private function target(Team $restaurant, int $id): Membership
     {
         $target = $restaurant->memberships()->with('user:id,name')->findOrFail($id);
+        abort_if($target->user_id === null, 404);
         abort_if($target->user_id === $restaurant->owner_id, 403);
 
         return $target;

@@ -1052,6 +1052,43 @@ test('the selector hides at the server deadline and reopening requires fresh sig
     await expect(page).toHaveURL(/\/dashboard-login$/);
 });
 
+test('deleting an account reviews both employments and signs out other browsers', async ({
+    page,
+    browser,
+}) => {
+    const other = await browser.newPage({
+        baseURL: 'https://localhost:8123',
+        ignoreHTTPSErrors: true,
+    });
+    for (const tab of [page, other]) {
+        await tab.goto('/settings/profile');
+        await tab.getByLabel('Email address').fill('deleting@example.test');
+        await tab.locator('#password').fill('password');
+        await tab.locator('button[type=submit]').click();
+        await expect(tab).toHaveURL(/\/settings\/profile$/);
+    }
+    const open = page.getByRole('button', { name: 'Delete account' });
+    await open.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('listitem')).toHaveText([
+        'Casa Solactive',
+        'Casa Rojainactive',
+    ]);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await open.click();
+    const submit = dialog.getByRole('button', { name: 'Delete account' });
+    await dialog.locator('#password').fill('incorrect');
+    await submit.click();
+    await expect(dialog.getByRole('alert')).toContainText('Could not verify');
+    await expect(dialog.locator('#password')).toHaveValue('');
+    await dialog.locator('#password').fill('password');
+    await submit.click();
+    await expect(page).toHaveURL('https://localhost:8123/');
+    await other.reload();
+    await expect(other).toHaveURL(/\/login$/);
+    await other.close();
+});
+
 test('an inactive employee can leave from account settings while keeping another restaurant', async ({
     page,
 }) => {

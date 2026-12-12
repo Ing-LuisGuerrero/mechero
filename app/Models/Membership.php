@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
 /**
  * @property int $id
  * @property int $team_id
- * @property int $user_id
+ * @property int|null $user_id
  * @property EmploymentStatus $status
  * @property bool $history_erased
  * @property int $dashboard_entry_version
