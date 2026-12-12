@@ -124,4 +124,6 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    'service_pin_keys' => env('SERVICE_PIN_KEYS', ''),
+
 ];
