@@ -59,6 +59,8 @@ Route::prefix('{current_team}')
                 Route::delete('{terminal}', 'revocation')->whereNumber('terminal')->name('revoke');
             });
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
+        Route::get('employees/{membership}/owner-note', [EmployeeLifecycleController::class, 'note'])
+            ->whereNumber('membership')->withoutMiddleware(HandleInertiaRequests::class)->name('owner-note');
         Route::prefix('employees/{membership}/deactivate')->whereNumber('membership')->name('deactivation.')->controller(EmployeeLifecycleController::class)->group(function () {
             Route::get('/', 'review')->name('review');
             Route::post('/', 'store')->name('store');

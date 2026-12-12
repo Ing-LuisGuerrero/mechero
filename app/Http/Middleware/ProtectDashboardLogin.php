@@ -21,11 +21,11 @@ class ProtectDashboardLogin extends PreventRequestForgery
     /** @param Request $request */
     public function handle($request, Closure $next): Response
     {
-        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
+        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'owner-note', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
             return $next($request);
         }
 
-        if ($request->routeIs('dashboard-login.*', 'role-creation.*', 'terminals.*')) {
+        if ($request->routeIs('dashboard-login.*', 'role-creation.*', 'terminals.*', 'owner-note')) {
             $request->headers->set('Accept', 'application/json');
         }
         if ($request->routeIs('dashboard-login.session', 'dashboard-login.activity', 'dashboard-login.sign-out')) {

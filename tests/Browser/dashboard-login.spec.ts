@@ -213,6 +213,10 @@ test('an owner can cancel or confirm deactivation and retain historical roles', 
     await expect(employee).toContainText('Floor team');
     await expect(deactivate).toHaveCount(0);
     await expect(page.getByText('Private scheduling note')).toHaveCount(0);
+    await employee.getByRole('button', { name: /View owner note/ }).click();
+    await expect(employee.getByText('Private scheduling note')).toBeVisible();
+    await employee.getByRole('button', { name: /Hide owner note/ }).click();
+    await expect(page.getByText('Private scheduling note')).toHaveCount(0);
 });
 
 test('an owner must confirm termination with fresh credentials even after Dashboard MFA', async ({

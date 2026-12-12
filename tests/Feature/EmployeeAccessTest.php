@@ -131,6 +131,24 @@ it('rejects a departure from a different session, restaurant, changed employment
     $this->assertDatabaseCount('employment_changes', 0);
 });
 
+it('reveals only the latest change note to the current owner in the original Dashboard context', function () {
+    $admin = employeeAt($this->restaurant);
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $admin, $role);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $note = route('owner-note', [$this->restaurant, $member->id]);
+    $deactivate = route('deactivation.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($deactivate)->inertiaProps('employee');
+    $this->post($deactivate, $review + ['confirmed' => true, 'reason' => 'Private'])->assertSessionHasNoErrors();
+    $this->get($note)->assertExactJson(['note' => 'Private'])->assertHeader('Cache-Control', 'no-store, private');
+    $this->withHeader('X-Dashboard-Context', 'old')->get($note)->assertForbidden();
+    $this->actingAs($this->owner)->dashboardAs($admin, $this->restaurant)->get($note)->assertForbidden()->assertDontSee('Private');
+    $terminate = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($terminate)->inertiaProps('employee');
+    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $this->get($note)->assertExactJson(['note' => null]);
+});
+
 it('deactivates a personnel administrator once without affecting other restaurants or exposing the owner note', function (bool $withdrawn) {
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);

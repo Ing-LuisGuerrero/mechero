@@ -1,4 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
+import { ownerNote } from '@/routes';
 import { RoleDetails, type Role } from '@/components/role-details';
 import { Badge } from '@/components/ui/badge';
 import { edit as assignments } from '@/routes/assignments';
@@ -15,6 +17,72 @@ type Employee = {
     role_state: 'current' | 'historical';
     roles: Role[];
 };
+
+function OwnerNote({ employee }: { employee: Employee }) {
+    const { currentTeam, dashboard } = usePage().props;
+    const [open, setOpen] = useState(false);
+    const [text, setText] = useState('');
+    const url = ownerNote.url([currentTeam!.slug, employee.membership_id]);
+    const binding = dashboard!.binding;
+
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        const hide = () => {
+            controller.abort();
+            setText('');
+            setOpen(false);
+        };
+        document.addEventListener('visibilitychange', hide);
+        fetch(url, {
+            headers: {
+                'X-Dashboard-Context': binding,
+                Accept: 'application/json',
+            },
+            redirect: 'error',
+            signal: controller.signal,
+        })
+            .then(async (response) => {
+                if (!response.ok) throw new Error();
+                const { note } = await response.json();
+                if (!controller.signal.aborted)
+                    setText(note ?? 'No note for this change.');
+            })
+            .catch(() => {
+                if (!controller.signal.aborted)
+                    setText('Note unavailable. Refresh the employee list.');
+            });
+        return () => {
+            controller.abort();
+            document.removeEventListener('visibilitychange', hide);
+        };
+    }, [open, url, binding]);
+
+    return (
+        <div className="basis-full text-sm">
+            <button
+                type="button"
+                className="font-medium underline underline-offset-4"
+                aria-expanded={open}
+                onClick={() => {
+                    setText('');
+                    setOpen(!open);
+                }}
+            >
+                {open ? 'Hide owner note' : 'View owner note'}
+                <span className="sr-only"> for {employee.name}</span>
+            </button>
+            {open && (
+                <p
+                    role="status"
+                    className="mt-2 rounded-md bg-muted p-3 wrap-anywhere whitespace-pre-wrap"
+                >
+                    {text || 'Loading…'}
+                </p>
+            )}
+        </div>
+    );
+}
 
 export default function Employees({
     employees,
@@ -79,6 +147,14 @@ export default function Employees({
                             >
                                 {employee.status}
                             </Badge>
+                            {ownerMembership !== null &&
+                                ownerMembership !== employee.membership_id &&
+                                employee.status !== 'active' && (
+                                    <OwnerNote
+                                        key={`${dashboard!.binding}:${employee.status}`}
+                                        employee={employee}
+                                    />
+                                )}
                             {assignmentTargets.includes(
                                 employee.membership_id,
                             ) && (

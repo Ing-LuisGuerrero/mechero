@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\AccountSecondFactor;
 use App\Services\DatabaseClock;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -27,6 +28,23 @@ use Inertia\Response;
 class EmployeeLifecycleController extends Controller
 {
     public function __construct(private DatabaseClock $clock, private AccountSecondFactor $secondFactor) {}
+
+    public function note(Request $request, Team $current_team, int $membership): JsonResponse
+    {
+        abort_unless($current_team->owner_id === $request->user()->id, 403);
+        $target = $this->target($current_team, $membership);
+        abort_if($target->status === EmploymentStatus::Active, 404);
+
+        // Never fall back to a previous note when the latest change has none.
+        $change = DB::table('employment_changes')->where('restaurant_id', $current_team->id)
+            ->where('membership_id', $membership)->latest('id')->first();
+        if ($change === null || $change->reason === null || ($change->retention_ends_at !== null
+            && $this->clock->now()->greaterThanOrEqualTo($change->retention_ends_at))) {
+            return response()->json(['note' => null]);
+        }
+
+        return response()->json(['note' => Crypt::decryptString($change->reason)]);
+    }
 
     public function review(Request $request, Team $current_team, int $membership): Response|RedirectResponse
     {
