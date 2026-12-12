@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Enums\AccessPermission;
+use App\Enums\DashboardDestination;
 use App\Http\DashboardCookies;
 use App\Models\Team;
 use App\Models\User;
@@ -23,13 +24,17 @@ class EnsureDashboardAccess
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
     {
+        $destination = DashboardDestination::tryFrom((string) $request->route()?->getName());
         $credential = $this->cookies->credential($request);
         if ($credential === null || ! $request->user('dashboard')) {
             if ($request->routeIs('role-creation.*', 'terminals.*', 'owner-note')) {
                 return response()->json(['message' => 'Sign in to Dashboard again.'], 401);
             }
 
-            $target = $request->routeIs('dashboard') ? ['restaurant' => $request->route('current_team')] : [];
+            $target = $destination ? ['restaurant' => $request->route('current_team')] : [];
+            if ($destination && $destination !== DashboardDestination::Home) {
+                $target['section'] = $destination->value;
+            }
 
             return $request->inertia() ? Inertia::location(route('dashboard-sign-in', $target)) : to_route('dashboard-sign-in', $target, 303);
         }
@@ -46,7 +51,7 @@ class EnsureDashboardAccess
 
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->first();
-            if (! $restaurant && $request->routeIs('dashboard')) {
+            if (! $restaurant && $destination) {
                 throw new AuthorizationException;
             }
             abort_if($restaurant === null, 404);

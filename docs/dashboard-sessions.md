@@ -50,6 +50,8 @@ Every cookie-changing fetch holds a named Web Lock across live tabs through boot
 
 `/dashboard` lists names and slugs for current Dashboard destinations, even when only one is available. The selector takes shared restaurant locks in ID order and checks the same active employment, entry version and current grants as `withAccess`. It neither reads nor changes a preferred team. The account login defaults to Teams, where invitations remain under separate account authorization.
 
+Dashboard sign-in keeps the requested restaurant and section in the current tab. Only the restaurant home, employee directory, role catalog, invitation list and terminal list can reopen directly. Laravel builds the destination from a named route and checks current access when the page opens. Forms and mutations never resume automatically. Invalid sections return to the selector.
+
 `EnsureDashboardAccess` checks the explicit restaurant before scoped product binding. Dashboard props omit account and team lists. Only current owners see Products. The eight catalog routes require protected ownership; withdrawal blocks writes. Each form sends `X-Dashboard-Context`, a non-authenticating HMAC of the restaurant ID keyed by the original session secret. A different restaurant or replacement session invalidates that form, even for the same owner. Denials return a data-free recovery page. Expired sessions return to sign-in without replay. Redirect feedback is scoped to the same binding.
 
 ## Dashboard activity and sign-out stay local to the browser profile

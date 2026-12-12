@@ -19,17 +19,37 @@ it('requires Dashboard sign-in before resolving restaurant and product links eve
     $this->get("/$restaurant->slug/dashboard")->assertRedirectToRoute('dashboard-sign-in', ['restaurant' => $restaurant->slug]);
     $this->get('/dashboard-login?restaurant='.$restaurant->slug)->assertInertia(fn (Assert $page) => $page
         ->where('destination', "/$restaurant->slug/dashboard")->missing('currentTeam')->missing('auth'));
-    foreach (['/dashboard', "/$restaurant->slug/employees", "/$restaurant->slug/roles", "/$restaurant->slug/products/999"] as $url) {
+    foreach (['/dashboard', "/$restaurant->slug/employees/1/terminate", "/$restaurant->slug/employees/1/roles", "/$restaurant->slug/products/999"] as $url) {
         $this->get($url)->assertRedirectToRoute('dashboard-sign-in')->assertHeader('Cache-Control', 'no-store, private');
     }
+    $this->withSession(['_token' => 'test-csrf'])->post("/$restaurant->slug/employees/invitations",
+        ['_token' => 'test-csrf'], ['Origin' => 'http://localhost'])->assertRedirectToRoute('dashboard-sign-in');
     expect(session()->has('url.intended'))->toBeFalse();
 });
+
+it('returns to the requested :dataset after Dashboard sign-in without sharing an account destination', function (string $path) {
+    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    $url = "/casa-norte/$path";
+    $login = $this->get($url.'?next=/other')->assertStatus(303)->headers->get('Location');
+    $this->get($login)->assertInertia(fn (Assert $page) => $page->component('auth/dashboard-login')
+        ->where('destination', $url)->missing('currentTeam')->missing('auth')->missing('dashboard'));
+    expect(session()->has('url.intended'))->toBeFalse();
+})->with(['employee directory' => 'employees', 'role catalog' => 'roles', 'invitation list' => 'employees/invitations', 'terminal list' => 'terminals']);
+
+it('falls back to restaurant selection for an invalid Dashboard destination', function (mixed $section) {
+    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    $this->get(route('dashboard-sign-in', ['restaurant' => 'casa', 'section' => $section]))
+        ->assertInertia(fn (Assert $page) => $page->where('destination', '/dashboard'));
+})->with(['external URL' => '//other.test', 'employee action' => 'termination.store', 'form' => 'assignments.edit', 'array' => [['employees']]]);
 
 it('offers restaurant selection when a direct Dashboard link no longer exists', function () {
     $owner = User::factory()->create();
     $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
-    $this->dashboardAs($owner, $restaurant)->get('/missing/dashboard')->assertForbidden()
-        ->assertInertia(fn (Assert $page) => $page->component('auth/dashboard-unavailable')->missing('currentTeam')->missing('dashboard'));
+    $this->dashboardAs($owner, $restaurant);
+    foreach (['/missing/dashboard', '/missing/employees', '/missing/roles'] as $url) {
+        $this->get($url)->assertForbidden()
+            ->assertInertia(fn (Assert $page) => $page->component('auth/dashboard-unavailable')->missing('currentTeam')->missing('dashboard'));
+    }
 });
 
 it('lists only current Dashboard destinations and denies a restored grant until fresh sign-in', function () {

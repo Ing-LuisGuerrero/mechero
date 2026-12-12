@@ -5,10 +5,32 @@ import { dirname, join } from 'node:path';
 
 async function password(page: Page, email: string) {
     await page.goto('/dashboard-login');
+    await submitPassword(page, email);
+}
+
+async function submitPassword(page: Page, email: string) {
     await page.getByLabel('Email address').fill(email);
     await page.locator('#password').fill('password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
+
+test('an employee directory link survives sign-in when another tab requests a different restaurant', async ({
+    page,
+    context,
+}) => {
+    await page.goto('/casa-norte/employees');
+    const other = await context.newPage();
+    await other.goto('/casa-verde/roles');
+    await submitPassword(page, 'directory@example.test');
+    await expect(page).toHaveURL(/\/casa-norte\/employees$/);
+    await expect(page.getByText('Elena Díaz', { exact: true })).toBeVisible();
+    await other.goto('/casa-verde/roles');
+    await expect(
+        other.getByRole('heading', { name: 'Access unavailable' }),
+    ).toBeVisible();
+    await other.getByRole('link', { name: 'Choose a restaurant' }).click();
+    await expect(other.getByRole('link', { name: 'Casa Norte' })).toBeVisible();
+});
 
 test('resuming Dashboard hides a revoked directory and refreshes the restaurant list without signing out', async ({
     page,

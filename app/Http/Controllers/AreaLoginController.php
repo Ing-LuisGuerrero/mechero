@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AreaCookiePurpose;
+use App\Enums\DashboardDestination;
 use App\Exceptions\AreaLoginUnavailable;
 use App\Http\DashboardCookies;
 use App\Http\PersonalAreaCookies;
@@ -41,8 +42,11 @@ class AreaLoginController extends Controller
         $branch = $request->query('branch');
         $targeted = is_string($restaurant) && preg_match('/\A[\pL\pN_-]+\z/u', $restaurant);
         if ($request->routeIs('dashboard-sign-in')) {
-            return Inertia::render('auth/dashboard-login', ['destination' => $targeted
-                ? route('dashboard', ['current_team' => $restaurant], false) : route('restaurants', absolute: false)]);
+            $section = $request->query('section', DashboardDestination::Home->value);
+            $page = is_string($section) ? DashboardDestination::tryFrom($section) : null;
+
+            return Inertia::render('auth/dashboard-login', ['destination' => $targeted && $page
+                ? route($page->value, ['current_team' => $restaurant], false) : route('restaurants', absolute: false)]);
         }
 
         $destination = match (true) {
