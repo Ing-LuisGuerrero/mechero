@@ -573,6 +573,32 @@ test('the selector hides at the server deadline and reopening requires fresh sig
     await expect(page).toHaveURL(/\/dashboard-login$/);
 });
 
+test('a recipient reviews the full offer before explicitly accepting in account settings', async ({
+    page,
+}) => {
+    await page.goto('/login');
+    await page.getByLabel('Email address').fill('recipient@example.test');
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    await page
+        .getByRole('link', { name: 'Review invitation from Café Sur' })
+        .click();
+    await expect(page.getByText('Invited by Rosa López')).toBeVisible();
+    await expect(
+        page.getByText(/Includes current and future branches/),
+    ).toBeVisible();
+    await expect(
+        page.getByText('Dashboard: No access · Service: Included'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Accept invitation' }).click();
+    await expect(page.getByText('Invitation accepted')).toBeVisible();
+    await page.getByText('Back to teams').click();
+    await expect(
+        page.locator('[data-test="team-row"]').filter({ hasText: 'Café Sur' }),
+    ).toBeVisible();
+    await expect(page.getByText('Review invitation')).toHaveCount(0);
+});
+
 test('visible input renews Dashboard and sign-out closes its tabs without logging out the account', async ({
     page,
     context,

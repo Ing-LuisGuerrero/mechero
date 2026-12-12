@@ -122,7 +122,9 @@ Recipient operations reload the verified account before locking the restaurant. 
 
 Dashboard → Invitations separates the creation form from invitation history. Invite employees allows creation without exposing other recipients. View invitations permits history without granting actions. Administrators can cancel pending offers even with an empty delegation list. The eligible roles for resend and replacement come from the acting administrator’s current list. Dashboard checks session and restaurant binding on every change and rejects stale revisions.
 
-Personal-account review and response still need authenticated routes. Issuance, explicit resend and responses record notification intent atomically; no email is sent yet. Delivery must recheck the recipient, offer and deadline before sending and must never retry an access transition. Legacy invitation routes and records are unchanged.
+Settings → Teams lists pending employee invitations for the verified personal account separately from legacy team invitations. Opening an invitation reviews the role without joining. Accept and decline submit the reviewed revision; a changed role requires a fresh decision. Acceptance does not switch teams or sign in to Dashboard or Service.
+
+Issuance, explicit resend and responses record notification intent atomically; no email is sent yet. Delivery must recheck the recipient, offer and deadline before sending and must never retry an access transition. Legacy invitation routes and records are unchanged.
 
 ## All included mutations share one lock order
 

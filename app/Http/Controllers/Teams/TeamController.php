@@ -11,6 +11,7 @@ use App\Models\Membership;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
+use App\Services\DatabaseClock;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,7 @@ class TeamController extends Controller
     /**
      * Display a listing of the user's teams.
      */
-    public function index(Request $request): Response
+    public function index(Request $request, DatabaseClock $clock): Response
     {
         $user = $request->user();
         $email = strtolower($user->email);
@@ -47,6 +48,12 @@ class TeamController extends Controller
             ]);
 
         return Inertia::render('teams/index', [
+            'employmentOffers' => Team::query()
+                ->join('employee_invitations as offers', 'offers.restaurant_id', '=', 'teams.id')
+                ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')
+                ->where('offers.email', $email)->where('offers.status', 'pending')
+                ->where('offers.expires_at', '>', $clock->now()->format('Y-m-d H:i:s.u'))
+                ->orderBy('offers.expires_at')->get(['offers.id', 'teams.name']),
             'pendingInvitations' => $pendingInvitations,
             'teams' => $user->toUserTeams(includeCurrent: true),
         ]);

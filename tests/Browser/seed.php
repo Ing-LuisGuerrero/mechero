@@ -6,6 +6,7 @@ use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Enums\TeamRole;
 use App\Models\User;
+use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Str;
@@ -40,6 +41,12 @@ foreach ([
     $roles->assign($restaurant, $owner, $employee, $role);
 }
 $restaurant->members()->updateExistingPivot($employee, ['status' => 'inactive']);
+
+$recipient = User::factory()->create(['email' => 'recipient@example.test']);
+$cafe = app(CreateTeam::class)->handle($owner, 'Café Sur');
+$definition = new RoleDefinition($cafe->id, 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []);
+$role = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
+app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->id, (string) Str::uuid());
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey'] as $name) {
     $user = User::factory()->create([

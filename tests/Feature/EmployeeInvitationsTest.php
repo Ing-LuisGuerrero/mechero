@@ -67,6 +67,55 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('requires the invited verified personal account to review or answer an invitation', function () {
+    $id = ($this->issue)();
+    $url = route('offers.show', $id);
+    $answer = ['decision' => 'accept', 'revision' => ($this->review)($id)['revision']];
+    $this->get($url)->assertRedirect(route('login'));
+    $this->post($url, $answer)->assertRedirect(route('login'));
+    $this->actingAs($this->owner)->get(route('teams.index'))->assertInertia(fn ($page) => $page->has('employmentOffers', 0));
+    $this->get($url)->assertNotFound();
+    $this->post($url, $answer)->assertNotFound();
+    $this->recipient->forceFill(['email_verified_at' => null])->save();
+    $this->actingAs($this->recipient)->get($url)->assertRedirect(route('verification.notice'));
+    $this->post($url, $answer)->assertRedirect(route('verification.notice'));
+    expect(EmployeeInvitation::find($id)->status)->toBe('pending');
+});
+
+it('requires a fresh review after replacement and applies only the explicitly accepted role once', function () {
+    $id = ($this->issue)();
+    $url = route('offers.show', $id);
+    $this->actingAs($this->recipient)->get(route('teams.index'))->assertInertia(fn ($page) => $page
+        ->has('employmentOffers', 1)->where('employmentOffers.0.id', $id)->where('employmentOffers.0.name', 'Casa Norte'));
+    $review = $this->get($url)->assertInertia(fn ($page) => $page->component('settings/employment-offer')
+        ->where('offer.role.grants.service:access.branches.0.name', 'Centro'));
+    $this->from($url)->post($url, ['revision' => $review->inertiaProps('offer.revision')])->assertSessionHasErrors('decision');
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
+    $this->post($url, ['decision' => 'accept', 'revision' => $review->inertiaProps('offer.revision')])->assertRedirect($url)->assertSessionHasErrors('decision');
+    expect($this->restaurant->memberships()->where('user_id', $this->recipient->id)->exists())->toBeFalse();
+    $answer = ['decision' => 'accept', 'revision' => $this->get($url)->inertiaProps('offer.revision')];
+    $this->post($url, $answer)->assertRedirect($url);
+    $this->post($url, $answer)->assertRedirect($url);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('offer.status', 'accepted')->missing('offer.role'));
+    expect(DB::table('role_assignments')->pluck('role_snapshot_id')->all())->toBe([$this->all->id]);
+});
+
+it('removes declined and expired offers from settings without creating employment', function (string $status) {
+    $id = ($this->issue)();
+    $url = route('offers.show', $id);
+    $revision = $this->actingAs($this->recipient)->get($url)->inertiaProps('offer.revision');
+    if ($status === 'expired') {
+        $this->time = $this->time->addDays(3);
+        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->has('employmentOffers', 0));
+    } else {
+        $this->post($url, ['decision' => 'decline', 'revision' => $revision])->assertRedirect($url);
+    }
+    $this->post($url, ['decision' => 'accept', 'revision' => $revision])->assertRedirect($url);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('offer.status', $status)->missing('offer.revision'));
+    $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->has('employmentOffers', 0));
+    expect($this->restaurant->memberships()->where('user_id', $this->recipient->id)->exists())->toBeFalse();
+})->with(['declined', 'expired']);
+
 it('shows only delegated choices to an inviter without revealing the invitation directory', function () {
     $id = ($this->issue)();
     $issuer = ($this->admin)(Permission::InviteEmployees, [$this->all->id, $this->personnel->id]);
