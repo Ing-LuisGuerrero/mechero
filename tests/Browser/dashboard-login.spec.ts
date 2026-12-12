@@ -10,6 +10,29 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('an owner can review, cancel and revoke one shared terminal', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Terminals', exact: true }).click();
+    await page.getByRole('button', { name: 'Centro' }).click();
+    const device = page
+        .getByRole('article')
+        .filter({ hasText: 'Front counter' });
+    await device.getByText('Revoke access').click();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await device.getByText('Revoke access').click();
+    await page.getByRole('button', { name: 'Confirm revocation' }).click();
+    await expect(device.getByText('revoked', { exact: true })).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Centro' }).click();
+    await expect(device.getByRole('button')).toHaveCount(0);
+    await expect(
+        page.getByRole('button', { name: 'Revoke access' }),
+    ).toHaveCount(1);
+});
+
 test('an owner can change and resend a pending invitation without extending its deadline', async ({
     page,
     context,

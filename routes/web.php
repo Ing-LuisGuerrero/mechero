@@ -52,6 +52,7 @@ Route::prefix('{current_team}')
     ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
+        Route::inertia('terminals', 'terminals')->name('terminal-management');
         Route::prefix('branches/{branch}/terminals')->whereNumber('branch')->name('terminals.')
             ->controller(TerminalController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
                 Route::get('/', 'index')->name('index');

@@ -57,6 +57,26 @@ class EffectivePermissions
                 || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true)));
     }
 
+    /** @return list<array{id: int, name: string, view: bool, revoke: bool}> */
+    public function terminalBranches(Team $restaurant, User $actor): array
+    {
+        if (! $this->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
+            return [];
+        }
+        $owner = $restaurant->owner_id === $actor->id;
+        $roles = $this->roles($restaurant, $actor);
+        $branches = [];
+        foreach ($restaurant->branches()->orderBy('name')->orderBy('id')->get() as $branch) {
+            $view = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::ViewTerminals, $branch));
+            $revoke = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::RevokeTerminals, $branch));
+            if ($view || $revoke) {
+                $branches[] = ['id' => $branch->id, 'name' => $branch->name, 'view' => $view, 'revoke' => $revoke];
+            }
+        }
+
+        return $branches;
+    }
+
     public function activeEmployment(Team $restaurant, User $user): ?Membership
     {
         return $restaurant->memberships()->where('user_id', $user->id)

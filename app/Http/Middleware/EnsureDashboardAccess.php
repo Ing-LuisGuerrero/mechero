@@ -44,7 +44,7 @@ class EnsureDashboardAccess
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
-                'reactivation.edit', 'terminals.index', 'terminals.review' => false,
+                'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review' => false,
                 'terminals.revoke',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
@@ -59,9 +59,11 @@ class EnsureDashboardAccess
                 $owner = $actor->id === $current->owner_id;
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
+                $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
                 if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
+                    || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))
                     || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
@@ -69,12 +71,15 @@ class EnsureDashboardAccess
                 }
                 // An open form belongs to the original session and destination,
                 // even if another tab signs in again as the same owner.
-                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store', 'termination.store', 'terminals.revoke'))
-                    || ! hash_equals($binding, (string) $request->header('X-Dashboard-Context')))) {
+                if (($write || $request->routeIs('terminals.*')) && ! hash_equals($binding, (string) $request->header('X-Dashboard-Context'))) {
+                    throw new AuthorizationException;
+                }
+                if ($write && $current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store', 'termination.store', 'terminals.revoke')) {
                     throw new AuthorizationException;
                 }
                 $this->context->establish($current);
                 $request->attributes->set('dashboard', [
+                    'terminalBranches' => $request->routeIs('terminal-management') ? $terminals : [], 'terminals' => $terminals !== [],
                     'catalog' => $owner, 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
                     'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,
                 ]);

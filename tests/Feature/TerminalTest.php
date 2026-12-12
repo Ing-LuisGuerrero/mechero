@@ -116,6 +116,10 @@ it('lists only the authorized branch and distinguishes duplicate names without r
     $this->getJson(route('terminals.index', [$this->restaurant, $this->south->id]))->assertForbidden();
     $this->getJson($this->target.'/revocation')->assertForbidden();
     $this->deleteJson($this->target)->assertForbidden();
+    $this->get(route('terminal-management', $this->restaurant))->assertInertia(fn ($page) => $page->component('terminals')
+        ->missing('auth')->missing('teams')->has('dashboard.terminalBranches', 1)
+        ->where('dashboard.terminalBranches.0.name', 'North')->where('dashboard.terminalBranches.0.revoke', false));
+    $this->withHeader('X-Dashboard-Context', 'stale')->getJson($this->url)->assertForbidden();
 });
 
 it('lets a revoke-only administrator confirm one device even after closure and withdrawal', function () {

@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Enums\TeamRole;
+use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
@@ -27,6 +28,9 @@ User::factory()->create(['email' => 'idle@example.test']);
 $owner = User::factory()->create(['email' => 'directory@example.test', 'name' => 'Rosa López']);
 $restaurant = app(CreateTeam::class)->handle($owner, 'Casa Norte');
 $branch = $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro']);
+foreach (['Front counter', 'Dining room'] as $name) {
+    ServiceTerminal::forceCreate(['branch_id' => $branch->id, 'name' => $name, 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
+}
 $roles = app(RoleAdministration::class);
 foreach ([
     ['Elena Díaz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$branch->id]],

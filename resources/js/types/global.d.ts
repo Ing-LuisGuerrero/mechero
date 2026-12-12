@@ -16,6 +16,13 @@ declare module '@inertiajs/core' {
                 catalog: boolean;
                 employees: boolean;
                 invitations: boolean;
+                terminals: boolean;
+                terminalBranches: {
+                    id: number;
+                    name: string;
+                    view: boolean;
+                    revoke: boolean;
+                }[];
                 roles: boolean;
                 readOnly: boolean;
                 binding: string;
