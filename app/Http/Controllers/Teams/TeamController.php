@@ -10,10 +10,12 @@ use App\Http\Requests\Teams\SaveTeamRequest;
 use App\Models\Team;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -60,11 +62,18 @@ class TeamController extends Controller
     {
         Gate::authorize('create', Team::class);
 
-        $team = $createTeam->handle($request->user(), $request->validated('name'));
+        try {
+            $createTeam->handle($request->user(), $request->validated('name'), $request->validated('restaurant_slug'), $request->validated('branch_slug'));
+        } catch (UniqueConstraintViolationException $error) {
+            if (! Team::withTrashed()->where('slug', $request->validated('restaurant_slug'))->exists()) {
+                throw $error;
+            }
+            throw ValidationException::withMessages(['restaurant_slug' => 'This restaurant slug is already taken.']);
+        }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Team created.')]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Restaurant created. Your first branch is pending setup.']);
 
-        return to_route('teams.edit', ['team' => $team->slug]);
+        return to_route('teams.index');
     }
 
     /**

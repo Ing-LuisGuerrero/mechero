@@ -78,7 +78,7 @@ test('a rename from the first tab respects its target and current access after s
 
 test('a stale rename form still targets its restaurant after another takes its former display name', function () {
     $owner = User::factory()->create();
-    $this->actingAs($owner)->post(route('teams.store'), ['name' => 'Mesa'])->assertRedirect();
+    $this->actingAs($owner)->post(route('teams.store'), ['name' => 'Mesa', 'restaurant_slug' => 'mesa', 'branch_slug' => 'main'])->assertRedirect();
     $first = $owner->fresh()->currentTeam;
     $settings = $this->get(route('teams.edit', $first))->assertOk();
     $originalSlug = $settings->inertiaProps('team.slug');
@@ -87,7 +87,7 @@ test('a stale rename form still targets its restaurant after another takes its f
     app()->forgetScopedInstances();
     $this->patch($formTarget, ['name' => 'Casa Norte'])->assertRedirect();
     app()->forgetScopedInstances();
-    $this->post(route('teams.store'), ['name' => 'Mesa'])->assertRedirect();
+    $this->post(route('teams.store'), ['name' => 'Mesa', 'restaurant_slug' => 'mesa-2', 'branch_slug' => 'main'])->assertRedirect();
     $second = $owner->fresh()->currentTeam;
 
     app()->forgetScopedInstances();

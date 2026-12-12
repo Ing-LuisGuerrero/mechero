@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Teams;
 
-use App\Rules\TeamName;
+use App\Rules\PermanentSlug;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -16,7 +16,11 @@ class SaveTeamRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:255', new TeamName],
+            'name' => ['required', 'string', 'max:255'],
+            ...($this->routeIs('teams.store') ? [
+                'restaurant_slug' => [...PermanentSlug::rules(), 'unique:teams,slug'],
+                'branch_slug' => PermanentSlug::rules(),
+            ] : []),
         ];
     }
 }

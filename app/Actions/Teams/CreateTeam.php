@@ -9,15 +9,13 @@ use Illuminate\Support\Facades\DB;
 
 class CreateTeam
 {
-    /**
-     * Create a new team and add the user as owner.
-     */
-    public function handle(User $user, string $name): Team
+    public function handle(User $user, string $name, ?string $restaurantSlug = null, string $headquartersSlug = 'main'): Team
     {
-        return DB::transaction(function () use ($user, $name) {
+        return DB::transaction(function () use ($user, $name, $restaurantSlug, $headquartersSlug) {
             $team = Team::create([
                 'owner_id' => $user->id,
                 'name' => $name,
+                'slug' => $restaurantSlug,
                 'is_personal' => false,
             ]);
 
@@ -26,6 +24,8 @@ class CreateTeam
                 'status' => EmploymentStatus::Active,
             ]);
 
+            $headquarters = $team->createPendingBranch($headquartersSlug);
+            DB::table('restaurant_headquarters')->insert(['restaurant_id' => $team->id, 'branch_id' => $headquarters->id]);
             $user->switchTeam($team);
 
             return $team;

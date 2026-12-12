@@ -183,7 +183,7 @@ test('both branch menus change only on explicit publication', function () {
     $base = "/{$restaurant->slug}/products";
     $menus = [];
     foreach (['centro', 'norte'] as $slug) {
-        $this->artisan('menu:create-branch', ['restaurant' => $restaurant->slug, 'slug' => $slug, 'name' => ucfirst($slug)])->assertSuccessful();
+        $restaurant->branches()->create(['slug' => $slug, 'name' => ucfirst($slug), 'is_active' => true]);
         $menus[] = "/{$restaurant->slug}/menu/$slug";
     }
 

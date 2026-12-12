@@ -43,7 +43,7 @@ class Team extends Model
         parent::boot();
 
         static::creating(function (Team $team) {
-            if (empty($team->slug)) {
+            if (blank($team->slug)) {
                 $team->slug = static::generateUniqueTeamSlug($team->name);
             }
         });
@@ -55,6 +55,9 @@ class Team extends Model
         });
 
         static::updated(function (Team $team) {
+            if ($team->wasChanged('name')) {
+                $team->branches()->where('uses_restaurant_name', true)->update(['name' => $team->name]);
+            }
             if ($team->wasChanged('withdrawn_at') && $team->withdrawn_at !== null) {
                 EmployeeInvitation::cancelPending($team->id);
                 EmployeeReactivation::cancelPending($team->id);
@@ -111,6 +114,16 @@ class Team extends Model
     public function branches(): HasMany
     {
         return $this->hasMany(Branch::class, 'restaurant_id');
+    }
+
+    public function createPendingBranch(string $slug, ?string $name = null): Branch
+    {
+        return $this->branches()->create([
+            'name' => $name ?? $this->name,
+            'slug' => $slug,
+            'uses_restaurant_name' => $name === null,
+            'is_active' => false,
+        ]);
     }
 
     /** @return list<int> */

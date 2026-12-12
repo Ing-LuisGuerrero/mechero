@@ -19,8 +19,8 @@ beforeEach(function () {
     config(['auth.service_pin_keys' => base64_encode(random_bytes(32))]);
     $this->owner = User::factory()->create();
     $this->employee = User::factory()->create();
-    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa Norte');
-    $this->branch = $this->restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => false]);
+    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa Norte', headquartersSlug: 'centro');
+    $this->branch = $this->restaurant->branches()->sole();
     $this->member = $this->restaurant->memberships()->create(['user_id' => $this->employee->id]);
     $this->roles = app(RoleAdministration::class);
     $definition = new RoleDefinition($this->restaurant->id, 'Service', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []);

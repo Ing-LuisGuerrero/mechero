@@ -101,7 +101,7 @@ export default function TeamsIndex({
                     </div>
                     <CreateTeamModal>
                         <Button data-test="teams-new-team-button">
-                            <Plus /> New team
+                            <Plus /> New restaurant
                         </Button>
                     </CreateTeamModal>
                 </header>

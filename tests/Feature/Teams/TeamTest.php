@@ -1,8 +1,12 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
+use App\Enums\BranchState;
 use App\Enums\EmploymentStatus;
 use App\Models\Team;
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -16,24 +20,53 @@ it('shows no restaurant or preferred team for an account without employment', fu
     $response->assertOk()->assertInertia(fn (Assert $page) => $page->has('teams', 0)->where('currentTeam', null));
 });
 
-test('teams can be created', function () {
+it('creates one pending headquarters with the restaurant name and the chosen permanent menu address', function () {
     $user = User::factory()->create();
 
-    $response = $this
-        ->actingAs($user)
-        ->post(route('teams.store'), [
-            'name' => 'Test Team',
-        ]);
+    $this->actingAs($user)->post(route('teams.store'), [
+        'name' => 'La Parrilla', 'restaurant_slug' => 'parrilla-mx', 'branch_slug' => 'san-nicolas', 'is_active' => true,
+    ])->assertRedirectToRoute('teams.index')->assertSessionHasNoErrors();
 
-    $response->assertRedirect();
-
-    $this->assertDatabaseHas('teams', [
-        'name' => 'Test Team',
-        'is_personal' => false,
-    ]);
+    $restaurant = $user->fresh()->currentTeam;
+    $branch = $restaurant->branches()->sole();
+    expect($restaurant->owner_id)->toBe($user->id)
+        ->and($restaurant->slug)->toBe('parrilla-mx')
+        ->and($branch->slug)->toBe('san-nicolas')
+        ->and($branch->name)->toBe('La Parrilla')
+        ->and($branch->state())->toBe(BranchState::Pending);
+    $this->assertDatabaseHas('restaurant_headquarters', ['restaurant_id' => $restaurant->id, 'branch_id' => $branch->id]);
+    $this->get('/parrilla-mx/menu/san-nicolas')->assertOk()->assertSee('not available yet');
+    expect(fn () => $branch->update(['slug' => 'new-link']))->toThrow(LogicException::class);
 });
 
-test('teams cannot be created when the policy denies it', function () {
+it('rejects a :dataset without creating a restaurant or employment', function (string $field, string $slug) {
+    $this->actingAs(User::factory()->create())->post(route('teams.store'), [$field => $slug] + [
+        'name' => 'La Parrilla', 'restaurant_slug' => 'parrilla-mx', 'branch_slug' => 'centro',
+    ])->assertSessionHasErrors($field);
+    $this->assertDatabaseCount('teams', 0);
+    $this->assertDatabaseCount('team_members', 0);
+    $this->assertDatabaseCount('branches', 0);
+})->with([
+    'reserved restaurant slug' => ['restaurant_slug', 'dashboard'],
+    'reserved branch slug' => ['branch_slug', 'login'],
+    'missing branch slug' => ['branch_slug', ''],
+    'malformed branch slug' => ['branch_slug', 'san--nicolas'],
+    'malformed restaurant slug' => ['restaurant_slug', 'North Cafe'],
+]);
+
+it('enforces one headquarters in the same restaurant even for direct database writes', function (string $operation) {
+    $owner = User::factory()->create();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'First');
+    $other = app(CreateTeam::class)->handle($owner, 'Second');
+    $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id);
+    expect(fn () => match ($operation) {
+        'foreign' => $headquarters->update(['branch_id' => $other->branches()->sole()->id]),
+        'duplicate' => $headquarters->insert(['restaurant_id' => $restaurant->id, 'branch_id' => $restaurant->createPendingBranch('second')->id]),
+        'delete' => $restaurant->branches()->sole()->delete(),
+    })->toThrow(QueryException::class);
+})->with(['foreign', 'duplicate', 'delete']);
+
+it('refuses restaurant creation when the policy denies it', function () {
     $user = User::factory()->create();
 
     Gate::before(fn ($user, string $ability) => $ability === 'create' ? false : null);
@@ -41,7 +74,7 @@ test('teams cannot be created when the policy denies it', function () {
     $response = $this
         ->actingAs($user)
         ->post(route('teams.store'), [
-            'name' => 'Test Team',
+            'name' => 'Test Team', 'restaurant_slug' => 'test-team', 'branch_slug' => 'main',
         ]);
 
     $response->assertForbidden();
@@ -51,23 +84,14 @@ test('teams cannot be created when the policy denies it', function () {
     ]);
 });
 
-test('team slug uses next available suffix', function () {
+it('keeps the permanent restaurant slug reserved after archival instead of silently changing the address', function () {
     $user = User::factory()->create();
 
-    Team::factory()->create(['name' => 'Acme', 'slug' => 'acme']);
-    Team::factory()->create(['name' => 'Acme One', 'slug' => 'acme-1']);
-    Team::factory()->create(['name' => 'Acme Ten', 'slug' => 'acme-10']);
-
-    $this
-        ->actingAs($user)
-        ->post(route('teams.store'), [
-            'name' => 'Acme',
-        ]);
-
-    $this->assertDatabaseHas('teams', [
-        'name' => 'Acme',
-        'slug' => 'acme-11',
-    ]);
+    Team::factory()->create(['slug' => 'acme'])->delete();
+    $this->actingAs($user)->post(route('teams.store'), [
+        'name' => 'Acme', 'restaurant_slug' => 'acme', 'branch_slug' => 'main',
+    ])->assertSessionHasErrors('restaurant_slug');
+    $this->assertDatabaseCount('teams', 1);
 });
 
 test('the team edit page can be rendered', function () {

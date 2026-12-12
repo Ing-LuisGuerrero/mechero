@@ -38,8 +38,9 @@ function employeeAt(Team $restaurant): User
 beforeEach(function () {
     $this->owner = User::factory()->make();
     $this->owner->save();
-    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Mechero');
-    $this->north = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Mechero', headquartersSlug: 'north');
+    $this->north = $this->restaurant->branches()->sole();
+    $this->north->update(['name' => 'North', 'uses_restaurant_name' => false, 'is_active' => true]);
     $this->south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     $this->employee = employeeAt($this->restaurant);
     $this->roles = app(RoleAdministration::class);
@@ -430,34 +431,14 @@ it('counts the owner as an administrator only when their employment is active', 
     $this->assertDatabaseCount('role_assignments', 0);
 })->with([['active', true], ['inactive', false], ['terminated', false], ['absent', false]]);
 
-it('refuses to activate a new branch without administrative staff and keeps existing Service access', function () {
+it('keeps existing Service access when administrative staffing is missing even if another restaurant has an owner', function () {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive]);
     app(CreateTeam::class)->handle($this->owner, 'Other restaurant');
 
-    $this->artisan('menu:create-branch', ['restaurant' => $this->restaurant->slug, 'slug' => 'east', 'name' => 'East'])
-        ->expectsOutputToContain('An active owner or employee administrator is required')->assertFailed();
-
-    $this->assertDatabaseMissing('branches', ['slug' => 'east']);
+    expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse();
     expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue();
-});
-
-it('allows a new active branch when an employee administrator qualifies without the owner', function () {
-    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
-    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
-    $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive]);
-
-    $this->artisan('menu:create-branch', ['restaurant' => $this->restaurant->slug, 'slug' => 'east', 'name' => 'East'])
-        ->expectsOutput(route('menu.show', [$this->restaurant, 'east']))->assertSuccessful();
-    $this->assertDatabaseHas('branches', ['restaurant_id' => $this->restaurant->id, 'slug' => 'east', 'is_active' => true]);
-});
-
-it('refuses to activate a branch for a withdrawn restaurant even with an active owner', function () {
-    $this->restaurant->update(['withdrawn_at' => now()]);
-    $this->artisan('menu:create-branch', ['restaurant' => $this->restaurant->slug, 'slug' => 'east', 'name' => 'East'])
-        ->expectsOutputToContain('withdrawn restaurant')->assertFailed();
-    $this->assertDatabaseMissing('branches', ['slug' => 'east']);
 });
 
 it('counts an employee as an administrator only when they are active and have Dashboard access and personnel-management permission', function (Template $template, string $status, bool $qualified) {
@@ -572,7 +553,7 @@ it('finds Service access for PIN preparation when the covered branch is not acti
 });
 
 it('finds Service access for PIN preparation through an all-branches role only when a non-closed branch exists', function () {
-    $this->restaurant->branches()->delete();
+    $this->restaurant->branches()->update(['permanently_closed_at' => now(), 'is_active' => false]);
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();

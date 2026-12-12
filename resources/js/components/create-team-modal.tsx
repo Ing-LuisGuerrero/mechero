@@ -31,7 +31,7 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
             }}
         >
             <DialogTrigger asChild>{children}</DialogTrigger>
-            <DialogContent>
+            <DialogContent className="max-h-[90dvh] overflow-y-auto">
                 <Form
                     ref={form}
                     key={String(open)}
@@ -42,25 +42,31 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
                     {({ errors, processing }) => (
                         <>
                             <DialogHeader>
-                                <DialogTitle>Create a new team</DialogTitle>
+                                <DialogTitle>Create a restaurant</DialogTitle>
                                 <DialogDescription>
-                                    Create a new team to collaborate with
-                                    others.
+                                    Your first branch starts as headquarters. It
+                                    stays pending until setup is complete.
                                 </DialogDescription>
                             </DialogHeader>
 
                             <div className="grid gap-2">
-                                <Label htmlFor="name">Team name</Label>
+                                <Label htmlFor="name">Restaurant name</Label>
                                 <Input
                                     id="name"
                                     name="name"
                                     data-test="create-team-name"
-                                    placeholder="My team"
+                                    placeholder="La Parrilla"
+                                    maxLength={255}
                                     readOnly={processing}
                                     required
                                 />
                                 <InputError message={errors.name} />
                             </div>
+
+                            <MenuAddress
+                                processing={processing}
+                                errors={errors}
+                            />
 
                             <DialogFooter className="gap-2">
                                 <DialogClose asChild>
@@ -78,9 +84,9 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
                                     data-test="create-team-submit"
                                     processing={processing}
                                     pendingLabel="Creating"
-                                    status="Creating team"
+                                    status="Creating restaurant"
                                 >
-                                    Create team
+                                    Create restaurant
                                 </PendingActionButton>
                             </DialogFooter>
                         </>
@@ -88,5 +94,63 @@ export default function CreateTeamModal({ children }: PropsWithChildren) {
                 </Form>
             </DialogContent>
         </Dialog>
+    );
+}
+
+function MenuAddress({
+    processing,
+    errors,
+}: {
+    processing: boolean;
+    errors: Record<string, string>;
+}) {
+    const [restaurant, setRestaurant] = useState('');
+    const [branch, setBranch] = useState('main');
+
+    return (
+        <fieldset className="min-w-0 space-y-3">
+            <legend className="text-sm font-medium">
+                Permanent menu address
+            </legend>
+            <p className="text-sm text-muted-foreground">
+                Use lowercase letters, numbers and hyphens. You can change the
+                names later, but these links stay fixed.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="restaurant_slug">Restaurant slug</Label>
+                    <Input
+                        id="restaurant_slug"
+                        name="restaurant_slug"
+                        value={restaurant}
+                        onChange={(event) => setRestaurant(event.target.value)}
+                        placeholder="la-parrilla"
+                        autoCapitalize="none"
+                        maxLength={255}
+                        readOnly={processing}
+                        required
+                    />
+                    <InputError message={errors.restaurant_slug} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="branch_slug">First branch slug</Label>
+                    <Input
+                        id="branch_slug"
+                        name="branch_slug"
+                        value={branch}
+                        onChange={(event) => setBranch(event.target.value)}
+                        placeholder="main"
+                        autoCapitalize="none"
+                        maxLength={255}
+                        readOnly={processing}
+                        required
+                    />
+                    <InputError message={errors.branch_slug} />
+                </div>
+            </div>
+            <p className="rounded-md bg-muted px-3 py-2 font-mono text-sm wrap-anywhere">
+                /{restaurant || 'la-parrilla'}/menu/{branch || 'main'}
+            </p>
+        </fieldset>
     );
 }

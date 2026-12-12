@@ -15,7 +15,8 @@ class PublicMenuController extends Controller
         $menu = DB::transaction(function () use ($current_team, $branch) {
             $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($current_team->id);
             $location = $restaurant->branches()->sharedLock()->findOrFail($branch->id);
-            $identity = ['restaurant' => $restaurant->name, 'branch' => $location->name];
+            $branchLabel = fn (Branch $branch) => $branch->name === $restaurant->name ? 'Branch: '.$branch->slug : $branch->name;
+            $identity = ['restaurant' => $restaurant->name, 'branch' => $branchLabel($location)];
             if ($restaurant->withdrawn_at !== null) {
                 return $identity + ['notice' => 'This restaurant is unavailable.'];
             }
@@ -28,7 +29,7 @@ class PublicMenuController extends Controller
             if ($notice !== null) {
                 $alternatives = $location->state() === BranchState::Closed
                     ? $restaurant->branches()->where('is_active', true)->whereNull('permanently_closed_at')->orderBy('name')
-                        ->get(['name', 'slug'])->map(fn (Branch $other) => ['name' => $other->name, 'url' => route('menu.show', [$restaurant, $other->slug])])->all()
+                        ->get(['name', 'slug'])->map(fn (Branch $other) => ['name' => $branchLabel($other), 'url' => route('menu.show', [$restaurant, $other->slug])])->all()
                     : [];
 
                 return $identity + compact('notice', 'alternatives');

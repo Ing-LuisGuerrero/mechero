@@ -8,19 +8,21 @@ use Illuminate\Routing\Route as RouteElement;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Translation\PotentiallyTranslatedString;
 
-class TeamName implements ValidationRule
+class PermanentSlug implements ValidationRule
 {
-    /**
-     * Run the validation rule.
-     *
-     * @param  Closure(string, ?string=): PotentiallyTranslatedString  $fail
-     */
+    /** @return list<string|self> */
+    public static function rules(): array
+    {
+        return ['bail', 'required', 'string', 'max:255', new self];
+    }
+
+    /** @param Closure(string, ?string=): PotentiallyTranslatedString $fail */
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        $name = strtolower(trim($value));
-
-        if (in_array($name, $this->reservedNames(), true)) {
-            $fail(__('This team name is reserved and cannot be used.'));
+        if (! preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D', $value)) {
+            $fail('Use lowercase letters and numbers separated by single hyphens.');
+        } elseif (in_array($value, $this->reservedNames(), true)) {
+            $fail('This slug is reserved. Choose another one.');
         }
     }
 
