@@ -80,6 +80,9 @@ class TerminalEmployees
 
     private function selection(Membership $member, ServiceTerminal $device, ?string $version): string
     {
-        return hash_hmac('sha256', json_encode([$device->id, $device->credential_hash, $device->branch_id, $member->id, $version], JSON_THROW_ON_ERROR), config('app.key'));
+        return hash_hmac('sha256', json_encode([
+            $device->id, $device->credential_hash, $device->branch_id,
+            $member->id, $member->service_employment_version, $version,
+        ], JSON_THROW_ON_ERROR), config('app.key'));
     }
 }

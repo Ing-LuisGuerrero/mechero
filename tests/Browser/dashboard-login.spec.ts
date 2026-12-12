@@ -1112,6 +1112,9 @@ test('an inactive employee can accept replacement roles after a branch closes wi
     await page.getByRole('button', { name: 'Replace roles' }).click();
     await expect(resend).toBeEnabled();
     await expect(expiry).toHaveText(deadline);
+    await page.goto('/service');
+    await submitPassword(page, 'returning@example.test');
+    await expect(page.getByText(/No branches are available/)).toBeVisible();
     await page.goto('/login');
     await page.getByLabel('Email address').fill('returning@example.test');
     await page.locator('#password').fill('password');
@@ -1126,8 +1129,11 @@ test('an inactive employee can accept replacement roles after a branch closes wi
     await page.getByRole('button', { name: 'Accept reactivation' }).click();
     await expect(page.getByText('Reactivation accepted')).toBeVisible();
     await page.getByText('Back to teams').click();
+    await page.getByRole('link', { name: /Service.*Café Sur/ }).click();
+    await expect(page).toHaveURL(/\/service-login\?restaurant=cafe-sur$/);
+    await submitPassword(page, 'returning@example.test');
     await expect(
-        page.locator('[data-test="team-row"]').filter({ hasText: 'Café Sur' }),
+        page.getByRole('link', { name: 'Garden at Café Sur' }),
     ).toBeVisible();
 });
 

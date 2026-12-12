@@ -58,9 +58,11 @@ This is a read-only grant-and-availability prerequisite for the approved MEC-29 
 
 ## Personal Service and Dashboard share code, not credentials
 
-`PersonalAreaSessions` verifies password or signed passkey proof, configured MFA, the five-minute pending deadline and the 30-minute idle and 12-hour absolute deadlines. Each area uses separate challenge, pending and session tables. Laravel resolves `personal_service` only from its own encrypted host-only cookie. Tests use temporary routes for that guard. No personal Service login or operations are exposed to browsers.
+`PersonalAreaSessions` verifies password or signed passkey proof, configured MFA, the five-minute pending deadline and the 30-minute idle and 12-hour absolute deadlines. Each area uses separate challenge, pending and session tables. Laravel resolves `personal_service` only from its own encrypted host-only cookie. Personal Service supports sign-in and branch selection in the browser.
 
-`PersonalServiceSessions::destinations` returns current, authorized branches for this session. `withAccess` checks the explicit restaurant and branch again before a read. Removing the last effective Service grant changes the version for that employee and branch. Regranting access requires fresh authentication there. Other branches, overlapping grants and Dashboard keep their independent access. Deactivation, termination and departure invalidate every existing branch for that employment. Account password events invalidate both personal areas.
+`PersonalServiceSessions::destinations` returns current, authorized branches for this session. `withAccess` checks the explicit restaurant and branch again before a read. Removing the last effective Service grant changes the version for that employee and branch. Regranting access requires fresh authentication there. Other branches, overlapping grants and Dashboard keep their independent access. Account password events invalidate both personal areas.
+
+Each change of employment status also changes the employee’s Service version for that restaurant. Reactivation and rehire therefore require a fresh sign-in, even if the employee signed in elsewhere while inactive or the restaurant opens a new branch after their return. An eligible restaurant or branch link takes them through sign-in back to that destination. Ineligible locations stay unavailable. Other restaurants remain accessible, and a terminal selection made before deactivation cannot identify the returning employee.
 
 ## Terminal management does not authorize a terminal
 

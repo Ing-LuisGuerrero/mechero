@@ -336,10 +336,10 @@ abstract class PersonalAreaSessions
         return $user;
     }
 
-    /** @return array<int, int|string> */
+    /** @return array<int, int>|array<array-key, string> */
     abstract protected function employmentVersions(User $user): array;
 
-    /** @param array<int, int|string> $versions */
+    /** @param array<int, int>|array<array-key, string> $versions */
     protected function issue(User $user, array $versions, CarbonImmutable $now): string
     {
         $credential = bin2hex(random_bytes(32));

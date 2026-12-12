@@ -1,10 +1,16 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
 use App\Models\PersonalServiceSession;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\PersonalServiceSessions;
+use App\Services\RoleAdministration;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 
 beforeEach(function () {
@@ -50,6 +56,32 @@ it('shows only eligible branches for the chosen restaurant and offers alternativ
     $this->branch->update(['is_active' => false]);
     $this->get($url)->assertDontSee('Casa Verde')->assertInertia(fn (AssertableInertia $page) => $page
         ->has('restaurants', 1)->where('restaurants.0.name', 'Casa Sur')->where('unavailable', true));
+});
+
+it('asks returning employees to sign in again for their requested restaurant or branch only', function () {
+    $owner = User::factory()->create();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Casa Sur');
+    $branch = $restaurant->branches()->create(['name' => 'Sur', 'slug' => 'sur', 'is_active' => true]);
+    $member = $restaurant->memberships()->create(['user_id' => $this->employee->id]);
+    $roles = app(RoleAdministration::class);
+    $definition = new RoleDefinition($restaurant->id, 'Service', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+    $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($restaurant, $owner, $this->employee, $role);
+    $login = fn () => app(PersonalServiceSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $login());
+    $picker = "https://localhost/service/restaurants/{$restaurant->slug}/branches";
+    $direct = "https://localhost/service/{$restaurant->slug}/branches/{$branch->id}";
+    $member->update(['status' => EmploymentStatus::Inactive]);
+    $this->get($direct)->assertRedirect('/service?unavailable=1');
+    $this->get($picker)->assertInertia(fn ($page) => $page->where('unavailable', true));
+
+    $member->update(['status' => EmploymentStatus::Active]);
+    $this->get($picker)->assertRedirectToRoute('service-sign-in', ['restaurant' => $restaurant->slug]);
+    $this->get($direct)->assertRedirectToRoute('service-sign-in', ['restaurant' => $restaurant->slug, 'branch' => $branch->id]);
+    $this->get('https://localhost/service')->assertInertia(fn ($page) => $page->has('restaurants', 1)->where('restaurants.0.name', 'Casa Verde'));
+    $this->withCookie('__Host-mechero_personal_service', $login());
+    $this->get($picker)->assertInertia(fn ($page) => $page->where('restaurants.0.name', 'Casa Sur'));
+    $this->get($direct)->assertInertia(fn ($page) => $page->where('branch', 'Sur'));
 });
 
 it('issues the Service cookie only after configured MFA and rejects reused proof', function () {

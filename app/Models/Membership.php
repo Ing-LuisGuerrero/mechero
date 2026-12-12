@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\EmploymentStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Carbon;
@@ -16,12 +17,14 @@ use Illuminate\Support\Str;
  * @property int $user_id
  * @property EmploymentStatus $status
  * @property int $dashboard_entry_version
+ * @property string|null $service_employment_version
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Team $team
  * @property-read User $user
  */
 #[Fillable(['team_id', 'user_id', 'status'])]
+#[Hidden(['service_employment_version'])]
 class Membership extends Pivot
 {
     /**
@@ -40,9 +43,15 @@ class Membership extends Pivot
 
     protected static function booted(): void
     {
+        static::updating(function (Membership $membership) {
+            // A session started while away must not become valid on return, even for a future branch.
+            if ($membership->isDirty('status')) {
+                $membership->service_employment_version = (string) Str::uuid();
+            }
+        });
+
         static::updated(function (Membership $membership) {
             if ($membership->wasChanged('status') && $membership->status !== EmploymentStatus::Active) {
-                $membership->invalidateServiceEntry($membership->team->branches()->pluck('id')->all());
                 EmployeeInvitation::cancelPending($membership->team_id, $membership->user_id);
                 EmployeeReactivation::cancelPending($membership->team_id, $membership);
             }

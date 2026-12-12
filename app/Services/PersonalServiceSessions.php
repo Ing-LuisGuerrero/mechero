@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\AccessPermission;
+use App\Exceptions\ServiceSignInRequired;
 use App\Models\Branch;
 use App\Models\PersonalServiceLoginAttempt;
 use App\Models\PersonalServicePasskeyChallenge;
@@ -31,7 +32,7 @@ class PersonalServiceSessions extends PersonalAreaSessions
             ->orderBy('id')->sharedLock()->get();
     }
 
-    /** @return array<int, string> Branch IDs are unique across restaurants. */
+    /** @return array<array-key, string> */
     protected function employmentVersions(User $user): array
     {
         return $this->versions($user, $this->restaurants($user)->modelKeys());
@@ -39,23 +40,40 @@ class PersonalServiceSessions extends PersonalAreaSessions
 
     /**
      * @param  array<int, int>  $restaurants
-     * @return array<int, string>
+     * @return array<array-key, string>
      */
     private function versions(User $user, array $restaurants): array
     {
         $versions = [];
-        foreach (DB::table('service_entry_versions')->join('team_members', 'membership_id', '=', 'team_members.id')
-            ->where('user_id', $user->id)->whereIn('team_id', $restaurants)->get(['branch_id', 'version']) as $row) {
-            $versions[$row->branch_id] = $row->version;
+        $rows = DB::table('team_members')->leftJoin('service_entry_versions', 'membership_id', '=', 'team_members.id')
+            ->where('user_id', $user->id)->whereIn('team_id', $restaurants)
+            ->get(['team_id', 'service_employment_version', 'branch_id', 'version']);
+        foreach ($rows as $row) {
+            if ($row->service_employment_version !== null) {
+                $versions["restaurant:$row->team_id"] = $row->service_employment_version;
+            }
+            if ($row->branch_id !== null) {
+                $versions[$row->branch_id] = $row->version;
+            }
         }
 
         return $versions;
     }
 
-    /** @return list<array{name: string, slug: string, branches: list<array{id: int, name: string}>}> */
-    public function destinations(#[SensitiveParameter] string $credential): array
+    /** @param array<array-key, string> $current */
+    private function hasCurrentEntry(PersonalServiceSession $session, Team $restaurant, int $branchId, array $current): bool
     {
-        return DB::transaction(function () use ($credential) {
+        $atLogin = $session->employment_versions;
+        $employment = "restaurant:$restaurant->id";
+
+        return ($atLogin[$employment] ?? null) === ($current[$employment] ?? null)
+            && ($atLogin[$branchId] ?? null) === ($current[$branchId] ?? null);
+    }
+
+    /** @return list<array{name: string, slug: string, branches: list<array{id: int, name: string}>}> */
+    public function destinations(#[SensitiveParameter] string $credential, ?string $requestedRestaurantSlug = null): array
+    {
+        return DB::transaction(function () use ($credential, $requestedRestaurantSlug) {
             $session = $this->findSession($credential);
             $actor = User::query()->sharedLock()->findOrFail($session->user_id);
             $restaurants = $this->restaurants($actor);
@@ -64,14 +82,17 @@ class PersonalServiceSessions extends PersonalAreaSessions
             $versions = $this->versions($actor, $restaurants->modelKeys());
             $choices = [];
             foreach ($restaurants->sortBy('name') as $restaurant) {
+                $available = $this->permissions->availableServiceBranches($restaurant, $actor);
                 $branches = [];
-                foreach ($this->permissions->availableServiceBranches($restaurant, $actor) as $branch) {
-                    if (($session->employment_versions[$branch['id']] ?? null) === ($versions[$branch['id']] ?? null)) {
+                foreach ($available as $branch) {
+                    if ($this->hasCurrentEntry($session, $restaurant, $branch['id'], $versions)) {
                         $branches[] = $branch;
                     }
                 }
                 if ($branches) {
                     $choices[] = ['name' => $restaurant->name, 'slug' => $restaurant->slug, 'branches' => $branches];
+                } elseif ($available && $restaurant->slug === $requestedRestaurantSlug) {
+                    throw new ServiceSignInRequired('Sign in to Service again for this restaurant.');
                 }
             }
             $this->requireValid($session, $actor, $this->clock->now());
@@ -100,10 +121,8 @@ class PersonalServiceSessions extends PersonalAreaSessions
             if (! $current || ! $destination || ! $this->permissions->has($current, $actor, AccessPermission::AccessService, $destination)) {
                 throw new AuthorizationException('Service access is unavailable.');
             }
-            $version = DB::table('service_entry_versions')->where('branch_id', $destination->id)
-                ->whereIn('membership_id', $current->memberships()->where('user_id', $actor->id)->select('id'))->value('version');
-            if (($session->employment_versions[$destination->id] ?? null) !== $version) {
-                throw new AuthorizationException('Sign in to Service again for this branch.');
+            if (! $this->hasCurrentEntry($session, $current, $destination->id, $this->versions($actor, [$current->id]))) {
+                throw new ServiceSignInRequired('Sign in to Service again for this branch.');
             }
 
             $result = $read($actor, $current, $destination);

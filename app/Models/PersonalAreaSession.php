@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $user_id
  * @property string $credential_hash
  * @property int $security_version
- * @property array<int, int|string> $employment_versions
+ * @property array<int, int>|array<array-key, string> $employment_versions
  * @property CarbonImmutable $authenticated_at
  * @property CarbonImmutable $idle_expires_at
  * @property CarbonImmutable $absolute_expires_at

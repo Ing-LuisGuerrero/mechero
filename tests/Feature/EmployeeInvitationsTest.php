@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeInvitations;
+use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -93,6 +94,27 @@ describe('reactivation', function () {
 
             return $this->actingAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
         };
+    });
+
+    it('requires a fresh Service sign-in after accepting reactivation without ending access elsewhere', function () {
+        $this->branch->update(['is_active' => true]);
+        $other = app(CreateTeam::class)->handle($this->recipient, 'Other restaurant');
+        $otherBranch = $other->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+        $service = app(PersonalServiceSessions::class);
+        $login = fn () => $service->authenticateWithPassword($this->recipient->email, 'password');
+        $whileInactive = $login();
+        $response = ['decision' => 'accept', 'revision' => ($this->send)()];
+        $this->post($this->url, $response)->assertSessionHasNoErrors();
+
+        expect($service->destinations($whileInactive))->toBe([[
+            'name' => $other->name, 'slug' => $other->slug, 'branches' => [$otherBranch->only('id', 'name')],
+        ]])->and($service->withAccess($other, $otherBranch, $whileInactive, fn ($actor) => $actor->id))->toBe($this->recipient->id);
+        $enter = fn ($session) => $service->withAccess($this->restaurant, $this->branch, $session, fn ($actor) => $actor->id);
+        expect(fn () => $enter($whileInactive))->toThrow(AuthorizationException::class);
+
+        $fresh = $login();
+        $this->post($this->url, $response)->assertRedirect($this->url);
+        expect($enter($fresh))->toBe($this->recipient->id);
     });
 
     it('hides an old decline from both parties without reviving the original send form', function () {
@@ -617,6 +639,31 @@ it('blocks active and inactive employment and returns a terminated employee with
         ->and($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->named->id]);
     $this->assertDatabaseCount('role_delegations', 0);
     $this->assertDatabaseCount('team_members', 2);
+});
+
+it('keeps pre-return Service sessions out of current and future branches after rehire', function () {
+    $this->branch->update(['is_active' => true]);
+    $member = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->all);
+    $service = app(PersonalServiceSessions::class);
+    $login = fn () => $service->authenticateWithPassword($this->recipient->email, 'password');
+    $beforeTermination = $login();
+    $member->update(['status' => EmploymentStatus::Terminated]);
+    $whileTerminated = $login();
+    $id = $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->all->id, (string) Str::uuid());
+    expect(($this->accept)($id, ($this->review)($id)['revision']))->toBe('accepted');
+
+    $fresh = $login();
+    $newBranch = $this->restaurant->branches()->create(['name' => 'East', 'slug' => 'east', 'is_active' => true]);
+    foreach ([$this->branch, $newBranch] as $branch) {
+        $enter = fn ($session) => $service->withAccess($this->restaurant, $branch, $session, fn ($actor) => $actor->id);
+        expect(fn () => $enter($beforeTermination))->toThrow(AuthorizationException::class)
+            ->and(fn () => $enter($whileTerminated))->toThrow(AuthorizationException::class)
+            ->and($enter($fresh))->toBe($this->recipient->id);
+    }
+    expect($service->destinations($beforeTermination))->toBeEmpty()
+        ->and($service->destinations($whileTerminated))->toBeEmpty()
+        ->and($service->destinations($fresh)[0]['branches'])->toBe([$this->branch->only('id', 'name'), $newBranch->only('id', 'name')]);
 });
 
 it('keeps a decline final and rejects a response in a different restaurant', function () {

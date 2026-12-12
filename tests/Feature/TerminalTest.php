@@ -3,6 +3,7 @@
 use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\AccessPermission;
+use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\RoleSnapshot;
@@ -79,6 +80,23 @@ it('lists only eligible names and verifies just the selected employee until bran
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
     expect($verify($employee, fn () => throw new LogicException))->toBeNull()
         ->and($verify($names()[1], fn () => true)->id)->toBe($this->employee->id);
+});
+
+it('rejects a terminal selection from before deactivation even when the same employee returns with the same role', function () {
+    $definition = new RoleDefinition($this->restaurant->id, 'Service', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+    $role = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->employee->update(['name' => 'Returning employee']);
+    $names = fn () => array_column($this->selection->names($this->restaurant, $this->proof), 'selection', 'name');
+    $before = $names();
+    $member = $this->restaurant->memberships()->where('user_id', $this->employee->id)->sole();
+    $member->update(['status' => EmploymentStatus::Inactive]);
+    $member->update(['status' => EmploymentStatus::Active]);
+
+    $after = $names();
+    expect($after[$this->owner->name])->toBe($before[$this->owner->name])
+        ->and($this->selection->verifySelection($this->restaurant, $this->proof, $before[$this->employee->name], fn () => throw new LogicException))->toBeNull()
+        ->and($this->selection->verifySelection($this->restaurant, $this->proof, $after[$this->employee->name], fn () => true)->id)->toBe($this->employee->id);
 });
 
 it('blocks names and verification after :dataset', function (string $change) {

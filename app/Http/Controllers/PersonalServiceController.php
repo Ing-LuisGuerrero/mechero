@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\ServiceSignInRequired;
 use App\Http\PersonalServiceCookies;
 use App\Models\Branch;
 use App\Models\Team;
@@ -23,7 +24,7 @@ class PersonalServiceController extends Controller
         }
 
         try {
-            $choices = $sessions->destinations($credential);
+            $choices = $sessions->destinations($credential, $branch === null ? $restaurant : null);
             $props = ['session' => $cookies->sessionBinding($credential), 'revision' => $sessions->destinationRevision($choices)];
             if ($branch === null) {
                 $selected = $restaurant === null ? null : collect($choices)->firstWhere('slug', '===', $restaurant);
@@ -45,6 +46,8 @@ class PersonalServiceController extends Controller
             }
 
             return $sessions->withAccess($team, $location, $credential, fn (User $actor, Team $current, Branch $destination) => Inertia::render('auth/service-branch', [...$props, 'restaurant' => $current->name, 'branch' => $destination->name]));
+        } catch (ServiceSignInRequired) {
+            return to_route('service-sign-in', compact('restaurant', 'branch'), 303);
         } catch (AuthorizationException) {
             return $branch === null ? to_route('service-sign-in', compact('restaurant'), 303)
                 : to_route('service.index', ['unavailable' => 1], 303);
