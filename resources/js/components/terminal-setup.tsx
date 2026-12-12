@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import PendingActionButton from '@/components/pending-action-button';
+import { Button } from '@/components/ui/button';
 import { terminalRequest } from '@/lib/browser-mode';
 
 type Pairing = {
@@ -100,6 +101,9 @@ export default function TerminalSetup({
                         To change branches or leave terminal mode, revoke this
                         terminal in Dashboard first.
                     </p>
+                    <Button asChild className="mt-4 h-11 w-full">
+                        <a href="/terminal/service">Open Service</a>
+                    </Button>
                 </div>
             )}
             {pairing ? (
@@ -178,6 +182,7 @@ export default function TerminalSetup({
                 </>
             ) : (
                 <PendingActionButton
+                    variant={device ? 'outline' : 'default'}
                     processing={busy === 'start'}
                     onClick={() => update('start')}
                     status="Starting pairing."

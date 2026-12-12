@@ -13,6 +13,7 @@ use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\TerminalController;
 use App\Http\Controllers\TerminalModeController;
+use App\Http\Controllers\TerminalSessionController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetTeamUrlDefaults;
@@ -31,6 +32,11 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::post('pairing', 'pairing')->name('start');
         Route::post('pairing/cancel', 'pairing')->name('cancel');
         Route::post('pairing/complete', 'pairing')->name('complete');
+        Route::inertia('service', 'auth/terminal-service')->name('service');
+        Route::get('screen', TerminalSessionController::class)->name('screen');
+        Route::post('unlock', TerminalSessionController::class)->name('unlock');
+        Route::post('activity', TerminalSessionController::class)->name('activity');
+        Route::post('lock', TerminalSessionController::class)->name('lock');
     });
 
 foreach (['dashboard', 'service'] as $area) {

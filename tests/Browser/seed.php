@@ -8,6 +8,7 @@ use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
+use App\Services\ServicePinStore;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Str;
 use Tests\Support\PasskeyAuthenticator;
@@ -41,6 +42,22 @@ foreach (['Centro', 'Mirador'] as $name) {
 }
 $other = app(CreateTeam::class)->handle($personal, 'Casa Roja');
 $other->branches()->create(['name' => 'Plaza', 'slug' => 'plaza', 'is_active' => true]);
+
+$lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
+$counter = app(CreateTeam::class)->handle($lead, 'Casa Cobre');
+$counter->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
+$pins = app(ServicePinStore::class);
+$pins->replace($counter->memberships()->sole(), '731905');
+$definition = new RoleDefinition($counter->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+$floor = $roles->create($counter, $lead, $definition, $definition->revision(), (string) Str::uuid());
+foreach (['Alma Vidal', 'Mario Cruz', 'Nora Sol'] as $name) {
+    $person = User::factory()->create(['name' => $name]);
+    $employment = $counter->memberships()->create(['user_id' => $person->id]);
+    $roles->assign($counter, $lead, $person, $floor);
+    if ($name === 'Alma Vidal') {
+        $pins->replace($employment, '047293');
+    }
+}
 
 $owner = User::factory()->create(['email' => 'directory@example.test', 'name' => 'Rosa López']);
 $restaurant = app(CreateTeam::class)->handle($owner, 'Casa Norte');

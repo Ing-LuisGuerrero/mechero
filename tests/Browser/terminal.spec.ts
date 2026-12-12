@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 
 async function signIn(page: Page, path: string, email: string) {
     await page.goto(path);
@@ -71,15 +72,26 @@ test('switching to a terminal clears personal tabs, history and incomplete sign-
     await second.close();
 });
 
-async function approve(target: Page, admin: Page, scan: boolean) {
+async function approve(
+    target: Page,
+    admin: Page,
+    scan: boolean,
+    restaurant = 'Casa Verde',
+) {
     const code = await target.locator('dd').first().innerText();
     const id = await target.locator('dd').last().innerText();
     await expect(
         target.getByRole('img', { name: 'Pairing request QR code' }),
     ).toHaveJSProperty('complete', true);
     if (scan) {
-        await signIn(admin, `/dashboard#pair=${code}`, 'service@example.test');
-        await admin.getByRole('link', { name: 'Casa Verde' }).click();
+        await signIn(
+            admin,
+            `/dashboard#pair=${code}`,
+            restaurant === 'Casa Verde'
+                ? 'service@example.test'
+                : 'terminal@example.test',
+        );
+        await admin.getByRole('link', { name: restaurant }).click();
     } else await admin.goto('/casa-verde/terminals');
     await admin.getByRole('button', { name: 'Centro' }).click();
     await admin.getByRole('button', { name: 'Pair a terminal' }).click();
@@ -93,7 +105,7 @@ async function approve(target: Page, admin: Page, scan: boolean) {
     await expect(admin.getByText('Finish on the terminal')).toBeVisible();
     await admin.getByRole('button', { name: 'Done', exact: true }).click();
     await target.getByRole('button', { name: 'Check approval' }).click();
-    await expect(target.getByText('Casa Verde · Centro')).toBeVisible();
+    await expect(target.getByText(`${restaurant} · Centro`)).toBeVisible();
     await expect(target.locator('body')).not.toContainText('@example.test');
 }
 
@@ -177,5 +189,154 @@ test('a lost final response leaves one usable device and a cancelled renewal kee
     await expect(
         page.getByRole('button', { name: 'Start pairing' }),
     ).toBeVisible();
+    await admin.close();
+});
+
+async function openService(page: Page, admin: Page) {
+    await page.goto('/terminal');
+    await page.getByRole('button', { name: 'Switch to terminal mode' }).click();
+    await page.getByRole('button', { name: 'Start pairing' }).click();
+    await approve(page, admin, true, 'Casa Cobre');
+    await page.getByRole('button', { name: 'Complete pairing' }).click();
+    await page.getByRole('link', { name: 'Open Service' }).click();
+    await expect(page.getByText('Select your name')).toBeVisible();
+}
+
+async function unlock(page: Page, name = 'Alma Vidal', pin = '047293') {
+    await page.getByRole('button', { name }).click();
+    await page.getByLabel('Six-digit Service PIN').fill(pin);
+    await page.getByRole('button', { name: 'Unlock Service' }).click();
+}
+
+test('switching ends access in both tabs even if the next employee cancels or a lock fails', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+}) => {
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, admin);
+    const tab = await context.newPage();
+    await tab.goto('/terminal/service');
+    await expect(tab.locator('li')).toHaveText([
+        'Alma Vidal',
+        'Inés Luna',
+        'Mario Cruz',
+        'Nora Sol',
+    ]);
+    await expect(tab.locator('body')).not.toContainText(/@|PIN|owner|Floor/i);
+    await unlock(page, 'Alma Vidal', '731905');
+    await expect(page.getByRole('alert')).toContainText('Could not unlock');
+    await tab.getByRole('button', { name: 'Mario Cruz' }).click();
+    await tab.getByLabel('Six-digit Service PIN').fill('456');
+    await unlock(page);
+    for (const view of [page, tab]) {
+        await expect(
+            view.getByRole('heading', { name: 'Alma Vidal' }),
+        ).toBeVisible();
+        await expect(view.locator('input')).toHaveCount(0);
+    }
+    await tab.getByRole('button', { name: 'Switch employee' }).click();
+    await expect(page.getByText('Select your name')).toBeVisible();
+    await tab.getByRole('button', { name: 'Mario Cruz' }).click();
+    await expect(tab.getByLabel('Six-digit Service PIN')).toHaveValue('');
+    await tab.getByRole('button', { name: 'Cancel' }).click();
+    await page.reload();
+    await unlock(page, 'Inés Luna', '731905');
+    await expect(tab.getByRole('heading', { name: 'Inés Luna' })).toBeVisible();
+    await page.route('**/terminal/lock', (route) => route.abort(), {
+        times: 1,
+    });
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(tab.getByText(/Lock not confirmed/)).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Retry lock' }).click();
+    await expect(tab.getByText('Select your name')).toBeVisible();
+    await admin.close();
+});
+
+test('a resumed terminal rechecks deadlines, stale selections, branch access and remote revocation without renewing on reads', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, admin);
+    const sql = (query: string) =>
+        execFileSync('php', [
+            '-r',
+            `
+        $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
+        $db->exec("${query}");
+    `,
+        ]);
+    const branch =
+        "WHERE slug = 'centro' AND restaurant_id = (SELECT id FROM teams WHERE slug = 'casa-cobre')";
+    const resume = () =>
+        page.evaluate(() =>
+            document.dispatchEvent(new Event('visibilitychange')),
+        );
+    await page.getByRole('button', { name: 'Alma Vidal' }).click();
+    await page.getByLabel('Six-digit Service PIN').fill('047293');
+    sql(
+        `UPDATE branches SET is_active = 0 ${branch}; UPDATE branches SET is_active = 1 ${branch}`,
+    );
+    await page.getByRole('button', { name: 'Unlock Service' }).click();
+    await expect(page.getByRole('alert')).toContainText('Could not unlock');
+    let activities = 0;
+    page.on('request', (request) => {
+        if (request.url().endsWith('/terminal/activity')) activities++;
+    });
+    for (const column of ['idle_expires_at', 'absolute_expires_at']) {
+        await unlock(page);
+        await expect(page.getByText('Service unlocked for')).toBeVisible();
+        const before = activities;
+        await page.mouse.move(540, 280);
+        await resume();
+        await expect(page.getByText('Service unlocked for')).toBeVisible();
+        expect(activities).toBe(before);
+        const input = page.waitForResponse('**/terminal/activity');
+        await page.keyboard.press('a');
+        expect((await input).ok()).toBe(true);
+        sql(
+            `UPDATE terminal_employee_sessions SET ${column} = datetime('now','-1 second')`,
+        );
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        await page.route(
+            '**/terminal/screen',
+            async (route) => {
+                await gate;
+                await route.continue();
+            },
+            { times: 1 },
+        );
+        await resume();
+        await expect(page.getByText('Checking access…')).toBeVisible();
+        await expect(page.getByText('Alma Vidal')).toHaveCount(0);
+        release();
+        await expect(page.getByText('Select your name')).toBeVisible();
+    }
+    await unlock(page);
+    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    sql(`UPDATE branches SET is_active = 0 ${branch}`);
+    await resume();
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    await expect(page.getByText('Alma Vidal')).toHaveCount(0);
+    sql(`UPDATE branches SET is_active = 1 ${branch}`);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await unlock(page);
+    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await admin.getByRole('button', { name: 'Centro' }).click();
+    await admin.getByRole('button', { name: 'Revoke access' }).last().click();
+    await admin.getByRole('button', { name: 'Confirm revocation' }).click();
+    await expect(
+        admin.getByText('revoked', { exact: true }).last(),
+    ).toBeVisible();
+    await resume();
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    await expect(page.getByText('Alma Vidal')).toHaveCount(0);
     await admin.close();
 });

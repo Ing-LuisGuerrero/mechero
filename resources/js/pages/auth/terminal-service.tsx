@@ -1,0 +1,167 @@
+import { Head } from '@inertiajs/react';
+import { ChevronRight, LockKeyhole, MapPin, UserRound } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useTerminalScreen } from '@/hooks/use-terminal-screen';
+
+export default function TerminalService() {
+    const { screen, employee, setSelected, pending, error, retry, change } =
+        useTerminalScreen();
+    const actor = screen?.actor;
+
+    return (
+        <>
+            <Head title="Terminal Service" />
+            {screen && (
+                <p className="flex items-center gap-2 rounded-lg bg-muted px-4 py-3 text-sm font-medium wrap-anywhere">
+                    <MapPin className="size-4 shrink-0" />
+                    {screen.restaurant} · {screen.branch}
+                </p>
+            )}
+            {!screen ? (
+                retry ? (
+                    <div className="grid gap-4">
+                        <p role="alert">
+                            Lock not confirmed. Keep this terminal attended.
+                        </p>
+                        <Button
+                            onClick={() => change('lock', { screen: retry })}
+                        >
+                            Retry lock
+                        </Button>
+                    </div>
+                ) : error ? (
+                    <div className="grid gap-4">
+                        <p role="alert">{error}</p>
+                        <Button onClick={() => window.location.reload()}>
+                            Check again
+                        </Button>
+                    </div>
+                ) : (
+                    <p role="status">
+                        {pending === 'unlock'
+                            ? 'Unlocking…'
+                            : pending
+                              ? 'Locking…'
+                              : 'Checking access…'}
+                    </p>
+                )
+            ) : actor ? (
+                <div className="grid gap-3">
+                    <div className="mb-3 flex items-center gap-3">
+                        <UserRound className="size-5 shrink-0" />
+                        <div>
+                            <p className="text-sm text-muted-foreground">
+                                Service unlocked for
+                            </p>
+                            <h2 className="text-lg font-semibold wrap-anywhere">
+                                {actor.name}
+                            </h2>
+                        </div>
+                    </div>
+                    <Button
+                        className="h-12"
+                        onClick={() => change('lock', { screen: actor.screen })}
+                    >
+                        <LockKeyhole /> Lock
+                    </Button>
+                    <Button
+                        variant="outline"
+                        className="h-12"
+                        onClick={() =>
+                            change('switch', { screen: actor.screen })
+                        }
+                    >
+                        Switch employee
+                    </Button>
+                    <p className="text-center text-sm text-muted-foreground">
+                        Locks after 2 minutes of inactivity.
+                    </p>
+                </div>
+            ) : employee ? (
+                <form
+                    autoComplete="off"
+                    className="grid gap-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const input =
+                            event.currentTarget.querySelector('input')!;
+                        const pin = input.value;
+                        input.value = '';
+                        void change('unlock', {
+                            selection: employee.selection,
+                            service_pin: pin,
+                        });
+                    }}
+                >
+                    <h2 className="text-lg font-semibold wrap-anywhere">
+                        {employee.name}
+                    </h2>
+                    <Label htmlFor="service-pin">Six-digit Service PIN</Label>
+                    <Input
+                        id="service-pin"
+                        autoFocus
+                        autoComplete="off"
+                        type="password"
+                        inputMode="numeric"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        required
+                        className="h-12 text-center tracking-[0.5em] md:text-xl"
+                    />
+                    <Button type="submit" className="h-12">
+                        Unlock Service
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => setSelected('')}
+                    >
+                        Cancel
+                    </Button>
+                </form>
+            ) : (
+                <div className="space-y-3">
+                    {error && (
+                        <p role="alert" className="text-sm text-destructive">
+                            {error}
+                        </p>
+                    )}
+                    <h2 className="font-medium">
+                        {screen.names.length
+                            ? 'Select your name'
+                            : 'No employees available'}
+                    </h2>
+                    <ul className="max-h-[45svh] divide-y overflow-auto rounded-lg border">
+                        {screen.names.map(({ name, selection }) => (
+                            <li key={selection}>
+                                <button
+                                    type="button"
+                                    className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left wrap-anywhere hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                                    onClick={() => setSelected(selection)}
+                                >
+                                    {name}
+                                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {!actor && !employee && !pending && !retry && (
+                <a
+                    className="block text-center text-sm text-muted-foreground underline underline-offset-4"
+                    href="/terminal"
+                >
+                    Terminal settings
+                </a>
+            )}
+        </>
+    );
+}
+
+TerminalService.layout = {
+    title: 'Service',
+    description: 'Shared terminal',
+};

@@ -47,6 +47,34 @@ beforeEach(function () {
     };
 });
 
+it('only returns names to the bound terminal and requires same-origin actions for its current screen', function () {
+    $url = 'https://localhost/terminal';
+    $this->withCredentials()->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf']);
+    $this->getJson("$url/screen")->assertConflict();
+    $browser = bin2hex(random_bytes(32));
+    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+    $this->withCookie('__Host-mechero_terminal_mode', $browser);
+    $this->getJson("$url/screen")->assertForbidden();
+    $this->withCookie('__Host-mechero_device_original', 'first');
+    $this->get("$url/service")->assertInertia(fn ($page) => $page->missing('auth')->missing('names')->missing('actor'));
+    $listing = $this->getJson("$url/screen?restaurant=other&branch=999", ['X-Inertia-Partial-Data' => 'auth,names,employees'])
+        ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->assertJsonPath('branch', 'North')->json();
+    expect(array_keys($listing))->toBe(['branch', 'restaurant', 'actor', 'names'])
+        ->and(array_keys($listing['names'][0]))->toBe(['name', 'selection']);
+    $input = ['selection' => $listing['names'][0]['selection'], 'service_pin' => '047293'];
+    $this->postJson("$url/unlock", $input, ['Origin' => 'https://other.test'])->assertForbidden();
+    $this->postJson("$url/unlock", $input, ['X-CSRF-TOKEN' => 'bad'])->assertStatus(419);
+    $this->postJson("$url/unlock", ['service_pin' => ' 047293'] + $input)->assertUnprocessable();
+    $this->postJson("$url/unlock", $input)->assertNoContent();
+    $session = $this->getJson("$url/screen")->assertJsonPath('actor.name', 'Luis')->assertJsonPath('names', [])->json('actor.screen');
+    $this->postJson("$url/activity", ['screen' => (string) Str::uuid()])->assertConflict();
+    $this->postJson("$url/lock", ['screen' => $session])->assertNoContent();
+    $this->postJson("$url/unlock", $input)->assertUnprocessable()->assertContent('');
+    $this->branch->update(['is_active' => false]);
+    $this->getJson("$url/screen")->assertForbidden()->assertDontSee('Luis');
+    $this->assertGuest();
+});
+
 it('requires the selected employee’s own PIN and shares a pause without affecting coworkers or other screens', function () {
     foreach (['first', 'second', 'first', 'second', 'first'] as $key) {
         expect(($this->unlock)($key, 'Luis', '731905'))->toBeFalse();

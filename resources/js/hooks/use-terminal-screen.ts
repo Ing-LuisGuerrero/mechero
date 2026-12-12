@@ -1,0 +1,203 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { terminalRequest } from '@/lib/browser-mode';
+
+type Screen = {
+    restaurant: string;
+    branch: string;
+    names: { name: string; selection: string }[];
+    actor: { name: string; screen: string; remaining: number } | null;
+};
+
+// A version is not a credential. Never store names, PINs or work in the browser.
+const locking = 'mechero-terminal-lock';
+const changed = 'mechero-terminal-change';
+
+export function useTerminalScreen() {
+    const [screen, setScreen] = useState<Screen | null>(null);
+    const [error, setError] = useState('');
+    const [pending, setPending] = useState('');
+    const [retry, setRetry] = useState('');
+    const [selected, setSelected] = useState('');
+    const generation = useRef(0);
+    const deadline = useRef(0);
+    const expiry = useRef<number>(undefined);
+    const writing = useRef(false);
+
+    const hide = useCallback(() => {
+        generation.current++;
+        window.clearTimeout(expiry.current);
+        deadline.current = 0;
+        setScreen(null);
+        setError('');
+        setRetry('');
+        setSelected('');
+    }, []);
+
+    const check = useCallback(
+        async function check(activity?: string, message = '') {
+            if (document.hidden || writing.current) return;
+            const current = ++generation.current;
+            const started = Date.now();
+            try {
+                const result = await (activity
+                    ? terminalRequest('activity', { screen: activity })
+                    : terminalRequest('screen'));
+                if (!result.ok) throw new Error();
+                const next: Screen = await result.json();
+                if (current !== generation.current || document.hidden) return;
+                window.clearTimeout(expiry.current);
+                setRetry('');
+                setError(message);
+                if (next.actor) {
+                    if (localStorage.getItem(locking) === next.actor.screen) {
+                        hide();
+                        setRetry(next.actor.screen);
+                        return;
+                    }
+                    // Count transit time against the server budget. Never extend it locally.
+                    deadline.current = started + next.actor.remaining;
+                    const delay = deadline.current - Date.now();
+                    if (!Number.isFinite(delay)) throw new Error();
+                    if (delay <= 0) {
+                        hide();
+                        void check();
+                        return;
+                    }
+                    expiry.current = window.setTimeout(() => {
+                        hide();
+                        void check();
+                    }, delay);
+                }
+                setScreen(next);
+            } catch {
+                if (current !== generation.current) return;
+                hide();
+                setError('Service is unavailable on this terminal.');
+            }
+        },
+        [hide],
+    );
+
+    const version = screen?.actor?.screen;
+    useLayoutEffect(() => {
+        function resume() {
+            // Remove the PIN form and previous identity before the next paint.
+            flushSync(hide);
+            void check();
+        }
+        function offline() {
+            hide();
+            setError('Service is unavailable on this terminal.');
+        }
+        function sync(event: StorageEvent) {
+            if (event.key === changed || event.key === locking) resume();
+        }
+        function restore(event: PageTransitionEvent) {
+            if (event.persisted) resume();
+        }
+        let last = Date.now();
+        const interval = window.setInterval(() => {
+            const now = Date.now();
+            if (now - last > 20000 || now < last) resume();
+            else void check();
+            last = now;
+        }, 15000);
+        window.addEventListener('storage', sync);
+        window.addEventListener('pagehide', hide);
+        window.addEventListener('pageshow', restore);
+        window.addEventListener('popstate', resume);
+        window.addEventListener('offline', offline);
+        window.addEventListener('online', resume);
+        document.addEventListener('freeze', hide);
+        document.addEventListener('resume', resume);
+        document.addEventListener('visibilitychange', resume);
+        void check();
+        return () => {
+            generation.current++;
+            window.clearTimeout(expiry.current);
+            window.clearInterval(interval);
+            window.removeEventListener('storage', sync);
+            window.removeEventListener('pagehide', hide);
+            window.removeEventListener('pageshow', restore);
+            window.removeEventListener('popstate', resume);
+            window.removeEventListener('offline', offline);
+            window.removeEventListener('online', resume);
+            document.removeEventListener('freeze', hide);
+            document.removeEventListener('resume', resume);
+            document.removeEventListener('visibilitychange', resume);
+        };
+    }, [check, hide]);
+
+    useLayoutEffect(() => {
+        if (!version) return;
+        let last = -Infinity;
+        function input(event: Event) {
+            if (!event.isTrusted || document.hidden || writing.current) return;
+            const now = Date.now();
+            if (now >= deadline.current) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                hide();
+                void check();
+                return;
+            }
+            if (
+                event.target instanceof Element &&
+                event.target.closest('button')
+            )
+                return;
+            if (now - last < 1000) return;
+            last = now;
+            void check(version);
+        }
+        const events = ['click', 'keydown', 'touchstart', 'wheel'];
+        for (const event of events) window.addEventListener(event, input, true);
+        return () => {
+            for (const event of events)
+                window.removeEventListener(event, input, true);
+        };
+    }, [version, check, hide]);
+
+    async function change(
+        action: 'unlock' | 'lock' | 'switch',
+        data: { screen: string } | { selection: string; service_pin: string },
+    ) {
+        if (writing.current || document.hidden) return;
+        writing.current = true;
+        hide();
+        setPending(action);
+        let message = '';
+        try {
+            // A lost lock response must not reveal the old actor, even on reload.
+            if ('screen' in data) localStorage.setItem(locking, data.screen);
+            const response = await terminalRequest(
+                action === 'unlock' ? 'unlock' : 'lock',
+                data,
+            );
+            if (response.status === 422 && action === 'unlock') {
+                message =
+                    'Could not unlock Service. Select your name and try again.';
+            } else if (!response.ok) throw new Error();
+        } catch {
+            message =
+                'Could not confirm the change. Check terminal access again.';
+        } finally {
+            writing.current = false;
+            setPending('');
+            try {
+                localStorage.setItem(changed, crypto.randomUUID());
+                void check(undefined, message);
+            } catch {
+                setError(
+                    'Browser storage is unavailable. Keep this terminal attended.',
+                );
+            }
+        }
+    }
+
+    const employee = screen?.names.find(
+        (person) => person.selection === selected,
+    );
+    return { screen, employee, setSelected, pending, error, retry, change };
+}

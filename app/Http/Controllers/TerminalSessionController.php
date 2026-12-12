@@ -1,0 +1,39 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\TerminalCookies;
+use App\Models\Branch;
+use App\Models\Team;
+use App\Services\TerminalSessions;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+final class TerminalSessionController extends Controller
+{
+    public function __invoke(Request $request, TerminalCookies $cookies, TerminalSessions $sessions): JsonResponse|Response
+    {
+        $device = $cookies->current($request);
+        abort_unless($device !== null, 403);
+        $proof = $cookies->proof($request, (string) $device->generation);
+        $restaurant = Team::query()->whereIn('id', Branch::whereKey($device->branch_id)->select('restaurant_id'))->first();
+        abort_unless($restaurant !== null, 403);
+
+        if ($request->routeIs('terminal.unlock')) {
+            $data = $request->validate(['selection' => 'required|string|size:64', 'service_pin' => 'required|string|digits:6']);
+            $accepted = $sessions->unlock($restaurant, $proof, $data['selection'], $data['service_pin']);
+
+            return response()->noContent($accepted ? 204 : 422);
+        }
+
+        $screen = $request->isMethod('post') ? $request->validate(['screen' => 'required|uuid'])['screen'] : null;
+        if ($request->routeIs('terminal.lock')) {
+            $sessions->lock($restaurant, $proof, $screen);
+
+            return response()->noContent();
+        }
+
+        return response()->json($sessions->screen($restaurant, $proof, $screen));
+    }
+}

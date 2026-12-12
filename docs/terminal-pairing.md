@@ -9,4 +9,12 @@ The target already holds a provisional random 256-bit proof **before** the final
 - Lost final response: reload. A successful commit is already usable; a retry cannot create another terminal or extend time. If uncommitted, review again or cancel. A distinct cookie name per generation keeps a delayed response from overwriting a renewal. Unused cookies are cleared on the next pairing check.
 - A live authorization must be revoked in Dashboard before moving or exiting. Revocation detaches the browser; an outstanding renewal against that generation cannot become a new authorization. Start a new request for the destination. Failure never restores the source. Expired or revoked credentials cannot unlock employees. Administrator access is rechecked at completion, not required for subsequent use.
 
+## Using the paired terminal
+
+Open Service from the connected screen. Only the protected screen request returns eligible names, never the initial page or its history. Selecting a name opens a six-digit PIN form. A rejected selection, wrong PIN, missing PIN and active retry pause use the same message. None signs the person into a personal area.
+
+Lock and Switch employee both end the current server session before another employee can unlock. Tabs discard pending input and fetch current state. If the lock cannot be confirmed, keep the terminal attended and retry the lock. The browser remembers only the version being locked so a reload cannot expose that employee again. Never retry an employee action automatically.
+
+The server checks the device and employee on each read and before counting activity. Visible deliberate input can extend the two-minute idle deadline, never the 12-hour maximum or device expiry. A visible tab checks for remote changes every 15 seconds without renewing access. On return from the background it hides the screen until the server responds. This polling interval is a browser implementation choice, not an authorization grace period.
+
 Release still requires capacity limits and physical-browser evidence. Test profiles and virtual authenticators do not certify a real shared device.
