@@ -508,6 +508,70 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('lets the owner save and clear one administrator’s list without granting Service access', function () {
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $other = employeeAt($this->restaurant);
+    foreach ([$this->employee, $other, $this->owner] as $admin) {
+        $this->roles->assign($this->restaurant, $this->owner, $admin, $personnel);
+    }
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $otherId = $this->permissions->activeEmployment($this->restaurant, $other)->id;
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('delegationTargets', [$id, $otherId]));
+    $url = route('delegation.edit', [$this->restaurant, $id]);
+    $revision = $this->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertDontSee($this->employee->email)->assertInertia(fn ($page) => $page->component('delegation')->missing('auth')->missing('teams')
+        ->where('administrator.membership_id', $id)->missing('administrator.email')->where('selected', [])->has('roles', 2)
+        ->where('roles.0.grants.service:access.branches.0.name', 'North')->where('roles.1.grants.service:access.scope', 'all_branches'))
+        ->inertiaProps('revision');
+    $this->put($url, ['revision' => $revision, 'roles' => [$north->id]])->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->put($url, ['revision' => $revision, 'roles' => [$all->id]])->assertSessionHasErrors('roles');
+    $current = $this->get($url)->assertInertia(fn ($page) => $page->where('selected', [$north->id]))->inertiaProps('revision');
+    expect($this->permissions->canDelegate($this->restaurant, $this->employee, $north, Permission::InviteEmployees))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
+        ->and($this->roles->delegationList($this->restaurant, $this->owner, $other)['roles'])->toBe([]);
+    $this->put($url, ['revision' => $current, 'roles' => []])->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('returns the owner to Employees without saving if the target loses administrator status during editing', function () {
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $personnel);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $url = route('delegation.edit', [$this->restaurant, $id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page->where('roles', []));
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $personnel);
+    $this->put($url, ['revision' => $review->inertiaProps('revision'), 'roles' => [$service->id]])
+        ->assertRedirectToRoute('employees', $this->restaurant)->assertSessionHasErrors('delegation');
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('blocks direct delegation requests from administrators and rejects protected roles, foreign targets and stale forms', function () {
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $personnel);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $url = route('delegation.edit', [$this->restaurant, $id]);
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $review = $this->get($url);
+    $data = ['revision' => $review->inertiaProps('revision'), 'roles' => [$service->id]];
+    $this->put($url, ['roles' => [$personnel->id]] + $data)->assertSessionHasErrors('roles');
+    $foreign = app(CreateTeam::class)->handle($this->owner, 'Other')->memberships()->first();
+    $this->get(route('delegation.edit', [$this->restaurant, $foreign->id]))->assertNotFound();
+    $this->dashboardAs($this->owner, $this->restaurant)->withHeader('X-Dashboard-Context', $review->inertiaProps('dashboard.binding'))->put($url, $data)->assertForbidden();
+    $this->dashboardAs($this->employee, $this->restaurant)->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('delegationTargets', []));
+    $this->get($url)->assertForbidden()->assertInertia(fn ($page) => $page->missing('selected')->missing('roles')->missing('administrator'));
+    $this->put($url, $data)->assertForbidden();
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $this->restaurant->update(['withdrawn_at' => now()]);
+    $this->get($url)->assertOk()->assertInertia(fn ($page) => $page->where('dashboard.readOnly', true));
+    $this->put($url, $data)->assertForbidden();
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
 test('delegation starts empty stays personal and confers no operational grants', function () {
     $adminRole = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);

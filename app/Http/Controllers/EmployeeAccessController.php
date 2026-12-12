@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Team;
+use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -12,10 +13,23 @@ class EmployeeAccessController extends Controller
 {
     public function __construct(private EmployeeAccessDirectory $directory) {}
 
-    public function employees(Request $request, Team $current_team): Response
+    public function employees(Request $request, Team $current_team, EffectivePermissions $permissions): Response
     {
+        $actor = $request->user('dashboard');
+        $employees = $this->directory->employees($current_team, $actor);
+        $administrators = [];
+        if ($actor->id === $current_team->owner_id) {
+            $ownerMembership = $permissions->activeEmployment($current_team, $actor);
+            foreach ($employees as $employee) {
+                if ($employee['membership_id'] !== $ownerMembership?->id && $employee['role_state'] === 'current'
+                    && array_any($employee['roles'], fn ($role) => $permissions->grantsPersonnelAdministration($role['grants']))) {
+                    $administrators[] = $employee['membership_id'];
+                }
+            }
+        }
+
         return Inertia::render('employees', [
-            'employees' => $this->directory->employees($current_team, $request->user('dashboard')),
+            'employees' => $employees, 'delegationTargets' => $administrators,
         ]);
     }
 

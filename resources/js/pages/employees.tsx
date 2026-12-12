@@ -1,6 +1,7 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { RoleDetails, type Role } from '@/components/role-details';
 import { Badge } from '@/components/ui/badge';
+import { edit } from '@/routes/delegation';
 
 type Employee = {
     membership_id: number;
@@ -10,8 +11,14 @@ type Employee = {
     roles: Role[];
 };
 
-export default function Employees({ employees }: { employees: Employee[] }) {
-    const { currentTeam } = usePage().props;
+export default function Employees({
+    employees,
+    delegationTargets,
+}: {
+    employees: Employee[];
+    delegationTargets: number[];
+}) {
+    const { currentTeam, errors } = usePage().props;
     return (
         <main className="w-full max-w-4xl space-y-6 p-6 md:p-10">
             <Head title="Employees" />
@@ -26,6 +33,11 @@ export default function Employees({ employees }: { employees: Employee[] }) {
                     Select an assigned role to see its permissions and scope.
                 </p>
             </header>
+            {errors.delegation && (
+                <p role="alert" className="text-sm text-destructive">
+                    {errors.delegation}
+                </p>
+            )}
             <ul className="divide-y rounded-xl border bg-card">
                 {employees.map((employee) => (
                     <li
@@ -46,6 +58,20 @@ export default function Employees({ employees }: { employees: Employee[] }) {
                             >
                                 {employee.status}
                             </Badge>
+                            {delegationTargets.includes(
+                                employee.membership_id,
+                            ) && (
+                                <Link
+                                    aria-label={`Delegation list for ${employee.name}, employee #${employee.membership_id}`}
+                                    className="basis-full text-sm font-medium underline underline-offset-4"
+                                    href={edit([
+                                        currentTeam!.slug,
+                                        employee.membership_id,
+                                    ])}
+                                >
+                                    Delegation list · #{employee.membership_id}
+                                </Link>
+                            )}
                         </div>
                         <div className="min-w-0">
                             {!employee.roles.length ? (

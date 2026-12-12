@@ -30,6 +30,7 @@ $roles = app(RoleAdministration::class);
 foreach ([
     ['Elena Díaz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$branch->id]],
     ['Marco Ruiz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []],
+    ['Lucía Pérez', 'People lead', RoleTemplate::EmployeeAdministrator, PermissionScope::Restaurant, []],
     ['Ana Cruz', 'Shift lead', RoleTemplate::TerminalAdministrator, PermissionScope::AllBranches, []],
 ] as [$name, $title, $template, $scope, $branches]) {
     $employee = User::factory()->create(['name' => $name]);

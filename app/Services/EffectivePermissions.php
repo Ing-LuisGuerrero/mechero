@@ -128,7 +128,7 @@ class EffectivePermissions
     public function isPersonnelAdministrator(Team $restaurant, User $user): bool
     {
         foreach ($this->roles($restaurant, $user) as $role) {
-            if ($this->grantsPersonnelAdministration($role)) {
+            if ($this->grantsPersonnelAdministration($role->grants)) {
                 return true;
             }
         }
@@ -136,9 +136,10 @@ class EffectivePermissions
         return false;
     }
 
-    public function grantsPersonnelAdministration(RoleSnapshot $role): bool
+    /** @param array<string, mixed> $grants */
+    public function grantsPersonnelAdministration(array $grants): bool
     {
-        foreach (array_keys($role->grants) as $permission) {
+        foreach (array_keys($grants) as $permission) {
             if (AccessPermission::from($permission)->isPersonnelAdministration()) {
                 return true;
             }
@@ -165,7 +166,7 @@ class EffectivePermissions
 
         return $this->has($current, $actor, AccessPermission::AccessDashboard)
             && $this->has($current, $actor, $action)
-            && ! $this->grantsPersonnelAdministration($role)
+            && ! $this->grantsPersonnelAdministration($role->grants)
             && DB::table('role_delegations')->where('restaurant_id', $current->id)
                 ->where('membership_id', $employment->id)->where('role_snapshot_id', $role->id)->exists();
     }

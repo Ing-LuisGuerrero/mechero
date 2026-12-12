@@ -43,8 +43,8 @@ class EnsureDashboardAccess
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
-                'dashboard', 'employees', 'roles', 'products.index', 'products.create', 'products.edit' => false,
-                'role-creation.review', 'role-creation.store',
+                'dashboard', 'employees', 'roles', 'delegation.edit', 'products.index', 'products.create', 'products.edit' => false,
+                'role-creation.review', 'role-creation.store', 'delegation.update',
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
                 default => abort(403),
             };
@@ -55,7 +55,7 @@ class EnsureDashboardAccess
                 $owner = $actor->id === $current->owner_id;
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
-                if ((! $owner && $request->routeIs('products.*', 'role-creation.*'))
+                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*'))
                     || (! $employees && $request->routeIs('employees'))
                     || (! $roles && $request->routeIs('roles'))) {
                     throw new AuthorizationException;

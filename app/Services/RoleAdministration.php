@@ -137,7 +137,7 @@ class RoleAdministration
     public function delegationList(Team $restaurant, User $owner, User $administrator): array
     {
         return DB::transaction(function () use ($restaurant, $owner, $administrator) {
-            $restaurant = $this->lockRestaurant($restaurant);
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
             $this->requireOwner($restaurant, $owner);
             $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
             $employment->load('user:id,name');

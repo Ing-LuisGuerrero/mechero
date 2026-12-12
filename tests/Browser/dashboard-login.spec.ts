@@ -10,6 +10,51 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('an owner can delegate a specific role, reject a stale edit and clear the list', async ({
+    page,
+    context,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await page.getByRole('link', { name: 'Delegation list' }).click();
+    await expect(
+        page.getByRole('heading', { name: 'Lucía Pérez', level: 1 }),
+    ).toBeVisible();
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await expect(stale.getByText('No roles selected')).toBeVisible();
+    const floor = page.getByRole('checkbox', { name: /Floor team/ });
+    await expect(floor).toHaveCount(2);
+    await expect(
+        page.getByRole('checkbox', { name: /People lead/ }),
+    ).toHaveCount(0);
+    await floor.first().check();
+    const save = page.getByRole('button', { name: 'Save changes' });
+    await save.click();
+    await expect(page.getByText('Delegation list saved.')).toBeVisible();
+    await stale
+        .getByRole('checkbox', { name: /Floor team/ })
+        .last()
+        .check();
+    await stale.getByRole('button', { name: 'Save changes' }).click();
+    await expect(stale.getByRole('alert')).toContainText(
+        'The delegation list changed',
+    );
+    await expect(
+        stale.getByRole('checkbox', { name: /Floor team/ }).first(),
+    ).toBeChecked();
+    await stale.close();
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(floor.first()).toBeChecked();
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+    await save.click();
+    await expect(page.getByText('Delegation list saved.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('No roles selected')).toBeVisible();
+});
+
 test('an owner can distinguish historical assignments and inspect same-name roles with different branch coverage', async ({
     page,
 }) => {

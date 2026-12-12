@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DashboardLoginController;
 use App\Http\Controllers\DashboardSessionController;
+use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
@@ -47,6 +48,8 @@ Route::prefix('{current_team}')
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
+        Route::get('employees/{membership}/delegation', [DelegationController::class, 'edit'])->whereNumber('membership')->name('delegation.edit');
+        Route::put('employees/{membership}/delegation', [DelegationController::class, 'update'])->whereNumber('membership')->name('delegation.update');
         Route::get('roles', [EmployeeAccessController::class, 'roles'])->name('roles');
         Route::controller(RoleCreationController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
             Route::post('roles/review', 'review')->name('role-creation.review');
