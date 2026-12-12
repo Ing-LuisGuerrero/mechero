@@ -1,0 +1,63 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\AccessPermission;
+use App\Models\Branch;
+use App\Models\ServiceTerminal;
+use App\Models\Team;
+use App\Services\DatabaseClock;
+use App\Services\EffectivePermissions;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/** EnsureDashboardAccess holds the restaurant lock and verifies current Dashboard entry. */
+class TerminalController extends Controller
+{
+    public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock) {}
+
+    public function index(Request $request, Team $current_team, int $branch): JsonResponse
+    {
+        $target = $current_team->branches()->findOrFail($branch);
+        abort_unless($this->permissions->has($current_team, $request->user(), AccessPermission::ViewTerminals, $target), 403);
+        $now = $this->clock->now();
+        $terminals = ServiceTerminal::query()->where('branch_id', $branch)->orderBy('id')->get()
+            ->filter(fn (ServiceTerminal $device) => $device->visibleAt($now))
+            ->map(fn (ServiceTerminal $device) => $this->details($device, $target, $now))->values();
+
+        return response()->json(['terminals' => $terminals]);
+    }
+
+    public function revocation(Request $request, Team $current_team, int $branch, int $terminal): JsonResponse
+    {
+        $target = $current_team->branches()->findOrFail($branch);
+        abort_unless($this->permissions->has($current_team, $request->user(), AccessPermission::RevokeTerminals, $target), 403);
+        $device = ServiceTerminal::query()->where('branch_id', $branch)->findOrFail($terminal);
+        $now = $this->clock->now();
+        abort_unless($device->visibleAt($now), 404);
+        $details = $this->details($device, $target, $now);
+        if ($details['status'] !== 'authorized') {
+            return response()->json($details);
+        }
+        $revision = hash_hmac('sha256', json_encode(['revoke', $request->attributes->get('dashboard')['binding'],
+            $current_team->name, $details, $device->credential_hash], JSON_THROW_ON_ERROR), config('app.key'));
+        if ($request->routeIs('terminals.review')) {
+            return response()->json($details + ['restaurant' => $current_team->name, 'revision' => $revision]);
+        }
+        $data = $request->validate(['confirmed' => 'accepted', 'revision' => 'required|string|size:64']);
+        abort_unless(hash_equals($revision, $data['revision']), 409, 'Review the terminal again.');
+        $device->revoked_at = $now;
+        $device->credential_hash = null;
+        $device->save();
+
+        return response()->json($this->details($device, $target, $now));
+    }
+
+    /** @return array<string, mixed> */
+    private function details(ServiceTerminal $device, Branch $branch, CarbonImmutable $now): array
+    {
+        return ['id' => $device->id, 'name' => $device->name, 'branch' => $branch->only('id', 'name'),
+            'status' => $device->status($now), 'authorized_at' => $device->authorized_at, 'expires_at' => $device->expiresAt()];
+    }
+}

@@ -12,6 +12,7 @@ use App\Http\Controllers\ReactivationController;
 use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\Teams\TeamInvitationController;
+use App\Http\Controllers\TerminalController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetTeamUrlDefaults;
@@ -51,6 +52,12 @@ Route::prefix('{current_team}')
     ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
+        Route::prefix('branches/{branch}/terminals')->whereNumber('branch')->name('terminals.')
+            ->controller(TerminalController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('{terminal}/revocation', 'revocation')->whereNumber('terminal')->name('review');
+                Route::delete('{terminal}', 'revocation')->whereNumber('terminal')->name('revoke');
+            });
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
         Route::prefix('employees/{membership}/deactivate')->whereNumber('membership')->name('deactivation.')->controller(EmployeeLifecycleController::class)->group(function () {
             Route::get('/', 'review')->name('review');

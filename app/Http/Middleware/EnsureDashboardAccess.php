@@ -25,7 +25,7 @@ class EnsureDashboardAccess
     {
         $credential = $this->cookies->credential($request);
         if ($credential === null || ! $request->user('dashboard')) {
-            if ($request->routeIs('role-creation.*')) {
+            if ($request->routeIs('role-creation.*', 'terminals.*')) {
                 return response()->json(['message' => 'Sign in to Dashboard again.'], 401);
             }
 
@@ -44,7 +44,8 @@ class EnsureDashboardAccess
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
-                'reactivation.edit' => false,
+                'reactivation.edit', 'terminals.index', 'terminals.review' => false,
+                'terminals.revoke',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
                 'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
@@ -68,7 +69,7 @@ class EnsureDashboardAccess
                 }
                 // An open form belongs to the original session and destination,
                 // even if another tab signs in again as the same owner.
-                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store', 'termination.store'))
+                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store', 'termination.store', 'terminals.revoke'))
                     || ! hash_equals($binding, (string) $request->header('X-Dashboard-Context')))) {
                     throw new AuthorizationException;
                 }
@@ -88,6 +89,9 @@ class EnsureDashboardAccess
                 return $response;
             }, writesAccount: $request->routeIs('termination.store'));
         } catch (AuthorizationException) {
+            if ($request->routeIs('terminals.*')) {
+                return response()->json(['message' => 'Terminal management is unavailable.'], 403);
+            }
             if ($request->routeIs('role-creation.*')) {
                 return response()->json(['message' => 'Role creation is unavailable. Reopen the restaurant.'], 403);
             }
