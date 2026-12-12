@@ -54,6 +54,9 @@ class Membership extends Pivot
             if ($membership->wasChanged('status') && $membership->status !== EmploymentStatus::Active) {
                 EmployeeInvitation::cancelPending($membership->team_id, $membership->user_id);
                 EmployeeReactivation::cancelPending($membership->team_id, $membership);
+                if ($membership->status === EmploymentStatus::Terminated) {
+                    DB::table('service_pins')->where('membership_id', $membership->id)->update(['invalidated' => true]);
+                }
             }
         });
     }

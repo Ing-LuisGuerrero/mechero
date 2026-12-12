@@ -29,6 +29,8 @@ class ResetUserPassword implements ResetsUserPasswords
                 'password' => $input['password'],
                 'employee_session_version' => $current->employee_session_version + 1,
             ])->save();
+            DB::table('service_pins')->whereIn('membership_id', DB::table('team_members')
+                ->select('id')->where('user_id', $current->id))->update(['invalidated' => true]);
             $user->setRawAttributes($current->getAttributes(), sync: true);
         });
     }
