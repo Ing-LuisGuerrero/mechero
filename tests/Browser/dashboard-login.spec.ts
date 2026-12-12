@@ -535,6 +535,9 @@ test('the directory and catalog identify the closed branch without hiding the re
     await page.getByRole('link', { name: 'Café Sur' }).click();
     for (const name of ['Employees', 'Roles']) {
         await page.getByRole('link', { name, exact: true }).click();
+        await expect(
+            page.getByRole('heading', { name, level: 1 }),
+        ).toBeVisible();
         if (name === 'Employees') await openEmployee(page, 'Eva Luna');
         const role = page
             .locator('details')
