@@ -20,7 +20,7 @@ test('only the read-only public menu bypasses restaurant membership', function (
             continue;
         }
         if (array_intersect(['team', 'current_team'], $route->parameterNames())) {
-            expect($route->gatherMiddleware())->toContain($route->named('dashboard', 'employees', 'roles', 'products.*') ? EnsureDashboardAccess::class : EnsureTeamMembership::class);
+            expect($route->gatherMiddleware())->toContain($route->named('dashboard', 'employees', 'roles', 'role-creation.*', 'products.*') ? EnsureDashboardAccess::class : EnsureTeamMembership::class);
         }
     }
 });

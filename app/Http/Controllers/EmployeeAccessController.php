@@ -21,6 +21,13 @@ class EmployeeAccessController extends Controller
 
     public function roles(Request $request, Team $current_team): Response
     {
-        return Inertia::render('roles', $this->directory->catalog($current_team, $request->user('dashboard')));
+        $actor = $request->user('dashboard');
+
+        return Inertia::render('roles', [
+            ...$this->directory->catalog($current_team, $actor),
+            'creationBranches' => $current_team->owner_id === $actor->id && $current_team->withdrawn_at === null
+                ? $current_team->branches()->whereNull('permanently_closed_at')->orderBy('id')->get(['id', 'name'])
+                : null,
+        ]);
     }
 }

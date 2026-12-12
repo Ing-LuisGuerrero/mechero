@@ -13,7 +13,7 @@ const permissions = {
     'terminals:revoke': 'Revoke terminals',
 };
 
-const templates = {
+export const templateNames = {
     service_access: 'Service access',
     terminal_administrator: 'Terminal administrator',
     employee_administrator: 'Employee administrator',
@@ -27,12 +27,12 @@ type Grant = {
 export type Role = {
     id: number;
     name: string;
-    template: keyof typeof templates;
+    template: keyof typeof templateNames;
     grants: Record<string, Grant>;
 };
 
 export type Template = {
-    template: keyof typeof templates;
+    template: keyof typeof templateNames;
     permissions: {
         permission: keyof typeof permissions;
         branch_scoped: boolean;
@@ -51,17 +51,7 @@ function scopeLabel({ scope, branches }: Grant) {
 }
 
 export function RoleDetails({ role }: { role: Role | Template }) {
-    const template = templates[role.template];
-    const rows =
-        'grants' in role
-            ? Object.entries(role.grants).map(([permission, grant]) => ({
-                  permission,
-                  scope: scopeLabel(grant),
-              }))
-            : role.permissions.map(({ permission, branch_scoped }) => ({
-                  permission,
-                  scope: branch_scoped ? 'By branch' : 'Restaurant',
-              }));
+    const template = templateNames[role.template];
     return (
         <details className="group text-sm wrap-anywhere">
             <summary className="cursor-pointer py-3 font-medium hover:underline">
@@ -76,21 +66,40 @@ export function RoleDetails({ role }: { role: Role | Template }) {
                     template
                 )}
             </summary>
-            <dl className="mb-3 divide-y rounded-lg bg-muted/50 px-4">
-                {rows.map(({ permission, scope }) => (
-                    <div
-                        key={permission}
-                        className="grid gap-1 py-2 sm:grid-cols-2"
-                    >
-                        <dt>
-                            {permissions[
-                                permission as keyof typeof permissions
-                            ] ?? permission}
-                        </dt>
-                        <dd className="text-muted-foreground">{scope}</dd>
-                    </div>
-                ))}
-            </dl>
+            <PermissionList role={role} />
         </details>
+    );
+}
+
+export function PermissionList({
+    role,
+}: {
+    role: Pick<Role, 'grants'> | Template;
+}) {
+    const rows =
+        'grants' in role
+            ? Object.entries(role.grants).map(([permission, grant]) => ({
+                  permission,
+                  scope: scopeLabel(grant),
+              }))
+            : role.permissions.map(({ permission, branch_scoped }) => ({
+                  permission,
+                  scope: branch_scoped ? 'By branch' : 'Restaurant',
+              }));
+    return (
+        <dl className="mb-3 divide-y rounded-lg bg-muted/50 px-4 text-sm wrap-anywhere">
+            {rows.map(({ permission, scope }) => (
+                <div
+                    key={permission}
+                    className="grid gap-1 py-2 sm:grid-cols-2"
+                >
+                    <dt>
+                        {permissions[permission as keyof typeof permissions] ??
+                            permission}
+                    </dt>
+                    <dd className="text-muted-foreground">{scope}</dd>
+                </div>
+            ))}
+        </dl>
     );
 }

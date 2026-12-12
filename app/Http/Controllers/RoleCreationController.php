@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Data\RoleDefinition;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Models\Team;
+use App\Services\EmployeeAccessDirectory;
+use App\Services\RoleAdministration;
+use DomainException;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use InvalidArgumentException;
+
+class RoleCreationController extends Controller
+{
+    public function __construct(private RoleAdministration $roles) {}
+
+    public function review(Request $request, Team $current_team): JsonResponse
+    {
+        $data = $request->validate([
+            'template' => ['required', Rule::enum(RoleTemplate::class)],
+            'scope' => ['required', Rule::enum(PermissionScope::class)],
+            'branches' => ['present', 'list'],
+            'branches.*' => ['integer:strict', 'min:1', 'distinct'],
+            'name' => ['sometimes', 'required', 'string'],
+        ]);
+        try {
+            $review = $this->roles->reviewCreation($current_team, $request->user('dashboard'),
+                RoleTemplate::from($data['template']), PermissionScope::from($data['scope']), $data['branches'], $data['name'] ?? null);
+        } catch (DomainException|InvalidArgumentException $error) {
+            return response()->json(['message' => $error->getMessage()], 422);
+        }
+
+        $definition = $review['definition'];
+        // Seal the inputs, not the authority. Confirmation reconstructs the current grants.
+        $ticket = Crypt::encryptString(json_encode([
+            'role_context' => $request->header('X-Dashboard-Context'),
+            'attempt' => (string) Str::uuid(), 'revision' => $review['revision'],
+            'name' => $definition->name, 'template' => $definition->template,
+            'scope' => $data['scope'], 'branches' => $data['branches'],
+        ], JSON_THROW_ON_ERROR));
+
+        return response()->json([
+            'ticket' => $ticket, 'name' => $definition->name, 'template' => $definition->template,
+            'area' => $review['area_entry'],
+            'grants' => EmployeeAccessDirectory::grantView($definition->grants, $review['branches']),
+            'matches' => array_map(fn (array $match) => [
+                ...$match, 'grants' => EmployeeAccessDirectory::grantView($match['grants'], $review['branches']),
+            ], $review['matches']),
+        ]);
+    }
+
+    public function store(Request $request, Team $current_team): JsonResponse
+    {
+        $request->validate(['ticket' => ['required', 'string']]);
+        if ($request->except('ticket') !== []) {
+            return response()->json(['message' => 'Review changes before creating this role.'], 422);
+        }
+        try {
+            $data = json_decode(Crypt::decryptString($request->input('ticket')), true);
+        } catch (DecryptException) {
+            $data = null;
+        }
+        if (($data['role_context'] ?? null) !== $request->header('X-Dashboard-Context')
+            || ! ($template = RoleTemplate::tryFrom($data['template'])) || ! ($scope = PermissionScope::tryFrom($data['scope']))) {
+            return response()->json(['message' => 'Review this role again before creating it.'], 422);
+        }
+        try {
+            $definition = new RoleDefinition($current_team->id, $data['name'], $template, $scope, $data['branches']);
+            $role = $this->roles->create($current_team, $request->user('dashboard'), $definition, $data['revision'], $data['attempt']);
+        } catch (DomainException|InvalidArgumentException $error) {
+            return response()->json(['message' => $error->getMessage()], 422);
+        }
+
+        return response()->json([
+            'id' => $role->id, 'name' => $role->name, 'template' => $role->template,
+            'grants' => EmployeeAccessDirectory::grantView($role->grants, $current_team->branches()->pluck('name', 'id')->all()),
+        ]);
+    }
+}

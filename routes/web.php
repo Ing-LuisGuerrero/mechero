@@ -5,6 +5,7 @@ use App\Http\Controllers\DashboardSessionController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
+use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -47,6 +48,10 @@ Route::prefix('{current_team}')
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
         Route::get('roles', [EmployeeAccessController::class, 'roles'])->name('roles');
+        Route::controller(RoleCreationController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
+            Route::post('roles/review', 'review')->name('role-creation.review');
+            Route::post('roles', 'store')->name('role-creation.store');
+        });
         Route::prefix('products')->name('products.')->scopeBindings()->controller(ProductController::class)->group(function () {
             Route::get('/', 'index')->name('index');
             Route::get('new', 'create')->name('create');

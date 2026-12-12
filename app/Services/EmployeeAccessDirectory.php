@@ -95,14 +95,24 @@ class EmployeeAccessDirectory
      */
     private function roleView(RoleSnapshot $role, array $branches): array
     {
+        return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => self::grantView($role->grants, $branches)];
+    }
+
+    /**
+     * @param  array<string, array{scope: string, branch_ids: list<int>}>  $definition
+     * @param  array<int, string>  $branches
+     * @return array<string, array{scope: string, branches: list<array{id: int, name: string}>}>
+     */
+    public static function grantView(array $definition, array $branches): array
+    {
         $grants = [];
-        foreach ($role->grants as $permission => $grant) {
+        foreach ($definition as $permission => $grant) {
             $grants[$permission] = [
                 'scope' => $grant['scope'],
                 'branches' => array_map(fn (int $id) => ['id' => $id, 'name' => $branches[$id]], $grant['branch_ids']),
             ];
         }
 
-        return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $grants];
+        return $grants;
     }
 }

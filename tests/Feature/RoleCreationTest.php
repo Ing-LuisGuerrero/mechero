@@ -1,0 +1,75 @@
+<?php
+
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Enums\TeamRole;
+use App\Models\RoleSnapshot;
+use App\Models\User;
+use App\Services\RoleAdministration;
+use Illuminate\Support\Str;
+
+beforeEach(function () {
+    $this->owner = User::factory()->create();
+    $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa');
+    $this->branch = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north']);
+    $this->url = '/'.$this->restaurant->slug.'/roles';
+    $this->choices = ['template' => 'terminal_administrator', 'scope' => 'named_branches', 'branches' => [$this->branch->id]];
+    $this->withCredentials()->dashboardAs($this->owner, $this->restaurant);
+});
+
+it('creates exactly one reviewed role per confirmation attempt and allows a deliberate duplicate', function () {
+    $review = $this->postJson($this->url.'/review', $this->choices)->assertOk()
+        ->assertHeader('Cache-Control', 'no-store, private')->assertJsonPath('name', 'Terminal administrator / North')
+        ->assertJsonPath('grants.dashboard:access.scope', 'restaurant')
+        ->assertJsonPath('grants.terminals:authorize.branches.0.name', 'North')->assertJsonPath('matches', []);
+    $this->assertDatabaseCount('role_snapshots', 0);
+    $ticket = ['ticket' => $review->json('ticket')];
+    $id = $this->postJson($this->url, $ticket)->assertOk()->json('id');
+    $this->postJson($this->url, $ticket)->assertJsonPath('id', $id)->assertJsonPath('grants', $review->json('grants'));
+    $this->assertDatabaseCount('role_snapshots', 1);
+    $duplicate = $this->postJson($this->url.'/review', $this->choices + ['name' => '  Manager  '])->assertOk()
+        ->assertJsonPath('matches.0.id', $id)->assertJsonPath('matches.0.grants.terminals:view.branches.0.name', 'North');
+    $this->postJson($this->url, ['ticket' => $duplicate->json('ticket')])->assertOk();
+    expect(RoleSnapshot::orderBy('id')->pluck('name')->all())->toBe(['Terminal administrator / North', 'Manager']);
+    $this->assertDatabaseCount('role_assignments', 0);
+});
+
+it('requires a new review for altered choices, a replaced session or a permanently closed branch', function () {
+    $ticket = ['ticket' => $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket')];
+    $this->postJson($this->url, $ticket + ['name' => 'Different'])->assertUnprocessable();
+    $this->postJson($this->url, ['ticket' => 'invalid'])->assertUnprocessable();
+    $this->dashboardAs($this->owner, $this->restaurant)->postJson($this->url, $ticket)->assertUnprocessable();
+    $new = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
+    $this->restaurant->branches()->update(['permanently_closed_at' => now(), 'is_active' => false]);
+    $this->get($this->url)->assertInertia(fn ($page) => $page->where('creationBranches', []));
+    $this->postJson($this->url, ['ticket' => $new])->assertUnprocessable();
+    $this->assertDatabaseCount('role_snapshots', 0);
+});
+
+it('rejects invalid templates, names and scopes before issuing a review', function (array $changes) {
+    $this->postJson($this->url.'/review', $changes + $this->choices)->assertUnprocessable()->assertJsonMissingPath('ticket');
+})->with([
+    [['template' => 'owner']], [['template' => 'employee_administrator']], [['scope' => 'all_branches']],
+    [['branches' => []]], [['branches' => [99999]]], [['branches' => [1.5]]], [['name' => ' ']], [['name' => str_repeat('a', 101)]],
+]);
+
+it('does not let an employee administrator or a withdrawn restaurant create roles', function () {
+    $ticket = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
+    $admin = User::factory()->create();
+    $this->restaurant->members()->attach($admin, ['role' => TeamRole::Admin]);
+    $definition = new RoleDefinition($this->restaurant->id, 'Personnel', RoleTemplate::EmployeeAdministrator, PermissionScope::Restaurant);
+    $roles = app(RoleAdministration::class);
+    $role = $roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($this->restaurant, $this->owner, $admin, $role);
+    foreach ([$admin, $this->owner] as $actor) {
+        if ($actor === $this->owner) {
+            $this->restaurant->forceFill(['withdrawn_at' => now()])->save();
+        }
+        $this->dashboardAs($actor, $this->restaurant)->get($this->url)->assertOk()->assertInertia(fn ($page) => $page->where('creationBranches', null));
+        $this->postJson($this->url.'/review', $this->choices)->assertForbidden();
+        $this->postJson($this->url, ['ticket' => $ticket])->assertForbidden();
+    }
+    $this->assertDatabaseCount('role_snapshots', 1);
+});

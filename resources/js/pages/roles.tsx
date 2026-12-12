@@ -1,4 +1,5 @@
 import { Head, usePage } from '@inertiajs/react';
+import RoleCreation from '@/components/role-creation';
 import {
     RoleDetails,
     type Role,
@@ -8,11 +9,13 @@ import {
 export default function Roles({
     roles,
     templates,
+    creationBranches,
 }: {
     roles: Role[];
     templates: Template[];
+    creationBranches: { id: number; name: string }[] | null;
 }) {
-    const { currentTeam } = usePage().props;
+    const { currentTeam, dashboard } = usePage().props;
     return (
         <main className="w-full max-w-4xl space-y-8 p-6 md:p-10">
             <Head title="Roles" />
@@ -26,6 +29,13 @@ export default function Roles({
                     created.
                 </p>
             </header>
+            {creationBranches && (
+                <RoleCreation
+                    key={dashboard!.binding}
+                    branches={creationBranches}
+                    templates={templates}
+                />
+            )}
             <section className="space-y-3">
                 <h2 className="text-lg font-semibold">Restaurant roles</h2>
                 <div className="divide-y rounded-xl border bg-card px-5">

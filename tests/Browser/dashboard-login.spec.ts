@@ -33,6 +33,62 @@ test('an owner can distinguish historical assignments and inspect same-name role
     ).toBeVisible();
 });
 
+test('an owner reviews an edited role and retries a lost confirmation without creating another copy', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Roles', exact: true }).click();
+    const button = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+    await button('New role').click();
+    await page.getByLabel('Service access', { exact: true }).check();
+    await expect(button('Review role')).toBeDisabled();
+    await page.getByLabel('Selected branches').check();
+    await expect(button('Review role')).toBeDisabled();
+    await page.getByLabel('Centro').check();
+    await button('Review role').click();
+    await expect(
+        page.getByText('Service access / Centro', { exact: true }),
+    ).toBeVisible();
+    await button('Edit choices').click();
+    await expect(page.getByLabel('Role name')).toHaveValue(
+        'Service access / Centro',
+    );
+    await page
+        .getByLabel('All branches. Includes current and future branches.')
+        .check();
+    await button('Review role').click();
+    await expect(
+        page.getByRole('heading', { name: 'Service access / All branches' }),
+    ).toBeVisible();
+    await button('Edit choices').click();
+    await page.getByLabel('Role name').fill('Weekend team');
+    await button('Review role').click();
+    await expect(
+        page.getByRole('heading', { name: 'Weekend team' }),
+    ).toBeVisible();
+    await page.route(
+        '**/roles',
+        async (route) => {
+            const response = await route.fetch();
+            expect(response.ok()).toBeTruthy();
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await button('Create separate role').click();
+    await expect(button('Retry creation')).toBeVisible();
+    await page.reload();
+    await button('Retry creation').click();
+    await expect(
+        page.getByRole('heading', { name: /Weekend team #\d+/ }),
+    ).toBeVisible();
+    await expect(
+        page.locator('summary').filter({ hasText: 'Weekend team' }),
+    ).toHaveCount(1);
+});
+
 test('pending sign-in can be cancelled, restarted and completed with recovery without authenticating the account', async ({
     page,
     context,
