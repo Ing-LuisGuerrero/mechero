@@ -51,6 +51,23 @@ beforeEach(function () {
     };
 });
 
+it('shows only current area choices without entering a remembered restaurant or branch', function () {
+    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
+    $page = $this->actingAs($this->employee)->get(route('teams.index'))->assertOk();
+    $choices = collect($page->inertiaProps('teams'))->keyBy('id');
+    expect($choices[$this->restaurant->id]['dashboard'])->toBeFalse()
+        ->and($choices[$this->restaurant->id]['serviceBranches'])->toBe(['North'])
+        ->and($choices[$other->id]['dashboard'])->toBeTrue()
+        ->and($choices[$other->id]['serviceBranches'])->toBe([]);
+    $this->north->update(['is_active' => false]);
+    $choices = collect($this->get(route('teams.index'))->inertiaProps('teams'))->keyBy('id');
+    expect($choices[$this->restaurant->id]['serviceBranches'])->toBe([]);
+    $this->get(route('dashboard', $other))->assertRedirectToRoute('dashboard-sign-in');
+});
+
 it('lets an employee leave once with fresh MFA and notifies both parties without affecting another restaurant', function () {
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);

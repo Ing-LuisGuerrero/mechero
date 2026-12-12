@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import CreateTeamModal from '@/components/create-team-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { dashboard } from '@/routes';
 import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
 import { departure, edit, index } from '@/routes/teams';
@@ -17,7 +18,11 @@ export default function TeamsIndex({
     departures: { name: string; slug: string; status: 'active' | 'inactive' }[];
     reactivations: { id: number; name: string }[];
     employmentOffers: { id: number; name: string }[];
-    teams: Team[];
+    teams: (Team & {
+        canRename: boolean;
+        dashboard: boolean;
+        serviceBranches: string[];
+    })[];
 }) {
     const { errors } = usePage().props;
     const inactive = departures.filter((team) => team.status === 'inactive');
@@ -88,7 +93,7 @@ export default function TeamsIndex({
                             Teams
                         </h1>
                         <p className="text-sm text-muted-foreground">
-                            Your teams and your role in each one.
+                            Dashboard and Service require separate sign-ins.
                         </p>
                     </div>
                     <CreateTeamModal>
@@ -97,6 +102,14 @@ export default function TeamsIndex({
                         </Button>
                     </CreateTeamModal>
                 </header>
+                {!teams.some(
+                    (team) => team.dashboard || team.serviceBranches.length > 0,
+                ) && (
+                    <p className="rounded-md bg-muted p-4 text-sm">
+                        No restaurant areas are available. Ask your restaurant
+                        owner for access.
+                    </p>
+                )}
                 {teams.length ? (
                     <ul className="divide-y border-t">
                         {teams.map((team) => (
@@ -116,12 +129,32 @@ export default function TeamsIndex({
                                             </Badge>
                                         )}
                                     </div>
-                                    <p className="text-sm text-muted-foreground">
-                                        {team.roleLabel}
-                                    </p>
+                                    {team.serviceBranches.length > 0 && (
+                                        <p className="text-sm wrap-anywhere text-muted-foreground">
+                                            Service:{' '}
+                                            {team.serviceBranches.join(', ')}
+                                        </p>
+                                    )}
+                                    {!team.isPersonal &&
+                                        !team.dashboard &&
+                                        !team.serviceBranches.length && (
+                                            <p className="text-sm text-muted-foreground">
+                                                No areas available
+                                            </p>
+                                        )}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {team.role === 'owner' && (
+                                    {team.dashboard && (
+                                        <Button asChild size="sm">
+                                            <a href={dashboard.url(team.slug)}>
+                                                Dashboard
+                                                <span className="sr-only">
+                                                    : {team.name}
+                                                </span>
+                                            </a>
+                                        </Button>
+                                    )}
+                                    {team.canRename && (
                                         <Button
                                             asChild
                                             variant="outline"

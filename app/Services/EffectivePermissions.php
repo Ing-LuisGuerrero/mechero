@@ -57,6 +57,27 @@ class EffectivePermissions
                 || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true)));
     }
 
+    /** @return list<string> Names for account discovery only, never an authorization decision. */
+    public function availableServiceBranches(Team $restaurant, User $user): array
+    {
+        if ($restaurant->is_personal || $restaurant->withdrawn_at !== null || ! $this->activeEmployment($restaurant, $user)) {
+            return [];
+        }
+
+        $roles = $this->roles($restaurant, $user);
+
+        $branches = $restaurant->branches()->where('is_active', true)->whereNull('permanently_closed_at')
+            ->orderBy('name')->orderBy('id')->get();
+        $names = [];
+        foreach ($branches as $branch) {
+            if ($restaurant->owner_id === $user->id || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch))) {
+                $names[] = $branch->name;
+            }
+        }
+
+        return $names;
+    }
+
     /** @return list<array{id: int, name: string, view: bool, revoke: bool}> */
     public function terminalBranches(Team $restaurant, User $actor): array
     {
