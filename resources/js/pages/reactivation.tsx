@@ -11,6 +11,7 @@ type Props = {
     employee: string;
     membership: number;
     catalog: Role[];
+    closedBranchIds: number[];
     previous: number[];
     status: string | null;
     pending: { role_ids: number[]; expires_at: string } | null;
@@ -22,6 +23,7 @@ export default function Reactivation({
     employee,
     membership,
     catalog,
+    closedBranchIds,
     previous,
     status,
     pending,
@@ -37,6 +39,19 @@ export default function Reactivation({
     const [busy, setBusy] = useState(false);
     const roles = (selected: number[]) =>
         catalog.filter((role) => selected.includes(role.id));
+    const closed = new Set(closedBranchIds);
+    const unavailable = new Set(
+        catalog
+            .filter((role) =>
+                Object.values(role.grants).some((grant) =>
+                    grant.branches.some((branch) => closed.has(branch.id)),
+                ),
+            )
+            .map((role) => role.id),
+    );
+    const needsReplacement = pending?.role_ids.some((id) =>
+        unavailable.has(id),
+    );
     const slug = currentTeam!.slug;
     function submit(action: 'send' | 'replace' | 'cancel' | 'resend') {
         router.visit(update([slug, membership]), {
@@ -90,10 +105,20 @@ export default function Reactivation({
                         Expires {new Date(pending.expires_at).toLocaleString()}.
                         Resending or changing roles keeps this deadline.
                     </p>
+                    {needsReplacement && (
+                        <p
+                            role="alert"
+                            className="text-sm font-medium text-destructive"
+                        >
+                            A branch in this request has permanently closed.
+                            Choose replacement roles to let {employee} accept
+                            the request.
+                        </p>
+                    )}
                     <ReactivationRoles roles={roles(pending.role_ids)} />
                     <div className="flex flex-wrap gap-3">
                         <Button
-                            disabled={busy}
+                            disabled={busy || needsReplacement}
                             onClick={() => submit('resend')}
                         >
                             Resend request
@@ -144,6 +169,10 @@ export default function Reactivation({
                                         type="checkbox"
                                         className="mt-3.5 size-4 shrink-0 accent-primary"
                                         aria-label={`${role.name} #${role.id}`}
+                                        disabled={
+                                            unavailable.has(role.id) &&
+                                            !ids.includes(role.id)
+                                        }
                                         checked={ids.includes(role.id)}
                                         onChange={(e) =>
                                             setIds(
@@ -156,7 +185,15 @@ export default function Reactivation({
                                             )
                                         }
                                     />
-                                    <RoleDetails role={role} />
+                                    <div>
+                                        <RoleDetails role={role} />
+                                        {unavailable.has(role.id) && (
+                                            <p className="pb-3 text-sm text-muted-foreground">
+                                                Unavailable: includes a
+                                                permanently closed branch.
+                                            </p>
+                                        )}
+                                    </div>
                                 </div>
                             ))}
                         </>
@@ -189,7 +226,11 @@ export default function Reactivation({
                     </>
                 ) : (
                     <Button
-                        disabled={busy || !ids.length}
+                        disabled={
+                            busy ||
+                            !ids.length ||
+                            ids.some((id) => unavailable.has(id))
+                        }
                         onClick={() => setReview(true)}
                     >
                         Review roles

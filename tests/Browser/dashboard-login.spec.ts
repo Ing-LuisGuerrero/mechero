@@ -774,7 +774,7 @@ test('an inactive employee can leave from account settings while keeping another
     await expect(page.getByText('You left Café Sur.')).toBeVisible();
 });
 
-test('an inactive employee returns only after reviewing the owner’s selected roles in account settings', async ({
+test('an inactive employee can accept replacement roles after a branch closes without extending the deadline', async ({
     page,
 }) => {
     await password(page, 'directory@example.test');
@@ -785,15 +785,37 @@ test('an inactive employee returns only after reviewing the owner’s selected r
         .click();
     const review = page.getByRole('button', { name: 'Review roles' });
     await expect(review).toBeDisabled();
+    const patio = page.getByRole('checkbox', { name: /Patio team/ });
+    await patio.check();
+    await review.click();
+    await page.getByRole('button', { name: 'Send request' }).click();
+    const expiry = page.getByText(/^Expires /);
+    await expect(expiry).toBeVisible();
+    const deadline = await expiry.innerText();
+    const resend = page.getByRole('button', { name: 'Resend request' });
+    await expect(resend).toBeEnabled();
+    execFileSync('php', [
+        '-r',
+        `
+        $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
+        $db->exec("UPDATE branches SET permanently_closed_at = CURRENT_TIMESTAMP WHERE slug = 'cafe-patio'");
+    `,
+    ]);
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('permanently closed');
+    await expect(patio).toBeDisabled();
+    await expect(resend).toBeDisabled();
+    await expect(
+        page.getByRole('button', { name: 'Cancel request' }),
+    ).toBeEnabled();
     await page.getByRole('checkbox', { name: /Floor team/ }).check();
     await review.click();
     await expect(
         page.getByText(/Includes current and future branches/),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Send request' }).click();
-    await expect(
-        page.getByText('Pending request', { exact: true }),
-    ).toBeVisible();
+    await page.getByRole('button', { name: 'Replace roles' }).click();
+    await expect(resend).toBeEnabled();
+    await expect(expiry).toHaveText(deadline);
     await page.goto('/login');
     await page.getByLabel('Email address').fill('returning@example.test');
     await page.locator('#password').fill('password');
