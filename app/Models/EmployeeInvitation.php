@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Services\DatabaseClock;
+use App\Concerns\HasOfferHistory;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -26,6 +26,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['restaurant_id', 'email', 'inviter_id', 'authorizer_id', 'authorized_as_owner', 'role_snapshot_id', 'expires_at'])]
 class EmployeeInvitation extends Model
 {
+    use HasOfferHistory;
+
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
     protected $attributes = ['revision' => 1, 'status' => 'pending'];
@@ -36,12 +38,12 @@ class EmployeeInvitation extends Model
         if ($authorizerId !== null) {
             $pending->where('authorizer_id', $authorizerId);
         }
-        $pending->where('expires_at', '>', app(DatabaseClock::class)->now()->format('Y-m-d H:i:s.u'))->update(['status' => 'cancelled']);
+        self::cancelUnexpired($pending);
     }
 
     protected function casts(): array
     {
-        return ['expires_at' => 'immutable_datetime', 'authorized_as_owner' => 'boolean'];
+        return ['expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'authorized_as_owner' => 'boolean'];
     }
 
     /** @return BelongsTo<RoleSnapshot, $this> */

@@ -89,7 +89,7 @@ class ReactivationResponseController extends Controller
         $query = EmployeeReactivation::query()->where('employee_id', $user->id)->whereKey($id);
         $restaurant = Team::query()->where('is_personal', false)->where('id', (clone $query)->select('restaurant_id'))->lock($write)->firstOrFail();
 
-        return [$restaurant, $query->firstOrFail()];
+        return [$restaurant, $query->visibleAt($this->clock->now())->firstOrFail()];
     }
 
     private function revision(EmployeeReactivation $offer): string

@@ -117,7 +117,7 @@ class EmployeeInvitations
                 throw new AuthorizationException;
             }
 
-            return array_values(EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->with(['role', 'authorizer'])
+            return array_values(EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->with(['role', 'authorizer'])
                 ->orderByDesc('id')->get()->map(fn (EmployeeInvitation $offer) => [
                     'id' => $offer->id, 'email' => $offer->email, 'revision' => $offer->revision,
                     'role' => $offer->role->only('id', 'name'), 'expires_at' => $offer->expires_at,
@@ -237,7 +237,7 @@ class EmployeeInvitations
             || ! $this->permissions->has($restaurant, $actor, AccessPermission::AdministerInvitations)) {
             throw new AuthorizationException;
         }
-        $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->findOrFail($id);
+        $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->findOrFail($id);
         if ($this->stillPending($restaurant, $invitation) && $invitation->revision !== $revision) {
             throw new DomainException('The offered role changed. Review the invitation again.');
         }
@@ -247,7 +247,7 @@ class EmployeeInvitations
 
     private function forRecipient(Team $restaurant, User $recipient, int $id): EmployeeInvitation
     {
-        $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->findOrFail($id);
+        $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->findOrFail($id);
         if (! $recipient->hasVerifiedEmail() || strtolower($recipient->email) !== $invitation->email
             || ($invitation->respondent_id !== null && $invitation->respondent_id !== $recipient->id)) {
             throw new AuthorizationException;

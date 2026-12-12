@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
+use App\Concerns\HasOfferHistory;
 use App\Enums\EmploymentStatus;
-use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
@@ -23,13 +23,15 @@ use Illuminate\Support\Facades\DB;
  */
 class EmployeeReactivation extends Model
 {
+    use HasOfferHistory;
+
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
     protected $attributes = ['revision' => 1, 'status' => 'pending'];
 
     protected function casts(): array
     {
-        return ['previous_roles' => 'array', 'role_ids' => 'array', 'expires_at' => 'immutable_datetime'];
+        return ['previous_roles' => 'array', 'role_ids' => 'array', 'expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime'];
     }
 
     public static function cancelPending(int $restaurant, ?Membership $member = null): void
@@ -38,7 +40,7 @@ class EmployeeReactivation extends Model
         if ($member) {
             $query->where(fn ($q) => $q->where('membership_id', $member->id)->orWhere('owner_id', $member->user_id));
         }
-        $query->where('expires_at', '>', app(DatabaseClock::class)->now()->format('Y-m-d H:i:s.u'))->update(['status' => 'cancelled']);
+        self::cancelUnexpired($query);
     }
 
     public function currentStatus(Team $restaurant, CarbonImmutable $now): string

@@ -150,6 +150,10 @@ Dashboard → Employees → Reactivation shows historical roles separately from 
 
 Settings → Teams lets the employee review the request without Dashboard access. It follows the same account through verified email changes. Acceptance rechecks the account, employment, owner, deadline and every proposed scope under the restaurant lock. It replaces assignments with exactly the reviewed snapshots, clears delegation and requires fresh area entry. The request retains previous role references. Replaying a response cannot restore a subsequently removed role.
 
+## Ended offers disappear after 30 days
+
+Dashboard and recipient links stop showing invitations and reactivation requests 30 days after acceptance, decline, cancellation or expiry. Expiry counts from the original three-day deadline even if nobody opens the link. Existing rows without an end time use their original expiry as the cutoff reference. Hiding a request does not undo employment, reset the owner’s review or prevent a fresh offer. This visibility rule does not erase stored data or replace the separate delivery deadline.
+
 ## Employee email runs after commit
 
 Issuance, explicit resend, responses, deactivation, termination and departure schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan employees:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.

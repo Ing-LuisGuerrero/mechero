@@ -94,6 +94,24 @@ describe('reactivation', function () {
         };
     });
 
+    it('hides an old decline from both parties without reviving the original send form', function () {
+        $original = $this->get($this->manage);
+        $revision = ($this->send)();
+        $this->time = $this->time->addDay();
+        $this->post($this->url, ['decision' => 'decline', 'revision' => $revision])->assertSessionHasNoErrors();
+        $this->time = $this->time->addDays(30)->subMicrosecond();
+        $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'declined'));
+        $this->time = $this->time->addMicrosecond();
+        $this->get($this->url)->assertNotFound();
+        $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertNotFound();
+        $this->dashboardAs($this->owner, $this->restaurant)->get($this->manage)->assertInertia(fn ($page) => $page->where('status', null));
+        $this->post($this->manage, ['action' => 'send', 'roles' => [$this->named->id], 'revision' => $original->inertiaProps('revision'),
+            'attempt' => $original->inertiaProps('attempt')])->assertSessionHasErrors('request');
+        ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Inactive);
+        $this->assertDatabaseCount('employee_reactivations', 2);
+    });
+
     it('restores only reviewed roles once and clears delegation even for returning administrators', function () {
         $this->get($this->manage)->assertInertia(fn ($page) => $page->where('previous', [$this->all->id, $this->personnel->id])->where('pending', null));
         $old = ($this->send)();
@@ -184,6 +202,35 @@ describe('reactivation', function () {
             expect(EmployeeReactivation::where('status', 'pending')->sole()->expires_at->equalTo($this->time->addDays(3)))->toBeTrue();
         }
     })->with([['termination', 'cancelled'], ['departure', 'cancelled'], ['expiry', 'expired'], ['decline', 'declined'], ['owner suspension', 'cancelled'], ['cancellation', 'cancelled']]);
+});
+
+it('stops showing a :dataset invitation exactly thirty days after it ends', function (string $status) {
+    $id = ($this->issue)();
+    $revision = ($this->review)($id)['revision'];
+    $this->time = $this->time->addDay();
+    match ($status) {
+        'accepted' => ($this->accept)($id, $revision),
+        'declined' => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, false),
+        'cancelled' => $this->restaurant->update(['withdrawn_at' => $this->time]),
+        'expired' => $this->time = $this->time->addDays(2),
+    };
+    $this->time = $this->time->addDays(30)->subMicrosecond();
+    expect($this->invitations->directory($this->restaurant, $this->owner)[0]['status'])->toBe($status)
+        ->and(($this->review)($id))->toBe(['status' => $status]);
+    $this->time = $this->time->addMicrosecond();
+    expect($this->invitations->directory($this->restaurant, $this->owner))->toBeEmpty()
+        ->and(fn () => $this->invitations->cancel($this->restaurant, $this->owner, $id, 1))->toThrow(ModelNotFoundException::class);
+    $this->actingAs($this->recipient)->get(route('offers.show', $id))->assertNotFound();
+    expect($this->permissions->activeEmployment($this->restaurant, $this->recipient) !== null)->toBe($status === 'accepted');
+})->with(['accepted', 'declined', 'cancelled', 'expired']);
+
+it('allows a new invitation after an unseen expiry without exposing the old invitation again', function () {
+    $old = ($this->issue)();
+    $this->time = $this->time->addDays(33);
+    expect($this->invitations->directory($this->restaurant, $this->owner))->toBeEmpty();
+    $new = ($this->issue)();
+    expect(array_column($this->invitations->directory($this->restaurant, $this->owner), 'id'))->toBe([$new])
+        ->and(fn () => ($this->review)($old))->toThrow(ModelNotFoundException::class);
 });
 
 it('emails the current offer and original deadline once per issuance or explicit resend', function () {

@@ -25,12 +25,15 @@ class ReactivationController extends Controller
     {
         $member = $this->target($current_team, $membership);
         $last = EmployeeReactivation::query()->where('membership_id', $membership)->latest('id')->first();
-        $status = $last?->currentStatus($current_team, $this->clock->now());
+        $now = $this->clock->now();
+        $status = $last?->currentStatus($current_team, $now);
+        // Keep the last request in the revision so an old send form cannot become valid again.
+        $visible = $last?->isVisibleAt($now);
 
         return Inertia::render('reactivation', [
             'employee' => $member->user->name, 'membership' => $membership, 'previous' => $this->previous($member),
             'catalog' => $directory->catalog($current_team, $request->user())['roles'],
-            'status' => $status, 'pending' => $status === 'pending' ? $last->only('role_ids', 'expires_at') : null,
+            'status' => $visible ? $status : null, 'pending' => $status === 'pending' ? $last->only('role_ids', 'expires_at') : null,
             'revision' => $this->revision($member, $last, $status), 'attempt' => (string) Str::uuid(),
         ]);
     }
