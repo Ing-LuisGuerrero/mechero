@@ -346,7 +346,7 @@ class RoleAdministration
         $ids = DB::table('role_delegations')->where('restaurant_id', $employment->team_id)
             ->where('membership_id', $employment->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
 
-        return hash('sha256', json_encode([$employment->team_id, $employment->id, $ids], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$employment->team_id, $employment->id, $employment->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
     }
 
     private function requireOwner(Team $restaurant, User $owner): void

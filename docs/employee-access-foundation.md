@@ -86,7 +86,7 @@ Owners open a delegation list from Employees. `GET /{current_team}/employees/{me
 
 `EmployeeAccessDirectory::employees` requires current active employment, Dashboard entry and the independent View employees grant in the explicit restaurant. It returns restaurant-wide membership references, identification names, employment state and assigned snapshot names/origins/grants/scopes. Delegation-list membership and branch coverage do not filter visibility. Employees with no role or no reference branch are included. It never serializes an account/profile model or returns private contacts, credentials, PIN state or internal reasons, including to the owner through this minimal interface.
 
-`role_state` marks assignments as current for active employment and historical for inactive/terminated employment. It does not certify Service availability, sessions or effective area entry. Historical references come from retained assignments; this is not a lifecycle event ledger and supplies no new retention policy. Lifecycle writers must preserve the approved historical reference and exact-set return rules when they are implemented.
+`role_state` marks assignments as current for active employment and historical for inactive/terminated employment. It does not certify Service availability, sessions or effective area entry. The directory reads retained assignments, never snapshots from earlier employment periods.
 
 `catalog` separately requires Dashboard entry and View roles. It returns the three offered templates with permission scope classifications and every restaurant-owned snapshot, including unused and identically named/defined snapshots with distinct IDs. Stored grants retain restaurant/named/all-branches scope modes. Named branches include IDs and names, even after permanent closure. Both pages show “Includes current and future branches.” for all-branches grants. Owner authority is not synthesized as a fourth template or ordinary assignment. Neither read method grants delegation or changes access.
 
@@ -137,6 +137,12 @@ Both actions retain historical assignments, clear delegation and increment the r
 Settings → Teams lets a verified non-owner leave their own active or inactive employment. Inactive restaurants appear separately and cannot be opened as active teams. Personal teams and ownership are protected. The employee reviews the restaurant, identity, state and cancellations, then confirms with their current password and configured second factor. No manager approval or reason is required.
 
 Departure ends access like termination. The personal account and other employments stay intact. Returning requires a new invitation and acceptance. The departing employee and current owner receive separate emails with independent retries. Service session and PIN invalidation still depend on the Service implementation.
+
+## Returning does not restart the history deadline
+
+Deactivation, termination and departure record the assigned role IDs with the employment change. Deactivation alone starts no clock. Termination or departure sets a deadline 12 calendar months later for that change and the period’s open deactivations, including private reasons. February 29 maps to February 28 the following year. These deadlines apply to new records only. This does not backfill history, erase data or implement legal exceptions.
+
+Accepting a new invitation replaces assignments without changing earlier deadlines. Historical IDs never grant access. Assignment and delegation reviews include the target’s Dashboard entry version so a form opened before departure cannot change a rehired employee’s access, even if the role IDs match.
 
 ## Reactivation requires both owner review and employee acceptance
 

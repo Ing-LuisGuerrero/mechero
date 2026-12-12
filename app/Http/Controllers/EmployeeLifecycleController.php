@@ -139,9 +139,20 @@ class EmployeeLifecycleController extends Controller
         $target->dashboard_entry_version++;
         $target->save();
         DB::table('role_delegations')->where('restaurant_id', $current_team->id)->where('membership_id', $membership)->delete();
-        $now = $this->clock->now()->format('Y-m-d H:i:s.u');
+        $roles = DB::table('role_assignments')->where('restaurant_id', $current_team->id)
+            ->where('membership_id', $membership)->orderBy('role_snapshot_id')->pluck('role_snapshot_id');
+        $changedAt = $this->clock->now();
+        $now = $changedAt->format('Y-m-d H:i:s.u');
+        $deadline = $terminate ? $changedAt->addMonthsNoOverflow(12)->format('Y-m-d H:i:s.u') : null;
+        if ($terminate) {
+            // A return reuses the membership. Only open deactivations belong to this period.
+            DB::table('employment_changes')->where('restaurant_id', $current_team->id)->where('membership_id', $membership)
+                ->where('event', 'deactivated')->whereNull('retention_ends_at')->whereNotNull('historical_role_ids')
+                ->update(['retention_ends_at' => $deadline]);
+        }
         $change = DB::table('employment_changes')->insertGetId([
             'event' => $event,
+            'historical_role_ids' => $roles->toJson(JSON_THROW_ON_ERROR), 'retention_ends_at' => $deadline,
             'restaurant_id' => $current_team->id, 'membership_id' => $membership,
             'attempt' => $data['attempt'], 'revision' => $data['revision'],
             'reason' => isset($data['reason']) ? Crypt::encryptString($data['reason']) : null,

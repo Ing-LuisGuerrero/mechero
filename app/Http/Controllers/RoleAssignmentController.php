@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\EmploymentStatus;
+use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Services\EffectivePermissions;
@@ -34,7 +35,7 @@ class RoleAssignmentController extends Controller
 
         return Inertia::render('assignments', [
             'employee' => ['name' => $employee->name, 'membership_id' => $membership],
-            'revision' => $this->revision($membership, $assigned->modelKeys()),
+            'revision' => $this->revision($employment, $assigned->modelKeys()),
             'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $current_team, $actor, $employee) {
                 $removable = in_array($role->id, $choices['removable'], true);
 
@@ -57,7 +58,7 @@ class RoleAssignmentController extends Controller
         }
         $redirect = to_route('assignments.edit', [$current_team, $membership]);
         $assigned = $this->permissions->roles($current_team, $employment->user)->modelKeys();
-        if ($request->input('revision') !== $this->revision($membership, $assigned)) {
+        if ($request->input('revision') !== $this->revision($employment, $assigned)) {
             return $redirect->withErrors(['assignment' => 'Assignments changed. Review the current roles and try again.']);
         }
         $assign = $request->routeIs('assignments.assign');
@@ -76,10 +77,10 @@ class RoleAssignmentController extends Controller
     }
 
     /** @param array<int, int|string> $ids */
-    private function revision(int $membership, array $ids): string
+    private function revision(Membership $employment, array $ids): string
     {
         sort($ids);
 
-        return hash('sha256', json_encode([$membership, $ids], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$employment->id, $employment->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
     }
 }

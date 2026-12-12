@@ -17,6 +17,7 @@ use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
@@ -92,6 +93,9 @@ it('lets an employee leave once with fresh MFA and notifies both parties without
     $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
     $this->delete($url, $data)->assertRedirect(route('teams.index'));
     expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$newRole->id]);
+    $departure = DB::table('employment_changes')->sole();
+    expect(json_decode($departure->historical_role_ids))->toBe([$role->id])
+        ->and($departure->retention_ends_at)->not->toBeNull();
 });
 
 it('rejects a departure from a different session, restaurant, changed employment or newly protected owner', function () {
@@ -216,6 +220,67 @@ it('requires fresh password confirmation to terminate :dataset employment and ne
         ->and($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$newRole->id]);
     $this->assertDatabaseCount('employment_changes', 1);
 })->with(['active', 'inactive']);
+
+it('keeps each employment period’s roles and original deadline when an employee returns and leaves again', function () {
+    $now = CarbonImmutable::parse('2028-02-29 23:58:00.123456', 'UTC');
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturnUsing(function () use (&$now) {
+        return $now;
+    });
+    $this->app->instance(DatabaseClock::class, $clock);
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $deactivate = route('deactivation.review', [$this->restaurant, $member->id]);
+    $terminate = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($deactivate)->inertiaProps('employee');
+    $this->post($deactivate, $review + ['confirmed' => true, 'reason' => 'Private'])->assertSessionHasNoErrors();
+    expect(DB::table('employment_changes')->sole()->retention_ends_at)->toBeNull();
+
+    $now = $now->addMinute();
+    $data = $this->get($terminate)->inertiaProps('employee') + ['confirmed' => true, 'password' => 'password'];
+    $this->post($terminate, $data)->assertSessionHasNoErrors();
+    $invitations = app(EmployeeInvitations::class);
+    $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $service->id, (string) Str::uuid());
+    $offer = $invitations->review($this->restaurant, $this->employee, $id);
+    $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$service->id]);
+
+    $now = $now->addMinute();
+    $this->post($terminate, $data)->assertSessionHasNoErrors();
+    $review = $this->get($terminate)->inertiaProps('employee');
+    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $changes = DB::table('employment_changes')->orderBy('id')->get();
+    expect($changes->pluck('retention_ends_at')->all())->toBe([
+        '2029-02-28 23:59:00.123456', '2029-02-28 23:59:00.123456', '2029-03-01 00:00:00.123456',
+    ])->and($changes->map(fn ($change) => json_decode($change->historical_role_ids))->all())
+        ->toBe([[$admin->id, $service->id], [$admin->id, $service->id], [$service->id]]);
+});
+
+it('rejects earlier assignment and delegation reviews when a rehired administrator has the same roles', function () {
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $assign = route('assignments.edit', [$this->restaurant, $member->id]);
+    $delegate = route('delegation.edit', [$this->restaurant, $member->id]);
+    $terminate = route('termination.review', [$this->restaurant, $member->id]);
+    $assignment = $this->dashboardAs($this->owner, $this->restaurant)->get($assign)->inertiaProps('revision');
+    $delegation = $this->get($delegate)->inertiaProps('revision');
+    $review = $this->get($terminate)->inertiaProps('employee');
+    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $invitations = app(EmployeeInvitations::class);
+    $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $admin->id, (string) Str::uuid());
+    $offer = $invitations->review($this->restaurant, $this->employee, $id);
+    $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
+
+    $this->put("$assign/$service->id", ['revision' => $assignment])->assertSessionHasErrors('assignment');
+    $this->put($delegate, ['revision' => $delegation, 'roles' => [$service->id]])->assertSessionHasErrors('roles');
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$admin->id]);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
 
 it('binds termination to its own review and consumes the owner recovery code only for a valid confirmation', function () {
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
