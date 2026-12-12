@@ -864,6 +864,25 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('does not replay an interrupted Service assignment or removal after a later reversal', function (bool $assign) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $url = route('assignments.edit', [$this->restaurant, $id]);
+    if (! $assign) {
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    $review = ['revision' => $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('revision')];
+    $retry = fn () => $assign ? $this->put("$url/$role->id", $review) : $this->delete("$url/$role->id", $review);
+    $retry()->assertSessionHasNoErrors();
+    if ($assign) {
+        $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    } else {
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    $retry()->assertSessionHasErrors('assignment');
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe($assign ? [] : [$role->id]);
+})->with([true, false]);
+
 it('rejects a stale removal when another role no longer covers the employee’s branch', function () {
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
@@ -1084,6 +1103,7 @@ test('current employment and delegation are rechecked despite stale model instan
     $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $emptyRevision);
     expect(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $emptyRevision))->toThrow(DomainException::class);
     $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
+    expect(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $emptyRevision))->toThrow(DomainException::class);
     expect(fn () => $this->roles->assign($this->restaurant, $admin, $this->employee, $service))->toThrow(AuthorizationException::class);
 
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $service);

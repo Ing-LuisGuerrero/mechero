@@ -18,6 +18,8 @@ use Illuminate\Support\Str;
  * @property EmploymentStatus $status
  * @property bool $history_erased
  * @property int $dashboard_entry_version
+ * @property int $assignment_version
+ * @property int $delegation_version
  * @property string|null $service_employment_version
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -67,7 +69,7 @@ class Membership extends Pivot
         $ids = DB::table('role_delegations')->where('restaurant_id', $this->team_id)
             ->where('membership_id', $this->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
 
-        return hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $this->delegation_version, $ids], JSON_THROW_ON_ERROR));
     }
 
     /** @param array<int, int> $branchIds */

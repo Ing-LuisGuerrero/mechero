@@ -74,6 +74,19 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('rolls back the grant and notice if the invitation expires during acceptance', function () {
+    $id = ($this->issue)();
+    $review = ($this->review)($id);
+    $this->time = $this->time->addDays(3)->subMicrosecond();
+    EmployeeInvitation::updated(function () {
+        $this->time = $this->time->addMicrosecond();
+    });
+    expect(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
+    expect(($this->review)($id)['status'])->toBe('expired');
+    $this->assertDatabaseMissing('team_members', ['user_id' => $this->recipient->id]);
+    $this->assertDatabaseMissing('employee_invitation_notices', ['event' => 'accepted']);
+});
+
 it('keeps independently reauthorized offers when their original inviter deletes their account', function () {
     $actor = ($this->admin)(Permission::InviteEmployees, [$this->named->id]);
     $issue = fn (string $email) => $this->invitations->issue($this->restaurant, $actor, $email, $this->named->id, (string) Str::uuid());
@@ -151,6 +164,18 @@ describe('reactivation', function () {
 
             return $this->actingAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
         };
+    });
+
+    it('rolls back a reactivation that reaches the exact deadline during the write', function () {
+        $revision = ($this->send)();
+        $this->time = $this->time->addDays(3)->subMicrosecond();
+        EmployeeReactivation::updated(function () {
+            $this->time = $this->time->addMicrosecond();
+        });
+        $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertSessionHasErrors('decision');
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Inactive);
+        $this->assertDatabaseMissing('reactivation_notices', ['event' => 'accepted']);
+        $this->assertDatabaseMissing('role_assignments', ['membership_id' => $this->member->id, 'role_snapshot_id' => $this->named->id]);
     });
 
     it('erases old reactivation details without clearing inactive employment or the previous assignments', function () {

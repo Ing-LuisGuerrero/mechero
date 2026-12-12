@@ -173,6 +173,7 @@ class RoleAdministration
                 throw new DomainException('Every delegated role must belong to this restaurant.');
             }
 
+            $employment->increment('delegation_version');
             DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
             foreach ($roleIds as $roleId) {
                 DB::table('role_delegations')->insert([
@@ -319,7 +320,11 @@ class RoleAdministration
             if ($action === AccessPermission::RemoveRoles) {
                 $hadDashboardEntry = $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard);
                 $removed = DB::table('role_assignments')->where($assignment)->delete();
-                if ($removed && $employee->id !== $restaurant->owner_id && isset($role->grants[AccessPermission::AccessService->value])) {
+                if (! $removed) {
+                    return;
+                }
+                $employment->increment('assignment_version');
+                if ($employee->id !== $restaurant->owner_id && isset($role->grants[AccessPermission::AccessService->value])) {
                     $remaining = $this->permissions->roles($restaurant, $employee);
                     $lost = [];
                     foreach ($restaurant->branches()->get() as $branch) {
@@ -335,8 +340,9 @@ class RoleAdministration
                     // losing the final additive Dashboard-entry grant.
                     $employment->increment('dashboard_entry_version');
                 }
-                if (! $this->permissions->isPersonnelAdministrator($restaurant, $employee)) {
-                    DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
+                if (! $this->permissions->isPersonnelAdministrator($restaurant, $employee)
+                    && DB::table('role_delegations')->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete()) {
+                    $employment->increment('delegation_version');
                 }
                 $this->invitations->recheckAuthorizer($restaurant, $employee);
 
@@ -345,7 +351,9 @@ class RoleAdministration
 
             $this->requireNewGrantsAllowed($restaurant);
             $this->validateBranches($restaurant, $role->grants);
-            DB::table('role_assignments')->upsert([$assignment], ['membership_id', 'role_snapshot_id']);
+            if (DB::table('role_assignments')->insertOrIgnore($assignment)) {
+                $employment->increment('assignment_version');
+            }
         });
     }
 

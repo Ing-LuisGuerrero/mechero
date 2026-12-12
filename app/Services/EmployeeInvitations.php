@@ -194,6 +194,9 @@ class EmployeeInvitations
             $invitation->status = $accept ? 'accepted' : 'declined';
             $invitation->save();
             $this->notice($invitation, $invitation->status, $recipient, (string) Str::uuid(), $restaurant->owner_id);
+            if ($this->clock->now()->gte($invitation->expires_at)) {
+                throw new DomainException('This invitation expired before your response was saved.');
+            }
 
             return $invitation->status;
         });

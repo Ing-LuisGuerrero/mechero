@@ -468,6 +468,45 @@ test('an owner can delegate a specific role, reject a stale edit and clear the l
     await expect(page.getByText('No roles selected')).toBeVisible();
 });
 
+test('retrying a lost assignment response cannot undo a removal from a second tab', async ({
+    page,
+    context,
+}) => {
+    await page.goto('/cafe-sur/employees');
+    await submitPassword(page, 'directory@example.test');
+    await openEmployee(page, 'Eva Luna');
+    await page.getByRole('link', { name: /Manage roles for Eva Luna/ }).click();
+    const floor = (tab: Page) =>
+        tab.getByRole('article').filter({ hasText: 'Floor team' });
+    const assign = floor(page).getByRole('button', { name: 'Assign role' });
+    await expect(assign).toBeVisible();
+    await page.route(
+        '**/roles/*',
+        async (route) => {
+            const response = await route.fetch({ maxRedirects: 0 });
+            expect(response.status()).toBe(303);
+            await route.abort('connectionreset');
+        },
+        { times: 1 },
+    );
+    const lost = page.waitForEvent(
+        'requestfailed',
+        (req) => req.method() === 'PUT',
+    );
+    await assign.click();
+    await lost;
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await floor(other).getByRole('button', { name: 'Remove role' }).click();
+    await expect(other.getByText('Role removed.')).toBeVisible();
+    await assign.click();
+    await expect(page.getByRole('alert')).toContainText('Assignments changed');
+    await other.reload();
+    await expect(
+        floor(other).getByRole('button', { name: 'Assign role' }),
+    ).toBeVisible();
+});
+
 test('removal does not promise Service access when roles overlap only at a closed branch', async ({
     page,
 }) => {

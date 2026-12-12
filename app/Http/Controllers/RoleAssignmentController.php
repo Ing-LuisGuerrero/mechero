@@ -82,6 +82,6 @@ class RoleAssignmentController extends Controller
     {
         sort($ids);
 
-        return hash('sha256', json_encode([$employment->id, $employment->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$employment->id, $employment->dashboard_entry_version, $employment->assignment_version, $ids], JSON_THROW_ON_ERROR));
     }
 }

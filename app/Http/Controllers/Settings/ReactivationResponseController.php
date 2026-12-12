@@ -15,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -74,6 +75,9 @@ class ReactivationResponseController extends Controller
             $offer->status = $accept ? 'accepted' : 'declined';
             $offer->save();
             $offer->notice($offer->status, (string) Str::uuid(), $now);
+            if ($this->clock->now()->gte($offer->expires_at)) {
+                throw ValidationException::withMessages(['decision' => 'This request expired before your response was saved.']);
+            }
 
             return $back;
         });
