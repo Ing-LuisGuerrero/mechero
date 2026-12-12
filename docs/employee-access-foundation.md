@@ -34,7 +34,7 @@ The selector, Dashboard and catalog use independent Dashboard authentication. Ac
 
 The result covers any branch in that restaurant, independently of branch-specific terminal/Service grants or navigation preferences. Read-only, Service-only and terminal-only employees, inactive/terminated employment, and pending invitations do not independently satisfy it. The transaction takes the existing restaurant-first shared lock; it changes no employment, assignment, delegation, branch state, session or terminal record and sends no notice. Removing the last non-owner administrator preserves coverage while the owner qualifies.
 
-The branch activation workflow must check staffing alongside its other readiness conditions within the activation transaction. A false result alone never suspends an already active branch or revokes existing access.
+`menu:create-branch` checks withdrawal and staffing in the same transaction that creates the active branch. A missing administrator prevents creation without suspending an existing branch or revoking Service access. This command does not implement establishment readiness as a whole. Future activation and reactivation workflows need the same staffing check alongside their other requirements.
 
 ## Employees can prepare a PIN before their branch becomes active
 
