@@ -75,7 +75,7 @@ class TerminalController extends Controller
     /** @return array<string, mixed> */
     private function details(ServiceTerminal $device, Branch $branch, CarbonImmutable $now): array
     {
-        return ['id' => $device->id, 'name' => $device->name, 'branch' => $branch->only('id', 'name'),
+        return ['id' => $device->id, 'name' => $device->name, 'branch' => ['id' => $branch->id, 'name' => $branch->label()],
             'status' => $device->status($now), 'authorized_at' => $device->authorized_at, 'expires_at' => $device->expiresAt()];
     }
 }

@@ -32,7 +32,7 @@ class ReactivationResponseController extends Controller
             $status = $offer->currentStatus($restaurant, $this->clock->now());
             $props = ['id' => $id, 'status' => $status];
             if ($status === 'pending') {
-                $branches = $restaurant->branches()->pluck('name', 'id')->all();
+                $branches = $restaurant->branchLabels();
                 $roles = $offer->selectableRoles($restaurant, $this->permissions);
                 $props += ['restaurant' => $restaurant->name, 'owner' => User::query()->findOrFail($offer->owner_id)->name,
                     'expires' => $offer->expires_at, 'revision' => $this->revision($offer),

@@ -42,7 +42,7 @@ class RoleAdministration
             $this->requireNewGrantsAllowed($restaurant);
             $definition = new RoleDefinition($restaurant->id, $name ?? $template->label(), $template, $scope, $branchIds);
             $this->validateDefinition($restaurant, $definition);
-            $branches = $restaurant->branches()->orderBy('id')->pluck('name', 'id')->all();
+            $branches = $restaurant->branchLabels();
             $selected = array_intersect_key($branches, array_flip($branchIds));
             $suggestedName = $template->label().match ($scope) {
                 PermissionScope::Restaurant => '',
@@ -146,7 +146,7 @@ class RoleAdministration
                 'restaurant' => ['id' => $restaurant->id, 'name' => $restaurant->name],
                 'administrator' => ['membership_id' => $employment->id, 'name' => $employment->user->name],
                 'revision' => $employment->delegationRevision(),
-                'branches' => $restaurant->branches()->orderBy('id')->pluck('name', 'id')->all(),
+                'branches' => $restaurant->branchLabels(),
                 'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
                     ->whereIn('id', DB::table('role_delegations')->select('role_snapshot_id')
                         ->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id))

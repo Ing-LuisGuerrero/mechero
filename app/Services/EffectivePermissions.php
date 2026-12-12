@@ -68,12 +68,11 @@ class EffectivePermissions
         $roles = $this->roles($restaurant, $user);
 
         $branches = $restaurant->branches()->where('is_active', true)->whereNull('permanently_closed_at')
-            ->orderBy('name')->orderBy('id')->get();
+            ->orderBy('name')->orderBy('id')->get()
+            ->filter(fn (Branch $branch) => $restaurant->owner_id === $user->id || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch)));
         $available = [];
-        foreach ($branches as $branch) {
-            if ($restaurant->owner_id === $user->id || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch))) {
-                $available[] = ['id' => $branch->id, 'name' => $branch->name];
-            }
+        foreach (Branch::labels($branches) as $id => $name) {
+            $available[] = compact('id', 'name');
         }
 
         return $available;
@@ -88,12 +87,14 @@ class EffectivePermissions
         $owner = $restaurant->owner_id === $actor->id;
         $roles = $this->roles($restaurant, $actor);
         $branches = [];
-        foreach ($restaurant->branches()->orderBy('name')->orderBy('id')->get() as $branch) {
+        $locations = $restaurant->branches()->orderBy('name')->orderBy('id')->get();
+        $labels = Branch::labels($locations);
+        foreach ($locations as $branch) {
             $view = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::ViewTerminals, $branch));
             $revoke = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::RevokeTerminals, $branch));
             $authorize = ! $restaurant->withdrawn_at && ! $branch->permanently_closed_at && ($owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AuthorizeTerminals, $branch)));
             if ($view || $revoke || $authorize) {
-                $branches[] = ['id' => $branch->id, 'name' => $branch->name, 'view' => $view, 'revoke' => $revoke, 'authorize' => $authorize];
+                $branches[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'view' => $view, 'revoke' => $revoke, 'authorize' => $authorize];
             }
         }
 

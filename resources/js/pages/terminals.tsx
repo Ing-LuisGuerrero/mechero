@@ -141,6 +141,7 @@ export default function Terminals() {
                     <Button
                         key={item.id}
                         disabled={busy}
+                        className="h-auto min-h-9 max-w-full wrap-anywhere whitespace-normal"
                         variant={branch?.id === item.id ? 'default' : 'outline'}
                         aria-pressed={branch?.id === item.id}
                         onClick={() => select(item)}

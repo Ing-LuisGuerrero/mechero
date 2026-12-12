@@ -150,7 +150,7 @@ class EmployeeInvitations
                 'inviter' => $invitation->inviter_id === null ? 'Deleted account' : User::query()->findOrFail($invitation->inviter_id)->name,
                 'authorizer' => $invitation->authorizer_id === $invitation->inviter_id ? null : $invitation->authorizer->name,
                 'role' => ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
-                    'grants' => EmployeeAccessDirectory::grantView($role->grants, $restaurant->branches()->pluck('name', 'id')->all())],
+                    'grants' => EmployeeAccessDirectory::grantView($role->grants, $restaurant->branchLabels())],
                 'dashboard' => isset($role->grants[AccessPermission::AccessDashboard->value]),
                 'service' => isset($role->grants[AccessPermission::AccessService->value]),
                 'selectable' => $this->permissions->branchesAreSelectable($restaurant, $role->grants),

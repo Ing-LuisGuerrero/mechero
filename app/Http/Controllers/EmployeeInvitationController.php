@@ -29,7 +29,7 @@ class EmployeeInvitationController extends Controller
             ? $roles->invitationRoleChoices($current_team, $actor, AccessPermission::InviteEmployees) : null;
         $manage = $offers !== null && $current_team->withdrawn_at === null && $permissions->has($current_team, $actor, AccessPermission::AdministerInvitations)
             ? $roles->invitationRoleChoices($current_team, $actor, AccessPermission::AdministerInvitations) : null;
-        $branches = $current_team->branches()->pluck('name', 'id')->all();
+        $branches = $current_team->branchLabels();
         $choices = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
             ->whereIn('id', array_merge($issue ?? [], $manage ?? []))->orderBy('id')->get();
 

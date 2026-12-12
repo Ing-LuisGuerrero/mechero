@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BranchState;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
 
@@ -19,6 +20,27 @@ class Branch extends Model
                 throw new LogicException('A branch cannot change its restaurant or permanent slug.');
             }
         });
+    }
+
+    /**
+     * @param  Collection<int, Branch>  $branches
+     * @return array<int, string>
+     */
+    public static function labels(Collection $branches): array
+    {
+        $counts = $branches->countBy('name');
+
+        return $branches->mapWithKeys(fn (Branch $branch) => [
+            $branch->id => $branch->label($counts[$branch->name] > 1),
+        ])->all();
+    }
+
+    public function label(?bool $ambiguous = null): string
+    {
+        $ambiguous ??= once(fn () => self::query()->where('restaurant_id', $this->restaurant_id)
+            ->where('name', $this->name)->whereKeyNot($this->id)->exists());
+
+        return $this->uses_restaurant_name || $ambiguous ? "$this->name /$this->slug" : $this->name;
     }
 
     public function state(): BranchState

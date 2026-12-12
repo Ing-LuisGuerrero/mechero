@@ -117,6 +117,24 @@ class Team extends Model
         return $this->hasMany(Branch::class, 'restaurant_id');
     }
 
+    /** @return array<int, string> */
+    public function branchLabels(): array
+    {
+        return Branch::labels($this->branches()->orderBy('id')->get(['id', 'name', 'slug', 'uses_restaurant_name']));
+    }
+
+    /** @return list<array{name: string, slug: string}> */
+    public function publicMenuBranches(): array
+    {
+        if ($this->withdrawn_at !== null) {
+            return [];
+        }
+        $branches = $this->branches()->where('is_active', true)->whereNull('permanently_closed_at')->orderBy('name')->orderBy('slug')->get();
+        $labels = Branch::labels($branches);
+
+        return array_values($branches->map(fn (Branch $branch) => ['name' => $labels[$branch->id], 'slug' => $branch->slug])->all());
+    }
+
     public function createPendingBranch(string $slug, ?string $name = null): Branch
     {
         if ($this->withdrawn_at !== null || $this->is_personal) {

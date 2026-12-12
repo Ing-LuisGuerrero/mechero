@@ -36,6 +36,41 @@ it('lets the owner prepare a second branch without enabling Service or changing 
     $this->get('/parrilla/menu/plaza')->assertOk()->assertSee('Branch: plaza')->assertSee('not available yet');
 });
 
+it('distinguishes branches sharing a name when selecting access, reviewing grants and entering Service', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $this->restaurant->createPendingBranch('west', 'West');
+    $this->restaurant->branches()->update(['is_active' => true]);
+
+    $labels = ['La Parrilla /centro', 'La Parrilla /east', 'West'];
+    $choices = $this->get('/parrilla/roles')->assertOk()->inertiaProps('creationBranches');
+    $terminals = $this->get('/parrilla/terminals')->assertOk()->inertiaProps('dashboard.terminalBranches');
+    $service = app(EffectivePermissions::class)->availableServiceBranches($this->restaurant, $this->owner);
+    foreach ([$choices, $terminals, $service] as $branches) {
+        expect(array_column($branches, 'name'))->toBe($labels);
+    }
+
+    $roles = app(RoleAdministration::class);
+    $review = $roles->reviewCreation($this->restaurant, $this->owner, RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$east->id]);
+    expect($review['branches'][$east->id])->toBe('La Parrilla /east');
+    $roles->create($this->restaurant, $this->owner, $review['definition'], $review['revision'], (string) Str::uuid());
+    $this->get('/parrilla/roles')->assertInertia(fn ($page) => $page
+        ->where('roles.0.grants.service:access.branches', [['id' => $east->id, 'name' => 'La Parrilla /east']]));
+    expect($east->fresh()->name)->toBe('La Parrilla');
+});
+
+it('identifies same-named public menus by slug and excludes closed branches from the catalog links', function () {
+    $this->restaurant->createPendingBranch('north', 'Express')->update(['is_active' => true]);
+    $this->restaurant->createPendingBranch('south', 'Express')->update(['is_active' => true]);
+    $this->restaurant->createPendingBranch('old', 'Old')->forceFill(['is_active' => true, 'permanently_closed_at' => now()])->save();
+    $this->get('/parrilla/products')->assertInertia(fn ($page) => $page->where('branches', [
+        ['name' => 'Express /north', 'slug' => 'north'], ['name' => 'Express /south', 'slug' => 'south'],
+    ]));
+    $this->get('/parrilla/menu/old')->assertSee('Express /north')->assertSee('Express /south')->assertDontSee('Branch: centro');
+    $this->get('/parrilla/menu/south')->assertSeeText('Express /south')->assertDontSeeText('Express /north');
+    $this->restaurant->update(['withdrawn_at' => now()]);
+    $this->get('/parrilla/products')->assertInertia(fn ($page) => $page->has('branches', 0));
+});
+
 it('keeps reserved, malformed and previously used branch links unavailable', function (string $slug) {
     $this->restaurant->createPendingBranch('former')->forceFill(['permanently_closed_at' => now()])->save();
     $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => $slug])->assertSessionHasErrors('branch_slug');

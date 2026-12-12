@@ -28,7 +28,7 @@ class ProductController extends Controller
                     'draftRevision' => $product->draftRevision(),
                 ]),
             'categories' => $current_team->categories()->orderBy('name')->get(['id', 'name']),
-            'branches' => $current_team->branches()->where('is_active', true)->orderBy('name')->get(['name', 'slug']),
+            'branches' => $current_team->publicMenuBranches(),
         ]);
     }
 

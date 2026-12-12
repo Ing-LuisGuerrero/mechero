@@ -29,7 +29,7 @@ class EmployeeAccessDirectory
     {
         return DB::transaction(function () use ($restaurant, $actor) {
             $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
-            $branches = $restaurant->branches()->pluck('name', 'id')->all();
+            $branches = $restaurant->branchLabels();
             $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id');
             $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
                 ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
@@ -67,7 +67,7 @@ class EmployeeAccessDirectory
     {
         return DB::transaction(function () use ($restaurant, $actor) {
             $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
-            $branches = $restaurant->branches()->pluck('name', 'id')->all();
+            $branches = $restaurant->branchLabels();
 
             return [
                 'templates' => array_map(fn (RoleTemplate $template) => [

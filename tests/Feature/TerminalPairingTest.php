@@ -45,6 +45,16 @@ it('counts a denied pairing lookup even when Dashboard rolls back the review', f
     $this->postJson("$this->url/pair", $data)->assertOk();
 });
 
+it('requires a fresh terminal review if another branch takes the same display name', function () {
+    $old = ($this->review)();
+    $this->restaurant->createPendingBranch('market', 'North');
+    $this->postJson("$this->url/confirm", $old)->assertConflict();
+    $this->postJson("$this->url/pair", ['code' => $this->request['code'], 'name' => 'Front desk'])
+        ->assertOk()->assertJsonPath('branch', 'North /north');
+    $this->postJson("$this->url/confirm", ($this->review)())->assertOk();
+    expect($this->pairing->pending($this->browser)['review']['branch'])->toBe('North /north');
+});
+
 it('requires a matching screen and fresh account verification even for the owner preparing an inactive branch', function () {
     $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['single-use']))])->save();

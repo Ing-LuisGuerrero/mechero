@@ -29,7 +29,7 @@ class RoleAssignmentController extends Controller
         $employee = $employment->user;
         $choices = $this->roles->assignmentChoices($current_team, $actor, $employee);
         $assigned = $this->permissions->roles($current_team, $employee)->keyBy('id');
-        $branches = $current_team->branches()->pluck('name', 'id')->all();
+        $branches = $current_team->branchLabels();
         $roles = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
             ->whereIn('id', [...$assigned->modelKeys(), ...$choices['assignable']])->orderBy('id')->get();
 

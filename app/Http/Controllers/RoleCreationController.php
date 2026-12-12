@@ -80,7 +80,7 @@ class RoleCreationController extends Controller
 
         return response()->json([
             'id' => $role->id, 'name' => $role->name, 'template' => $role->template,
-            'grants' => EmployeeAccessDirectory::grantView($role->grants, $current_team->branches()->pluck('name', 'id')->all()),
+            'grants' => EmployeeAccessDirectory::grantView($role->grants, $current_team->branchLabels()),
         ]);
     }
 }

@@ -56,7 +56,7 @@ final class TerminalPairing
 
         return ['code' => $pair->code, 'identifier' => $pair->identifier, 'expires' => CarbonImmutable::parse($pair->expires_at, 'UTC'),
             'review' => $branch ? ['name' => $pair->name, 'restaurant' => Team::findOrFail($branch->restaurant_id)->name,
-                'branch' => $branch->name, 'revision' => $pair->revision] : null];
+                'branch' => $branch->label(), 'revision' => $pair->revision] : null];
     }
 
     /**
@@ -75,7 +75,7 @@ final class TerminalPairing
         $revision = $this->revision($restaurant, $actor, $session, $branch, $pair, $name);
         if (! $confirmation) {
             return ['revision' => $revision, 'requires_mfa' => $actor->hasEnabledTwoFactorAuthentication(),
-                'name' => $name, 'restaurant' => $restaurant->name, 'branch' => $branch->name, 'code' => $code];
+                'name' => $name, 'restaurant' => $restaurant->name, 'branch' => $branch->label(), 'code' => $code];
         }
         abort_unless(hash_equals($revision, (string) $confirmation['revision']) && hash_equals($pair->identifier, (string) $confirmation['identifier']), 409);
         $key = 'terminal-confirmation:'.$actor->id;
@@ -151,7 +151,7 @@ final class TerminalPairing
     private function revision(Team $restaurant, User $actor, int $session, Branch $branch, stdClass $pair, string $name): string
     {
         return hash_hmac('sha256', json_encode(['authorize-terminal', $actor->id, $actor->loginFingerprint(), $session,
-            $restaurant->id, $restaurant->name, $branch->id, $branch->name, $name, $pair->browser_hash,
+            $restaurant->id, $restaurant->name, $branch->id, $branch->name, $branch->label(), $name, $pair->browser_hash,
             $pair->code, $pair->identifier, $pair->expires_at, $pair->source_generation, $pair->provisional_hash], JSON_THROW_ON_ERROR), config('app.key'));
     }
 }

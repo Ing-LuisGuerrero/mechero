@@ -62,7 +62,7 @@ final class TerminalSessions
     {
         return DB::transaction(function () use ($restaurant, $credential, $activity) {
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
-            $context = ['branch' => $branch->name, 'restaurant' => $current->name];
+            $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
             $session = (clone $query)->lockForUpdate()->first();
             if ($activity !== null) {
