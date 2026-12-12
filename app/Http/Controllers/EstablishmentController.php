@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Team;
 use App\Rules\PermanentSlug;
 use App\Services\DashboardManagement;
+use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,9 @@ class EstablishmentController extends Controller
             'countries' => Countries::getNames('en'),
             'currencies' => $this->currencies(),
             'currencyLocked' => $current_team->hasCatalogPrices(),
+            'timeZones' => DateTimeZone::listIdentifiers(),
+            'countryZones' => $current_team->country ? DateTimeZone::listIdentifiers(DateTimeZone::PER_COUNTRY, $current_team->country) : [],
+            'weekdays' => Branch::WEEKDAYS,
         ]);
     }
 
@@ -53,6 +57,75 @@ class EstablishmentController extends Controller
         $current_team->forceFill($data)->save();
 
         return $this->saved($current_team, 'Regional settings saved for all branches.');
+    }
+
+    public function business(Request $request, Team $current_team): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::EditRestaurantConfiguration);
+        $details = $request->validate([
+            ...$this->contactRules(),
+            'website' => ['nullable', 'url:http,https', 'max:2048'],
+            'legal_name' => ['nullable', 'string', 'max:255'],
+            'tax_id' => ['nullable', 'string', 'max:255'],
+            'fiscal_address' => ['nullable', 'string', 'max:1000'],
+        ]);
+        $current_team->business_details = array_replace($current_team->business_details ?? [], $details);
+        $current_team->save();
+
+        return $this->saved($current_team, 'Restaurant details saved.');
+    }
+
+    /** @return array<string, list<string>> */
+    private function contactRules(): array
+    {
+        return [
+            'email' => ['nullable', 'string', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:50', 'regex:/\d/'],
+        ];
+    }
+
+    public function location(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::EditBranchConfiguration, $branch);
+        $data = $request->validate([
+            ...$this->contactRules(),
+            'city' => ['nullable', 'string', 'max:255'],
+            'address' => ['nullable', 'string', 'max:1000'],
+            'unit' => ['nullable', 'string', 'max:255'],
+            'neighborhood' => ['nullable', 'string', 'max:255'],
+            'region' => ['nullable', 'string', 'max:255'],
+            'postal_code' => ['nullable', 'string', 'max:32'],
+            'latitude' => ['present_with:longitude', 'required_with:longitude', 'nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['present_with:latitude', 'required_with:latitude', 'nullable', 'numeric', 'between:-180,180'],
+            'time_zone' => ['present', 'nullable', 'string', Rule::in(DateTimeZone::listIdentifiers())],
+        ]);
+        $branch->time_zone = $data['time_zone'];
+        unset($data['time_zone']);
+        $branch->location = array_replace($branch->location ?? [], $data);
+        $branch->save();
+
+        return $this->saved($current_team, 'Branch details saved.');
+    }
+
+    public function hours(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::EditBranchConfiguration, $branch);
+        $weekdays = implode(',', Branch::WEEKDAYS);
+        $data = $request->validate([
+            'hours' => ['required', "array:$weekdays", "required_array_keys:$weekdays"],
+            'hours.*' => ['array:mode,periods'],
+            'hours.*.mode' => ['present', 'nullable', 'string', 'in:closed,all_day,periods'],
+            'hours.*.periods' => ['present', 'list', 'required_if:hours.*.mode,periods', 'prohibited_unless:hours.*.mode,periods'],
+            'hours.*.periods.*' => ['array:start,end'],
+            'hours.*.periods.*.start' => ['required', 'date_format:H:i'],
+            'hours.*.periods.*.end' => ['required', 'date_format:H:i', 'different:hours.*.periods.*.start'],
+        ], [
+            'hours.*.periods.*.end.different' => 'Choose different times or select Open 24 hours.',
+        ]);
+        $branch->weekly_hours = $data['hours'];
+        $branch->save();
+
+        return $this->saved($current_team, 'Weekly hours saved. Branch status is unchanged.');
     }
 
     public function store(Request $request, Team $current_team): RedirectResponse
@@ -107,7 +180,7 @@ class EstablishmentController extends Controller
         return $current['version'];
     }
 
-    /** @return array{branches: list<array<string, mixed>>, region: array<string, mixed>, revision: string, version: int} */
+    /** @return array{branches: list<array<string, mixed>>, region: array<string, mixed>, business: array<string, string|null>|null, revision: string, version: int} */
     private function configuration(Team $restaurant, DashboardManagement $management): array
     {
         $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id)->sole();
@@ -115,12 +188,15 @@ class EstablishmentController extends Controller
             ->orderBy('name')->orderBy('slug')->get()->map(fn (Branch $branch) => [
                 'name' => $branch->name, 'slug' => $branch->slug, 'state' => $branch->state()->value,
                 'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
+                'location' => $branch->location, 'timeZone' => $branch->time_zone, 'hours' => $branch->weekly_hours,
+                'missing' => $branch->missingProfileFields($restaurant),
             ])->all());
         $version = $headquarters->version;
         $region = $restaurant->only(['country', 'currency', 'language', 'date_format', 'clock']);
-        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $version, $branches], JSON_THROW_ON_ERROR));
+        $business = $restaurant->business_details;
+        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $business, $version, $branches], JSON_THROW_ON_ERROR));
 
-        return compact('branches', 'region', 'revision', 'version');
+        return compact('branches', 'region', 'business', 'revision', 'version');
     }
 
     private function saved(Team $restaurant, string $message): RedirectResponse

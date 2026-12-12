@@ -82,7 +82,10 @@ Route::prefix('{current_team}')
         Route::prefix('establishment')->name('establishment.')->scopeBindings()->controller(EstablishmentController::class)->group(function () {
             Route::get('/', 'index')->name('index');
             Route::put('region', 'region')->name('region');
+            Route::put('business', 'business')->name('business');
             Route::post('branches', 'store')->name('store');
+            Route::put('branches/{branch:slug}/location', 'location')->name('location');
+            Route::put('branches/{branch:slug}/hours', 'hours')->name('hours');
             Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');
             Route::patch('branches/{branch:slug}', 'renameBranch')->name('renameBranch');
             Route::patch('/', 'rename')->name('rename');

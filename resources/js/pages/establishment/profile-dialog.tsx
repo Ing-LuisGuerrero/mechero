@@ -79,8 +79,8 @@ export default function ProfileDialog({
                 if (!open && !processing) close();
             }}
         >
-            <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-xl">
-                <DialogHeader className="px-5 pt-5 pb-4 text-left sm:px-6">
+            <DialogContent className="max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-xl">
+                <DialogHeader className="max-h-[36dvh] overflow-y-auto px-5 pt-5 pb-4 text-left sm:px-6">
                     <DialogTitle className="pr-6 wrap-anywhere">
                         {title}
                     </DialogTitle>
@@ -89,7 +89,7 @@ export default function ProfileDialog({
                     </DialogDescription>
                 </DialogHeader>
                 <form
-                    className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]"
+                    className="grid min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_auto]"
                     onSubmit={(e) => {
                         e.preventDefault();
                         if (!processing && !readOnly && dirty) submit();

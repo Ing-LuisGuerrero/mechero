@@ -26,6 +26,7 @@ use Symfony\Component\Intl\Currencies;
  * @property bool $is_personal
  * @property string|null $currency
  * @property string|null $country
+ * @property array<string, string|null>|null $business_details
  * @property Carbon|null $withdrawn_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -35,7 +36,7 @@ use Symfony\Component\Intl\Currencies;
  * @property-read Collection<int, User> $members
  */
 #[Fillable(['owner_id', 'name', 'slug', 'is_personal', 'withdrawn_at'])]
-#[Hidden(['country', 'currency', 'language', 'clock', 'date_format'])]
+#[Hidden(['country', 'currency', 'language', 'clock', 'date_format', 'business_details'])]
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */
@@ -202,6 +203,7 @@ class Team extends Model
     {
         return [
             'is_personal' => 'boolean',
+            'business_details' => 'array',
             'withdrawn_at' => 'datetime',
         ];
     }

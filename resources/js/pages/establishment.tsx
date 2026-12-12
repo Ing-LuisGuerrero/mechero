@@ -3,6 +3,8 @@ import {
     ArrowUpRight,
     Building2,
     ChevronRight,
+    Clock3,
+    Contact,
     Globe2,
     MapPin,
     Pencil,
@@ -31,6 +33,8 @@ import {
     store,
 } from '@/routes/establishment';
 import { show } from '@/routes/menu';
+import DetailsDialog, { type Details } from './establishment/details-dialog';
+import HoursDialog, { type WeeklyHours } from './establishment/hours-dialog';
 import RegionDialog, { type Region } from './establishment/region-dialog';
 
 type Branch = {
@@ -39,6 +43,10 @@ type Branch = {
     state: 'pending' | 'active' | 'suspended';
     inherited: boolean;
     headquarters: boolean;
+    location: Details | null;
+    timeZone: string | null;
+    hours: WeeklyHours | null;
+    missing: string[];
 };
 
 type Edit =
@@ -58,6 +66,10 @@ export default function Establishment({
     countries,
     currencies,
     currencyLocked,
+    business,
+    timeZones,
+    countryZones,
+    weekdays,
 }: {
     branches: Branch[];
     revision: string;
@@ -65,10 +77,16 @@ export default function Establishment({
     countries: Record<string, string>;
     currencies: Record<string, string>;
     currencyLocked: boolean;
+    business: Details | null;
+    timeZones: string[];
+    countryZones: string[];
+    weekdays: string[];
 }) {
     const { currentTeam, dashboard, errors } = usePage().props;
     const [edit, setEdit] = useState<Edit>();
-    const [profile, setProfile] = useState<'region'>();
+    const [profile, setProfile] = useState<
+        'region' | 'business' | { action: 'location' | 'hours'; branch: Branch }
+    >();
     const restaurant = currentTeam!;
     const writable = !dashboard!.readOnly;
     const current = branches.find((branch) => branch.headquarters)!;
@@ -134,7 +152,48 @@ export default function Establishment({
                     </span>
                     <ChevronRight className="size-4 text-muted-foreground" />
                 </button>
+                <button
+                    type="button"
+                    className="flex w-full items-center gap-3 p-4 text-left hover:bg-muted/50 focus-visible:outline-offset-[-3px] sm:p-5"
+                    onClick={() => setProfile('business')}
+                >
+                    <Contact className="size-5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 space-y-1">
+                        <span className="block font-semibold">
+                            Contact and fiscal details
+                        </span>
+                        <span className="block text-sm wrap-anywhere text-muted-foreground">
+                            {business?.email ??
+                                business?.legal_name ??
+                                'Optional · Shared by all branches'}
+                        </span>
+                    </span>
+                    <ChevronRight className="size-4 text-muted-foreground" />
+                </button>
             </section>
+            {profile === 'business' && (
+                <DetailsDialog
+                    details={business}
+                    revision={revision}
+                    close={() => setProfile(undefined)}
+                />
+            )}
+            {typeof profile === 'object' &&
+                (profile.action === 'location' ? (
+                    <DetailsDialog
+                        details={profile.branch.location}
+                        branch={{ ...profile.branch, timeZones, countryZones }}
+                        revision={revision}
+                        close={() => setProfile(undefined)}
+                    />
+                ) : (
+                    <HoursDialog
+                        branch={profile.branch}
+                        weekdays={weekdays}
+                        revision={revision}
+                        close={() => setProfile(undefined)}
+                    />
+                ))}
             {profile === 'region' && (
                 <RegionDialog
                     settings={region}
@@ -251,6 +310,43 @@ export default function Establishment({
                                     )}
                                 </div>
                             )}
+                            <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t pt-3">
+                                <p className="min-w-0 text-sm text-muted-foreground sm:max-w-[55%]">
+                                    {branch.missing.length
+                                        ? `Missing: ${branch.missing.join(', ')}`
+                                        : branch.state === 'pending'
+                                          ? 'Profile complete. The branch still needs activation.'
+                                          : 'Profile complete'}
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        aria-label={`Branch details for ${branch.slug}`}
+                                        onClick={() =>
+                                            setProfile({
+                                                action: 'location',
+                                                branch,
+                                            })
+                                        }
+                                    >
+                                        <MapPin /> Branch details
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        aria-label={`Weekly hours for ${branch.slug}`}
+                                        onClick={() =>
+                                            setProfile({
+                                                action: 'hours',
+                                                branch,
+                                            })
+                                        }
+                                    >
+                                        <Clock3 /> Weekly hours
+                                    </Button>
+                                </div>
+                            </div>
                         </li>
                     ))}
                 </ul>

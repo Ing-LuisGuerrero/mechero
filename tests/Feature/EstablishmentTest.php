@@ -154,12 +154,79 @@ it('propagates a restaurant rename only to branches following it and restores th
     expect($this->first->fresh()->name)->toBe('Bistro');
 });
 
-it('refuses to rename or designate a closed or foreign branch', function (string $slug, int $status) {
+it('keeps fiscal and contact information private and separate from branch data', function () {
+    $this->first->update(['is_active' => true]);
+    $this->restaurant->createPendingBranch('plaza');
+    $this->get($this->url)->assertInertia(fn ($p) => $p->where('business', null)->where('branches.0.location', null));
+    $review = ($this->review)();
+    $business = ['email' => 'billing@example.test', 'phone' => '+52 81 1234 5678', 'website' => 'https://casa.example.test',
+        'legal_name' => 'Casa Legal', 'tax_id' => 'FISCAL-123', 'fiscal_address' => 'Private office'];
+    $this->put("$this->url/business", $review + $business)->assertSessionHasNoErrors();
+    $url = "$this->url/branches/centro/location";
+    $location = ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12', 'email' => 'stall@example.test',
+        'phone' => '888-000-1234', 'unit' => '12', 'neighborhood' => 'Central', 'region' => 'Nuevo León', 'postal_code' => '01234',
+        'latitude' => '25.68', 'longitude' => '-100.31'];
+    $this->put($url, $review + $location + ['time_zone' => 'America/Monterrey'])->assertSessionHasErrors('revision');
+    $this->put($url, ($this->review)() + $location + ['time_zone' => 'America/Monterrey', 'tax_id' => 'ignored', 'is_active' => false])->assertSessionHasNoErrors();
+    $this->get($this->url)->assertInertia(fn ($p) => $p->where('business', $business)->where('branches.0.location', $location)
+        ->where('branches.0.timeZone', 'America/Monterrey')->where('branches.1.location', null)->where('branches.1.timeZone', null));
+    $this->get('/parrilla/menu/centro')->assertOk()->assertSee('No products')->assertDontSee([...array_values($business), $location['address'], $location['email'], 'Monterrey']);
+    $this->get('/parrilla/products')->assertDontSee(['FISCAL-123', 'billing@example.test', 'stall@example.test']);
+    expect($this->restaurant->fresh()->toArray())->not->toHaveKey('business_details')
+        ->and($this->first->fresh()->toArray())->not->toHaveKeys(['location', 'time_zone', 'weekly_hours']);
+    $this->put("$this->url/business", ($this->review)() + ['email' => null])->assertSessionHasNoErrors();
+    expect($this->restaurant->fresh()->business_details)->toMatchArray(['email' => null, 'tax_id' => 'FISCAL-123']);
+});
+
+it('reports missing fields for each branch without activating it or requiring optional details', function () {
+    $this->restaurant->createPendingBranch('plaza');
+    $this->put("$this->url/region", ($this->review)() + ['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->assertSessionHasNoErrors();
+    $url = "$this->url/branches/centro";
+    $review = ($this->review)();
+    $this->put("$url/location", $review + ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12', 'time_zone' => null])->assertSessionHasNoErrors();
+    $this->put("$url/hours", $review)->assertSessionHasErrors('revision');
+    $missing = fn () => $this->get($this->url)->inertiaProps('branches.0.missing');
+    expect($missing())->toBe(['time zone', 'weekly hours']);
+    $this->put("$url/location", ($this->review)() + ['time_zone' => 'America/Monterrey'])->assertSessionHasNoErrors();
+    $hours = array_fill_keys(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], ['mode' => 'closed', 'periods' => []]);
+    $this->put("$url/hours", ($this->review)() + compact('hours'))->assertSessionHasNoErrors();
+    expect($missing())->toBe(['at least one open day']);
+    $hours['Sunday']['mode'] = null;
+    $hours['Tuesday'] = ['mode' => 'periods', 'periods' => [['start' => '09:00', 'end' => '15:00'], ['start' => '18:00', 'end' => '23:00']]];
+    $this->put("$url/hours", ($this->review)() + compact('hours'))->assertSessionHasNoErrors();
+    expect($missing())->toBe(['weekly hours']);
+    $hours['Sunday']['mode'] = 'all_day';
+    $before = ($this->review)();
+    $this->put("$url/hours", $before + compact('hours'))->assertSessionHasNoErrors();
+    $this->put("$url/location", $before + ['time_zone' => null])->assertSessionHasErrors('revision');
+    $this->get($this->url)->assertInertia(fn ($p) => $p->where('branches.0.missing', [])->where('branches.0.hours', $hours)
+        ->where('branches.0.state', 'pending')->where('branches.1.missing', ['city', 'address or directions', 'time zone', 'weekly hours']));
+    $this->get('/parrilla/menu/centro')->assertSee('not available yet')->assertDontSee('Mercado del Norte');
+    expect(app(EffectivePermissions::class)->hasAvailableServiceAccess($this->restaurant, $this->owner, $this->first))->toBeFalse();
+});
+
+it('rejects malformed contact, location and weekly hours without applying other changes', function () {
+    $review = ($this->review)();
+    $this->put("$this->url/business", $review + ['email' => 'bad', 'website' => 'ftp://example.com', 'tax_id' => 'ignore'])->assertSessionHasErrors(['email', 'website']);
+    $url = "$this->url/branches/centro";
+    $this->put("$url/location", $review + ['time_zone' => 'local', 'latitude' => '91', 'email' => 'bad', 'city' => 'Invalid'])
+        ->assertSessionHasErrors(['time_zone', 'latitude', 'longitude', 'email']);
+    $hours = array_fill_keys(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], ['mode' => 'closed', 'periods' => []]);
+    $hours['Tuesday']['periods'] = [['start' => '12:00', 'end' => '14:00']];
+    $hours['Thursday']['mode'] = 'periods';
+    $hours['Friday'] = ['mode' => 'periods', 'periods' => [['start' => '25:00', 'end' => '13:00']]];
+    $this->put("$url/hours", $review + compact('hours'))->assertSessionHasErrors(['hours.Tuesday.periods', 'hours.Thursday.periods', 'hours.Friday.periods.0.start']);
+    expect($this->restaurant->fresh()->business_details)->toBeNull()->and($this->first->fresh()->location)->toBeNull()->and($this->first->fresh()->weekly_hours)->toBeNull();
+});
+
+it('refuses to configure or designate a closed or foreign branch', function (string $slug, int $status) {
     $this->restaurant->createPendingBranch('former')->forceFill(['permanently_closed_at' => now()])->save();
     app(CreateTeam::class)->handle($this->owner, 'Other', headquartersSlug: 'outside');
     $review = ($this->review)();
     $this->get($this->url)->assertInertia(fn ($p) => $p->has('branches', 1));
     $this->put("$this->url/branches/$slug/headquarters", $review)->assertStatus($status);
+    $this->put("$this->url/branches/$slug/location", $review + ['time_zone' => 'UTC'])->assertStatus($status);
+    $this->put("$this->url/branches/$slug/hours", $review)->assertStatus($status);
     $this->patch("$this->url/branches/$slug", $review + ['name' => 'Changed'])->assertStatus($status);
     $this->assertDatabaseMissing('branches', ['name' => 'Changed']);
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id]);
@@ -186,6 +253,9 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
 
     $this->post("$this->url/branches", $review + ['branch_slug' => 'west'])->assertForbidden();
     $this->put("$this->url/region", $review + ['country' => null, 'currency' => 'USD'])->assertForbidden();
+    $this->put("$this->url/business", $review + ['legal_name' => 'Changed'])->assertForbidden();
+    $this->put("$this->url/branches/east/location", $review + ['time_zone' => 'UTC'])->assertForbidden();
+    $this->put("$this->url/branches/east/hours", $review)->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();
     $this->patch($this->url, $review + ['name' => 'Changed'])->assertForbidden();
