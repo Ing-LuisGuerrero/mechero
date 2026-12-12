@@ -20,10 +20,12 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Symfony\Component\Mailer\Exception\TransportException;
 
@@ -447,12 +449,65 @@ it('stops retrying after three failed sends without extending the offer', functi
     expect(EmployeeInvitation::find($id)->expires_at->equalTo($deadline))->toBeTrue();
 });
 
-it('refuses mailers that log private messages without consuming the delivery attempt', function (string $mailer) {
-    ($this->issue)();
-    config(['mail.default' => $mailer]);
+it('suppresses a retry when the invitation was cancelled after an uncertain delivery', function () {
+    $id = ($this->issue)();
+    $messages = Mail::mailer()->getSymfonyTransport()->messages();
+    Event::listen(MessageSent::class, fn () => throw new TransportException('Lost acknowledgment'));
     $this->artisan('employees:deliver')->assertFailed();
+    expect($messages)->toHaveCount(1);
+    $this->assertDatabaseHas('employee_invitation_notices', ['attempts' => 1, 'deliver_at' => $this->time->addMinutes(5)->format('Y-m-d H:i:s.u')]);
+
+    $this->invitations->cancel($this->restaurant, $this->owner, $id, 1);
+    $this->time = $this->time->addMinutes(5);
+    $this->artisan('employees:deliver')->assertSuccessful();
+    expect($messages)->toHaveCount(1);
+    $this->assertDatabaseHas('employee_invitation_notices', ['invitation_id' => $id, 'deliver_at' => null]);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'cancelled']);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('rejects unsafe employee mail configuration before using an attempt when given :dataset', function (array $settings) {
+    ($this->issue)();
+    config($settings);
+    Event::listen(MessageSending::class, fn () => throw new LogicException('Delivery must not start.'));
+    $this->artisan('employees:deliver')->doesntExpectOutputToContain('private-setting')
+        ->doesntExpectOutputToContain($this->recipient->email)->assertFailed();
     $this->assertDatabaseHas('employee_invitation_notices', ['attempts' => 0]);
-})->with(['log', 'failover']);
+})->with([
+    'a log transport' => [['mail.default' => 'log']],
+    'a failover transport' => [['mail.default' => 'failover']],
+    'a round-robin transport' => [['mail.default' => 'roundrobin']],
+    'an unknown mailer' => [['mail.default' => 'private-setting']],
+    'an invalid SMTP scheme' => [['mail.default' => 'smtp', 'mail.mailers.smtp.scheme' => 'private-setting']],
+    'an invalid sender' => [['mail.from.address' => 'private-setting']],
+    'a missing mailer-specific sender' => [['mail.mailers.array.from' => []]],
+    'a recipient override' => [['mail.to' => ['address' => 'private-setting@example.test']]],
+    'a mailer-specific override' => [['mail.mailers.array.to' => ['address' => 'private-setting@example.test']]],
+]);
+
+it('holds delivery until account links use HTTPS and keeps the original offer deadline', function () {
+    $id = ($this->issue)();
+    $deadline = EmployeeInvitation::find($id)->expires_at;
+    config(['mail.default' => 'smtp', 'mail.from.address' => 'sender@example.test']);
+    $messages = [];
+    Event::listen(MessageSending::class, function (MessageSending $event) use (&$messages) {
+        $messages[] = $event->message;
+
+        return false; // Stop before making any network connection.
+    });
+    URL::forceScheme('http');
+    $this->artisan('employees:deliver')->expectsOutputToContain('HTTPS')->assertFailed();
+    $this->assertDatabaseHas('employee_invitation_notices', ['attempts' => 0]);
+    expect($messages)->toBeEmpty();
+
+    $this->time = $this->time->addDay();
+    URL::forceScheme('https');
+    $this->artisan('employees:deliver')->expectsOutputToContain('could not be sent')->assertFailed();
+    expect($messages)->toHaveCount(1)
+        ->and($messages[0]->getTextBody())->toContain('https://', route('offers.show', $id))
+        ->and($messages[0]->getFrom()[0]->getAddress())->toBe('sender@example.test')
+        ->and(EmployeeInvitation::find($id)->expires_at->equalTo($deadline))->toBeTrue();
+});
 
 it('shows the latest role when a recipient signs in from an older invitation email', function () {
     $id = ($this->issue)();

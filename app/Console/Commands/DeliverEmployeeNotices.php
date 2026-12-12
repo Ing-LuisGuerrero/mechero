@@ -16,7 +16,10 @@ use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Mail\Transport\LogTransport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Validator;
+use InvalidArgumentException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Symfony\Component\Mailer\Exception\UnsupportedSchemeException;
 use Symfony\Component\Mailer\Transport\RoundRobinTransport;
 
 class DeliverEmployeeNotices extends Command
@@ -43,12 +46,8 @@ class DeliverEmployeeNotices extends Command
             return self::SUCCESS;
         }
 
-        $mailer = config('mail.default');
-        $transport = Mail::mailer()->getSymfonyTransport();
-        if (config('mail.to') || config("mail.mailers.$mailer.to")
-            || $transport instanceof LogTransport || $transport instanceof RoundRobinTransport
-            || ($transport instanceof ArrayTransport && ! app()->environment('testing'))) {
-            $this->error('Employee email requires a direct, non-logging mail transport.');
+        if ($error = $this->deliveryConfigurationError()) {
+            $this->error($error);
 
             return self::FAILURE;
         }
@@ -99,6 +98,38 @@ class DeliverEmployeeNotices extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function deliveryConfigurationError(): ?string
+    {
+        $mailer = config('mail.default');
+        $settings = config("mail.mailers.$mailer");
+        if (config('mail.to') || ! empty($settings['to'])) {
+            return 'Employee email cannot use a recipient override.';
+        }
+        $sender = config("mail.mailers.$mailer.from", config('mail.from'));
+        if (Validator::make(['from' => $sender['address'] ?? null], ['from' => 'required|email:rfc'])->fails()) {
+            return 'Employee email requires a valid sender address.';
+        }
+
+        // Reject composite mailers before Laravel tries to initialize each provider.
+        if (in_array($settings['transport'] ?? null, ['failover', 'roundrobin'], true)) {
+            return 'Employee email requires a direct mail transport.';
+        }
+        try {
+            $transport = Mail::mailer()->getSymfonyTransport();
+        } catch (InvalidArgumentException|UnsupportedSchemeException) {
+            return 'Check the employee email transport configuration.';
+        }
+        if ($transport instanceof LogTransport || $transport instanceof RoundRobinTransport
+            || ($transport instanceof ArrayTransport && ! app()->environment('testing'))) {
+            return 'Employee email requires a direct, non-logging mail transport.';
+        }
+        if (! $transport instanceof ArrayTransport && ! str_starts_with(url('/'), 'https://')) {
+            return 'Employee email requires HTTPS account links. Check APP_URL.';
+        }
+
+        return null;
     }
 
     /** @return array{to: string, subject: string, body: string}|null */
