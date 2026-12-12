@@ -4,7 +4,7 @@ namespace App\Providers;
 
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
-use App\Enums\DashboardCookie;
+use App\Enums\AreaCookiePurpose;
 use App\Http\DashboardCookies;
 use App\Http\Responses\PasskeyLoginResponse;
 use App\Http\Responses\RegisterResponse;
@@ -120,7 +120,7 @@ class FortifyServiceProvider extends ServiceProvider
         RateLimiter::for('dashboard-passkeys', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('dashboard-cancel', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('dashboard-two-factor', function (Request $request) {
-            $credential = $this->app->make(DashboardCookies::class)->credential($request, DashboardCookie::PendingLogin);
+            $credential = $this->app->make(DashboardCookies::class)->credential($request, AreaCookiePurpose::PendingLogin);
             $userId = $credential === null ? null : DashboardLoginAttempt::query()
                 ->where('credential_hash', hash('sha256', $credential))->value('user_id');
 

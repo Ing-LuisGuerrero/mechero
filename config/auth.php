@@ -47,6 +47,10 @@ return [
             'provider' => 'users',
             'allow_insecure_cookies' => env('DASHBOARD_ALLOW_INSECURE_COOKIES', false),
         ],
+        'personal_service' => [
+            'driver' => 'personal_service',
+            'provider' => 'users',
+        ],
     ],
 
     /*

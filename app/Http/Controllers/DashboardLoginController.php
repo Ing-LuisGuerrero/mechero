@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\DashboardCookie;
+use App\Enums\AreaCookiePurpose;
 use App\Exceptions\AreaLoginUnavailable;
 use App\Http\DashboardCookies;
 use App\Http\Requests\DashboardPasskeyLoginRequest;
@@ -35,37 +35,37 @@ class DashboardLoginController extends Controller
         $input = $request->validate(['email' => ['required', 'string', 'email'], 'password' => ['required', 'string']]);
         try {
             $pending = $this->sessions->beginPasswordLogin($input['email'], $input['password'],
-                $this->cookies->credential($request, DashboardCookie::PendingLogin),
-                $this->cookies->credential($request, DashboardCookie::PasskeyChallenge));
+                $this->cookies->credential($request, AreaCookiePurpose::PendingLogin),
+                $this->cookies->credential($request, AreaCookiePurpose::PasskeyChallenge));
         } catch (AuthorizationException) {
             throw ValidationException::withMessages(['email' => __('auth.failed')]);
         }
 
         return response()->json(['attempt_id' => $pending['attempt_id'], 'requires_mfa' => $pending['requires_mfa']])
-            ->withCookie($this->cookies->issue($request, $pending['credential'], DashboardCookie::PendingLogin))
-            ->withCookie($this->cookies->forget($request, DashboardCookie::PasskeyChallenge));
+            ->withCookie($this->cookies->issue($request, $pending['credential'], AreaCookiePurpose::PendingLogin))
+            ->withCookie($this->cookies->forget($request, AreaCookiePurpose::PasskeyChallenge));
     }
 
     public function passkeyChallenge(Request $request): JsonResponse
     {
         $challenge = $this->sessions->challengePasskeyLogin(
-            $this->cookies->credential($request, DashboardCookie::PendingLogin),
-            $this->cookies->credential($request, DashboardCookie::PasskeyChallenge));
+            $this->cookies->credential($request, AreaCookiePurpose::PendingLogin),
+            $this->cookies->credential($request, AreaCookiePurpose::PasskeyChallenge));
 
         return response()->json(['challenge_id' => $challenge['challenge_id'], 'options' => WebAuthn::toBrowserArray($challenge['options'])])
-            ->withCookie($this->cookies->issue($request, $challenge['credential'], DashboardCookie::PasskeyChallenge))
-            ->withCookie($this->cookies->forget($request, DashboardCookie::PendingLogin));
+            ->withCookie($this->cookies->issue($request, $challenge['credential'], AreaCookiePurpose::PasskeyChallenge))
+            ->withCookie($this->cookies->forget($request, AreaCookiePurpose::PendingLogin));
     }
 
     public function passkey(DashboardPasskeyLoginRequest $request): JsonResponse
     {
         $pending = $this->sessions->beginPasskeyLogin($request->integer('challenge_id'),
-            $this->cookies->credential($request, DashboardCookie::PasskeyChallenge) ?? '', $request->credential(),
-            $this->cookies->credential($request, DashboardCookie::PendingLogin));
+            $this->cookies->credential($request, AreaCookiePurpose::PasskeyChallenge) ?? '', $request->credential(),
+            $this->cookies->credential($request, AreaCookiePurpose::PendingLogin));
 
         return response()->json(['attempt_id' => $pending['attempt_id'], 'requires_mfa' => $pending['requires_mfa']])
-            ->withCookie($this->cookies->issue($request, $pending['credential'], DashboardCookie::PendingLogin))
-            ->withCookie($this->cookies->forget($request, DashboardCookie::PasskeyChallenge));
+            ->withCookie($this->cookies->issue($request, $pending['credential'], AreaCookiePurpose::PendingLogin))
+            ->withCookie($this->cookies->forget($request, AreaCookiePurpose::PasskeyChallenge));
     }
 
     public function complete(Request $request): Response
@@ -77,7 +77,7 @@ class DashboardLoginController extends Controller
         ]);
         try {
             $credential = $this->sessions->completeLogin((int) $input['attempt_id'],
-                $this->cookies->credential($request, DashboardCookie::PendingLogin) ?? '',
+                $this->cookies->credential($request, AreaCookiePurpose::PendingLogin) ?? '',
                 $input['code'] ?? null, $input['recovery_code'] ?? null, $this->cookies->credential($request));
         } catch (AuthorizationException $exception) {
             if ($exception instanceof AreaLoginUnavailable) {
@@ -88,22 +88,22 @@ class DashboardLoginController extends Controller
 
         return response()->noContent()
             ->withCookie($this->cookies->issue($request, $credential))
-            ->withCookie($this->cookies->forget($request, DashboardCookie::PendingLogin));
+            ->withCookie($this->cookies->forget($request, AreaCookiePurpose::PendingLogin));
     }
 
     public function cancelPending(Request $request): Response
     {
         $input = $request->validate(['attempt_id' => ['required', 'integer', 'min:1']]);
-        $this->sessions->cancelLogin((int) $input['attempt_id'], $this->cookies->credential($request, DashboardCookie::PendingLogin) ?? '');
+        $this->sessions->cancelLogin((int) $input['attempt_id'], $this->cookies->credential($request, AreaCookiePurpose::PendingLogin) ?? '');
 
-        return response()->noContent()->withCookie($this->cookies->forget($request, DashboardCookie::PendingLogin));
+        return response()->noContent()->withCookie($this->cookies->forget($request, AreaCookiePurpose::PendingLogin));
     }
 
     public function cancelPasskey(Request $request): Response
     {
         $input = $request->validate(['challenge_id' => ['required', 'integer', 'min:1']]);
-        $this->sessions->cancelPasskeyChallenge((int) $input['challenge_id'], $this->cookies->credential($request, DashboardCookie::PasskeyChallenge) ?? '');
+        $this->sessions->cancelPasskeyChallenge((int) $input['challenge_id'], $this->cookies->credential($request, AreaCookiePurpose::PasskeyChallenge) ?? '');
 
-        return response()->noContent()->withCookie($this->cookies->forget($request, DashboardCookie::PasskeyChallenge));
+        return response()->noContent()->withCookie($this->cookies->forget($request, AreaCookiePurpose::PasskeyChallenge));
     }
 }

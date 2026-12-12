@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\DashboardCookies;
+use App\Http\PersonalServiceCookies;
 use App\Models\DashboardSession;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
+use App\Services\PersonalServiceSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -42,6 +44,25 @@ beforeEach(function () {
             return response()->noContent()->withCookie($cookies->forget($request));
         });
     });
+});
+
+it('allows three distinct identities in one browser without accepting Dashboard proof for personal Service', function () {
+    $actor = User::factory()->create();
+    $account = User::factory()->create();
+    $service = app(PersonalServiceSessions::class);
+    $secret = $service->authenticateWithPassword($actor->email, 'password');
+    $cookie = '__Host-mechero_personal_service';
+    Route::get('_guard/service-cookie', fn (Request $request, PersonalServiceCookies $cookies) => response()->noContent()
+        ->withCookie($cookies->issue($request, $secret)))->middleware('web');
+    Route::get('_guard/service', fn (Request $request) => response()->json([
+        'service' => $request->user()->id, 'dashboard' => $request->user('dashboard')->id, 'account' => $request->user('web')->id,
+    ]))->middleware(['web', 'auth:personal_service']);
+    $this->actingAs($account)->withCookie($this->cookieName, $this->credential)->withCookie($cookie, $this->credential)
+        ->get('https://localhost/_guard/service', ['Accept' => 'application/json'])->assertUnauthorized();
+    $issued = $this->get('https://localhost/_guard/service-cookie')->assertCookie($cookie, $secret)->getCookie($cookie, decrypt: false);
+    expect($issued->isSecure())->toBeTrue()->and($issued->isHttpOnly())->toBeTrue()->and($issued->getDomain())->toBeNull();
+    $this->withUnencryptedCookie($cookie, $issued->getValue())->get('https://localhost/_guard/service')
+        ->assertExactJson(['service' => $actor->id, 'dashboard' => $this->employee->id, 'account' => $account->id]);
 });
 
 it('authenticates only the Dashboard actor while preserving a different account login', function () {
