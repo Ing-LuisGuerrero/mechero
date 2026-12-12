@@ -27,6 +27,31 @@ it('requires a separate Service sign-in even when the account and Dashboard are 
     $this->postJson('https://localhost/service-auth/password', [], ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
 });
 
+it('preserves only explicit area destinations in each sign-in page without sharing a return URL', function () {
+    $url = "/service/{$this->restaurant->slug}/branches/{$this->branch->id}";
+    $signIn = $this->get('https://localhost'.$url)->assertRedirectToRoute('service-sign-in', ['restaurant' => $this->restaurant->slug, 'branch' => $this->branch->id]);
+    $this->get($signIn->headers->get('Location'))->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('destination', $url)->missing('restaurants')->missing('currentTeam')->missing('auth'));
+    foreach (['/service-login' => '/service', '/dashboard-login' => '/dashboard'] as $login => $picker) {
+        $this->get('https://localhost'.$login.'?restaurant=//example.test&next=/other')->assertInertia(fn (AssertableInertia $page) => $page->where('destination', $picker));
+        $this->get('https://localhost'.$login)->assertInertia(fn (AssertableInertia $page) => $page->where('destination', $picker));
+    }
+    expect(session()->has('url.intended'))->toBeFalse();
+});
+
+it('shows only eligible branches for the chosen restaurant and offers alternatives if it is unavailable', function () {
+    $other = app(CreateTeam::class)->handle($this->employee, 'Casa Sur');
+    $other->branches()->create(['name' => 'Sur', 'slug' => 'sur', 'is_active' => true]);
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $credential);
+    $url = "https://localhost/service/restaurants/{$this->restaurant->slug}/branches";
+    $this->get($url)->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-branches')
+        ->has('restaurants', 1)->where('restaurants.0.name', 'Casa Verde')->where('canSwitch', true)->where('unavailable', false));
+    $this->branch->update(['is_active' => false]);
+    $this->get($url)->assertDontSee('Casa Verde')->assertInertia(fn (AssertableInertia $page) => $page
+        ->has('restaurants', 1)->where('restaurants.0.name', 'Casa Sur')->where('unavailable', true));
+});
+
 it('issues the Service cookie only after configured MFA and rejects reused proof', function () {
     $this->employee->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['existing-recovery-code'])), ])->save();
@@ -48,7 +73,7 @@ it('limits Service to the selected restaurant and rejects stale activity when a 
         ->component('auth/service-branches')->has('restaurants', 1)->where('restaurants.0.branches.0.name', 'Centro')->missing('currentTeam')->missing('auth'));
     $this->withHeaders(['X-Service-Session' => $picker->inertiaProps('session'), 'X-Service-Destinations' => $picker->inertiaProps('revision')]);
     $url = "https://localhost/service/{$this->restaurant->slug}/branches/{$this->branch->id}";
-    $this->get("https://localhost/service/{$other->slug}/branches/{$this->branch->id}")->assertRedirect('/service');
+    $this->get("https://localhost/service/{$other->slug}/branches/{$this->branch->id}")->assertRedirect('/service?unavailable=1');
     $this->get($url)->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-branch')->where('restaurant', 'Casa Verde')->where('branch', 'Centro'));
     $this->postJson('https://localhost/service-auth/session')->assertOk();
     $expiry = PersonalServiceSession::query()->sole()->idle_expires_at;
@@ -56,7 +81,7 @@ it('limits Service to the selected restaurant and rejects stale activity when a 
     $this->getJson('https://localhost/service-auth/session')->assertStatus(412);
     $this->postJson('https://localhost/service-auth/session')->assertStatus(412);
     expect(PersonalServiceSession::query()->sole()->idle_expires_at->equalTo($expiry))->toBeTrue();
-    $this->get($url)->assertRedirect('/service');
+    $this->get($url)->assertRedirect('/service?unavailable=1');
     $this->get('https://localhost/service')->assertInertia(fn (AssertableInertia $page) => $page->has('restaurants', 0));
     $this->deleteJson('https://localhost/service-auth/session', [], ['X-Service-Session' => 'stale'])->assertConflict();
     $this->deleteJson('https://localhost/service-auth/session')->assertNoContent()->assertCookieExpired('__Host-mechero_personal_service');

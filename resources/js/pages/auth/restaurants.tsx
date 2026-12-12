@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { ChevronRight, Store } from 'lucide-react';
 import AreaSignOut from '@/components/area-sign-out';
 import { dashboard } from '@/routes';
+import { index } from '@/routes/teams';
 
 export default function Restaurants({
     restaurants,
@@ -38,11 +39,19 @@ export default function Restaurants({
                     Dashboard access.
                 </p>
             )}
-            <AreaSignOut
-                area="dashboard"
-                session={dashboardSession}
-                revision={dashboardRevision}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+                <a
+                    href={index.url()}
+                    className="text-sm underline underline-offset-4"
+                >
+                    Account and teams
+                </a>
+                <AreaSignOut
+                    area="dashboard"
+                    session={dashboardSession}
+                    revision={dashboardRevision}
+                />
+            </div>
         </>
     );
 }

@@ -93,7 +93,7 @@ it('shows only current area choices without entering a remembered restaurant or 
     $this->north->update(['is_active' => false]);
     $choices = collect($this->get(route('teams.index'))->inertiaProps('teams'))->keyBy('id');
     expect($choices[$this->restaurant->id]['serviceBranches'])->toBe([]);
-    $this->get(route('dashboard', $other))->assertRedirectToRoute('dashboard-sign-in');
+    $this->get(route('dashboard', $other))->assertRedirectToRoute('dashboard-sign-in', ['restaurant' => $other->slug]);
 });
 
 it('lets an employee leave once with fresh MFA and notifies both parties without affecting another restaurant', function () {

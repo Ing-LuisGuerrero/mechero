@@ -15,6 +15,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 use Laravel\Passkeys\Support\WebAuthn;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -26,9 +28,31 @@ class AreaLoginController extends Controller
 
     public function __construct(Request $request)
     {
-        [$this->sessions, $this->cookies] = $request->routeIs('service-login.*')
+        [$this->sessions, $this->cookies] = $request->routeIs('service-login.*', 'service-sign-in')
             ? [app(PersonalServiceSessions::class), app(PersonalServiceCookies::class)]
             : [app(DashboardSessions::class), app(DashboardCookies::class)];
+    }
+
+    public function show(Request $request): InertiaResponse
+    {
+        // Keep the target in this tab. Never consume a shared intended URL or
+        // replay a management action after signing in.
+        $restaurant = $request->query('restaurant');
+        $branch = $request->query('branch');
+        $targeted = is_string($restaurant) && preg_match('/\A[\pL\pN_-]+\z/u', $restaurant);
+        if ($request->routeIs('dashboard-sign-in')) {
+            return Inertia::render('auth/dashboard-login', ['destination' => $targeted
+                ? route('dashboard', ['current_team' => $restaurant], false) : route('restaurants', absolute: false)]);
+        }
+
+        $destination = match (true) {
+            ! $targeted => route('service.index', absolute: false),
+            $branch === null => route('service.branches', [$restaurant], false),
+            is_string($branch) && ctype_digit($branch) => route('service.branch', [$restaurant, $branch], false),
+            default => route('service.index', absolute: false),
+        };
+
+        return Inertia::render('auth/service-login', ['destination' => $destination]);
     }
 
     public function bootstrap(Request $request): JsonResponse

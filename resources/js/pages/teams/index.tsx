@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { dashboard } from '@/routes';
 import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
-import { index as service } from '@/routes/service';
+import { branches } from '@/routes/service';
 import { departure, edit, index } from '@/routes/teams';
 import type { Team } from '@/types';
 
@@ -151,7 +151,7 @@ export default function TeamsIndex({
                                             size="sm"
                                             variant="outline"
                                         >
-                                            <a href={service.url()}>
+                                            <a href={branches.url(team.slug)}>
                                                 Service
                                                 <span className="sr-only">
                                                     : {team.name}

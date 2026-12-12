@@ -29,7 +29,9 @@ class EnsureDashboardAccess
                 return response()->json(['message' => 'Sign in to Dashboard again.'], 401);
             }
 
-            return $request->inertia() ? Inertia::location(route('dashboard-sign-in')) : to_route('dashboard-sign-in', status: 303);
+            $target = $request->routeIs('dashboard') ? ['restaurant' => $request->route('current_team')] : [];
+
+            return $request->inertia() ? Inertia::location(route('dashboard-sign-in', $target)) : to_route('dashboard-sign-in', $target, 303);
         }
         $request->attributes->set('dashboardSession', $this->cookies->sessionBinding($credential));
 
@@ -43,7 +45,11 @@ class EnsureDashboardAccess
             }
 
             // Check entry before Laravel binds a product or shares page data.
-            $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
+            $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->first();
+            if (! $restaurant && $request->routeIs('dashboard')) {
+                throw new AuthorizationException;
+            }
+            abort_if($restaurant === null, 404);
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note' => false,

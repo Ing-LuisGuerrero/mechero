@@ -22,7 +22,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 Route::inertia('/', 'welcome')->name('home');
 
 foreach (['dashboard', 'service'] as $area) {
-    Route::inertia("$area-login", "auth/$area-login")
+    Route::get("$area-login", [AreaLoginController::class, 'show'])
         ->withoutMiddleware(SetTeamUrlDefaults::class)->name("$area-sign-in");
 
     Route::prefix("$area-auth")->name("$area-login.")
@@ -45,6 +45,7 @@ foreach (['dashboard', 'service'] as $area) {
 
 Route::withoutMiddleware(SetTeamUrlDefaults::class)->group(function () {
     Route::get('service', PersonalServiceController::class)->name('service.index');
+    Route::get('service/restaurants/{restaurant}/branches', PersonalServiceController::class)->name('service.branches');
     Route::get('service/{restaurant}/branches/{branch}', PersonalServiceController::class)->whereNumber('branch')->name('service.branch');
 });
 

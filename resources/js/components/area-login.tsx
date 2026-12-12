@@ -19,8 +19,6 @@ import {
 } from '@/components/ui/input-otp';
 import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
-import { restaurants } from '@/routes';
-import { index } from '@/routes/service';
 
 type PendingLogin = { attempt_id: number; requires_mfa: boolean };
 type PasskeyChallenge = {
@@ -37,7 +35,13 @@ class LoginRequestError extends Error {
     }
 }
 
-export default function AreaLogin({ area }: { area: 'dashboard' | 'service' }) {
+export default function AreaLogin({
+    area,
+    destination,
+}: {
+    area: 'dashboard' | 'service';
+    destination: string;
+}) {
     async function request<T>(
         path: string,
         method: 'POST' | 'DELETE',
@@ -165,9 +169,7 @@ export default function AreaLogin({ area }: { area: 'dashboard' | 'service' }) {
         channel.close();
         if (alive.current) {
             setPending(null);
-            window.location.replace(
-                area === 'service' ? index.url() : restaurants.url(),
-            );
+            window.location.replace(destination);
         }
     }
 

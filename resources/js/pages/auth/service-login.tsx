@@ -1,7 +1,7 @@
 import AreaLogin from '@/components/area-login';
 
-export default function ServiceLogin() {
-    return <AreaLogin area="service" />;
+export default function ServiceLogin({ destination }: { destination: string }) {
+    return <AreaLogin area="service" destination={destination} />;
 }
 
 ServiceLogin.layout = {

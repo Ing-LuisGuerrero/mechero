@@ -1,11 +1,13 @@
 import { Head } from '@inertiajs/react';
 import { ChevronRight, MapPin } from 'lucide-react';
 import AreaSignOut from '@/components/area-sign-out';
-import { branch } from '@/routes/service';
+import { branch, index as allBranches } from '@/routes/service';
 import { index } from '@/routes/teams';
 
 export default function ServiceBranches({
     restaurants,
+    canSwitch,
+    unavailable,
     session,
     revision,
 }: {
@@ -14,12 +16,20 @@ export default function ServiceBranches({
         slug: string;
         branches: { id: number; name: string }[];
     }[];
+    canSwitch: boolean;
+    unavailable: boolean;
     session: string;
     revision: string;
 }) {
     return (
         <>
             <Head title="Choose a branch" />
+            {unavailable && restaurants.length > 0 && (
+                <p role="status" className="rounded-lg bg-muted p-4 text-sm">
+                    Service is unavailable at that location. Choose another
+                    branch below.
+                </p>
+            )}
             {restaurants.length ? (
                 restaurants.map(({ name, slug, branches }) => (
                     <section key={slug} className="space-y-2">
@@ -53,12 +63,21 @@ export default function ServiceBranches({
                 </p>
             )}
             <div className="flex flex-wrap items-center gap-3">
-                <a
-                    href={index.url()}
-                    className="text-sm underline underline-offset-4"
-                >
-                    Account and teams
-                </a>
+                {canSwitch ? (
+                    <a
+                        href={allBranches.url()}
+                        className="text-sm underline underline-offset-4"
+                    >
+                        All restaurants
+                    </a>
+                ) : (
+                    <a
+                        href={index.url()}
+                        className="text-sm underline underline-offset-4"
+                    >
+                        Account and teams
+                    </a>
+                )}
                 <AreaSignOut
                     area="service"
                     session={session}

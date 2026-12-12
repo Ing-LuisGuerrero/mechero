@@ -14,11 +14,15 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await page.goto('/login');
     await signIn(page, 'service@example.test');
     await page.getByRole('link', { name: /Service.*Casa Verde/ }).click();
-    await expect(page).toHaveURL(/\/service-login$/);
+    await expect(page).toHaveURL(/\/service-login\?restaurant=casa-verde$/);
     await signIn(page, 'service@example.test');
     await expect(
         page.getByRole('heading', { name: 'Choose a branch' }),
     ).toBeVisible();
+    const otherRestaurant = page.getByRole('heading', { name: 'Casa Roja' });
+    await expect(otherRestaurant).toHaveCount(0);
+    await page.getByText('All restaurants').click();
+    await expect(otherRestaurant).toBeVisible();
     await page.getByRole('link', { name: 'Mirador at Casa Verde' }).click();
     await expect(page.getByRole('heading', { name: 'Mirador' })).toBeVisible();
     const dashboard = await context.newPage();
@@ -39,6 +43,28 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await expect(
         page.getByRole('link', { name: /Service.*Casa Verde/ }),
     ).toBeVisible();
+});
+
+test('a direct branch survives sign-in even if another tab requests a different restaurant', async ({
+    page,
+    context,
+}) => {
+    await page.goto('/service');
+    await signIn(page, 'service@example.test');
+    const branch = await page
+        .getByRole('link', { name: 'Plaza at Casa Roja' })
+        .getAttribute('href');
+    await page.getByText('Sign out of Service').click();
+    await expect(page).toHaveURL(/\/service-login$/);
+    await page.goto(branch!);
+    const other = await context.newPage();
+    await other.goto('/service/restaurants/casa-verde/branches');
+    await signIn(page, 'service@example.test');
+    await expect(page.getByRole('heading', { name: 'Plaza' })).toBeVisible();
+    await page.goto('/casa-verde/dashboard');
+    await signIn(page, 'service@example.test');
+    await expect(page.getByText('Choose another restaurant')).toBeVisible();
+    await expect(page).toHaveURL(/\/casa-verde\/dashboard$/);
 });
 
 test('Service offers account navigation and sign-out when no branches are available', async ({
@@ -75,7 +101,10 @@ test('resuming Service after a branch closes returns to the remaining choices wi
         await page.evaluate(() =>
             document.dispatchEvent(new Event('visibilitychange')),
         );
-        await expect(page).toHaveURL(/\/service$/);
+        await expect(page).toHaveURL(/\/service\?unavailable=1$/);
+        await expect(
+            page.getByText(/Service is unavailable at that location/),
+        ).toBeVisible();
         await expect(
             page.getByRole('link', { name: 'Centro at Casa Verde' }),
         ).toBeVisible();

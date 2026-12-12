@@ -40,6 +40,8 @@ $location = app(CreateTeam::class)->handle($personal, 'Casa Verde');
 foreach (['Centro', 'Mirador'] as $name) {
     $location->branches()->create(['name' => $name, 'slug' => Str::slug($name), 'is_active' => true]);
 }
+$other = app(CreateTeam::class)->handle($personal, 'Casa Roja');
+$other->branches()->create(['name' => 'Plaza', 'slug' => 'plaza', 'is_active' => true]);
 
 $owner = User::factory()->create(['email' => 'directory@example.test', 'name' => 'Rosa López']);
 $restaurant = app(CreateTeam::class)->handle($owner, 'Casa Norte');

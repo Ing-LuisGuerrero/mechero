@@ -15,29 +15,39 @@ use Inertia\Response;
 
 class PersonalServiceController extends Controller
 {
-    public function __invoke(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ?string $restaurant = null, ?int $branch = null): Response|RedirectResponse
+    public function __invoke(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ?string $restaurant = null, ?string $branch = null): Response|RedirectResponse
     {
         $credential = $cookies->credential($request);
         if (! $credential || ! $request->user('personal_service')) {
-            return to_route('service-sign-in', status: 303);
+            return to_route('service-sign-in', compact('restaurant', 'branch'), 303);
         }
 
         try {
             $choices = $sessions->destinations($credential);
             $props = ['session' => $cookies->sessionBinding($credential), 'revision' => $sessions->destinationRevision($choices)];
-            if ($restaurant === null) {
-                return Inertia::render('auth/service-branches', [...$props, 'restaurants' => $choices]);
+            if ($branch === null) {
+                $selected = $restaurant === null ? null : collect($choices)->firstWhere('slug', '===', $restaurant);
+
+                return Inertia::render('auth/service-branches', [...$props,
+                    'restaurants' => $selected ? [$selected] : $choices,
+                    'canSwitch' => $selected !== null && count($choices) > 1,
+                    'unavailable' => ($restaurant !== null && ! $selected) || $request->boolean('unavailable'),
+                ]);
             }
 
+            if (! filter_var($branch, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+                return to_route('service.index', ['unavailable' => 1], 303);
+            }
             $team = Team::query()->where('slug', $restaurant)->first();
             $location = $team?->branches()->find($branch);
             if (! $team || ! $location) {
-                return to_route('service.index', status: 303);
+                return to_route('service.index', ['unavailable' => 1], 303);
             }
 
             return $sessions->withAccess($team, $location, $credential, fn (User $actor, Team $current, Branch $destination) => Inertia::render('auth/service-branch', [...$props, 'restaurant' => $current->name, 'branch' => $destination->name]));
         } catch (AuthorizationException) {
-            return to_route($restaurant === null ? 'service-sign-in' : 'service.index', status: 303);
+            return $branch === null ? to_route('service-sign-in', compact('restaurant'), 303)
+                : to_route('service.index', ['unavailable' => 1], 303);
         }
     }
 }
