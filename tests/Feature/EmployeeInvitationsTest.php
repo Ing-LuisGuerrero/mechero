@@ -8,6 +8,7 @@ use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
 use App\Enums\TeamRole;
 use App\Models\EmployeeInvitation;
+use App\Models\EmployeeReactivation;
 use App\Models\RoleSnapshot;
 use App\Models\User;
 use App\Services\DatabaseClock;
@@ -69,6 +70,115 @@ beforeEach(function () {
     $this->issue = fn () => $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->named->id, (string) Str::uuid());
     $this->review = fn (int $id) => $this->invitations->review($this->restaurant, $this->recipient, $id);
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
+});
+
+describe('reactivation', function () {
+    beforeEach(function () {
+        $this->member = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]);
+        $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->all);
+        $this->roles->assign($this->restaurant, $this->owner, $this->recipient, $this->personnel);
+        ($this->delegate)($this->recipient, [$this->all->id]);
+        $this->member->update(['status' => EmploymentStatus::Inactive]);
+        $this->manage = route('reactivation.edit', [$this->restaurant, $this->member->id]);
+        $this->dashboardAs($this->owner, $this->restaurant);
+        $this->change = function (string $action, ?array $roles = null) {
+            $page = $this->get($this->manage)->assertOk();
+
+            return $this->post($this->manage, ['action' => $action, 'revision' => $page->inertiaProps('revision'), 'attempt' => $page->inertiaProps('attempt')] + ($roles === null ? [] : ['roles' => $roles]));
+        };
+        $this->send = function () {
+            ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
+            $this->url = route('reactivation-response.show', EmployeeReactivation::sole()->id);
+
+            return $this->actingAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
+        };
+    });
+
+    it('restores only reviewed roles once and clears delegation even for returning administrators', function () {
+        $this->get($this->manage)->assertInertia(fn ($page) => $page->where('previous', [$this->all->id, $this->personnel->id])->where('pending', null));
+        $old = ($this->send)();
+        $deadline = $this->time->addDays(3);
+        $this->time = $this->time->addDays(2);
+        $this->dashboardAs($this->owner, $this->restaurant);
+        ($this->change)('resend')->assertSessionHasNoErrors();
+        ($this->change)('replace', [$this->personnel->id, $this->named->id])->assertSessionHasNoErrors();
+        expect(EmployeeReactivation::sole()->expires_at->equalTo($deadline))->toBeTrue();
+        $this->post($this->url, ['decision' => 'accept', 'revision' => $old])->assertSessionHasErrors('decision');
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Inactive);
+        $this->recipient->forceFill(['email' => 'changed@example.test', 'email_verified_at' => now()])->save();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $messages = Mail::mailer()->getSymfonyTransport()->messages();
+        expect($messages)->toHaveCount(2);
+        foreach ($messages as $sent) {
+            expect($sent->getOriginalMessage()->getTo()[0]->getAddress())->toBe('changed@example.test')
+                ->and($sent->getOriginalMessage()->getTextBody())->toContain($this->personnel->name, $deadline->format('Y-m-d H:i:s.u'));
+        }
+        $this->time = $deadline->subMicrosecond();
+        $data = ['decision' => 'accept', 'revision' => $this->get($this->url)->inertiaProps('revision')];
+        $this->post($this->url, $data)->assertSessionHasNoErrors();
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Active)
+            ->and($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toEqualCanonicalizing([$this->named->id, $this->personnel->id]);
+        $this->assertDatabaseMissing('role_delegations', ['membership_id' => $this->member->id]);
+        $this->roles->remove($this->restaurant, $this->owner, $this->recipient, $this->named);
+        $this->post($this->url, $data)->assertRedirect($this->url);
+        expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->personnel->id]);
+        $this->artisan('employees:deliver')->assertSuccessful();
+        expect($messages)->toHaveCount(3)->and($messages->last()->getOriginalMessage()->getTo()[0]->getAddress())->toBe($this->owner->email);
+    });
+
+    it('rejects empty, duplicate and foreign role selections and denies personnel administrators', function () {
+        $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+        $definition = new RoleDefinition($other->id, 'Other', Template::ServiceAccess, Scope::AllBranches, []);
+        $foreign = $this->roles->create($other, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        foreach ([[], [$this->all->id, $this->all->id], [$foreign->id]] as $ids) {
+            ($this->change)('send', $ids)->assertSessionHasErrors();
+        }
+        $admin = ($this->admin)(Permission::InviteEmployees, [$this->named->id]);
+        $this->dashboardAs($admin, $this->restaurant)->get($this->manage)->assertForbidden();
+        $this->post($this->manage)->assertForbidden();
+        $this->assertDatabaseCount('employee_reactivations', 0);
+    });
+
+    it('keeps a request bound to the verified employee and blocks closed scopes until corrected', function () {
+        $revision = ($this->send)();
+        $data = ['decision' => 'accept', 'revision' => $revision];
+        $this->actingAs($this->owner)->post($this->url, $data)->assertNotFound();
+        $this->recipient->forceFill(['email_verified_at' => null])->save();
+        $this->actingAs($this->recipient)->post($this->url, $data)->assertRedirect(route('verification.notice'));
+        $this->recipient->markEmailAsVerified();
+        DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]);
+        $this->post($this->url, $data)->assertSessionHasErrors('decision');
+        expect(EmployeeReactivation::sole()->status)->toBe('pending');
+        ($this->change)('replace', [$this->all->id])->assertSessionHasNoErrors();
+        $this->post($this->url, ['decision' => 'accept', 'revision' => $this->get($this->url)->inertiaProps('revision')])->assertSessionHasNoErrors();
+        expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->all->id]);
+    });
+
+    it('prevents stale acceptance after :dataset', function (string $reason, string $expected) {
+        $revision = ($this->send)();
+        if ($reason === 'termination') {
+            $url = route('termination.review', [$this->restaurant, $this->member->id]);
+            $this->post($url, $this->get($url)->inertiaProps('employee') + ['password' => 'password', 'confirmed' => true])->assertSessionHasNoErrors();
+        } elseif ($reason === 'expiry') {
+            $this->time = $this->time->addDays(3);
+        } elseif ($reason === 'decline') {
+            $this->post($this->url, ['decision' => 'decline', 'revision' => $revision])->assertSessionHasNoErrors();
+        } elseif ($reason === 'owner suspension') {
+            $owner = $this->permissions->activeEmployment($this->restaurant, $this->owner);
+            $owner->update(['status' => EmploymentStatus::Inactive]);
+            $owner->update(['status' => EmploymentStatus::Active]);
+        } else {
+            ($this->change)('cancel')->assertSessionHasNoErrors();
+        }
+        $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertRedirect($this->url);
+        $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', $expected)->missing('roles'));
+        expect($this->member->refresh()->status)->toBe($reason === 'termination' ? EmploymentStatus::Terminated : EmploymentStatus::Inactive);
+        if ($reason === 'expiry') {
+            $this->dashboardAs($this->owner, $this->restaurant);
+            ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
+            expect(EmployeeReactivation::where('status', 'pending')->sole()->expires_at->equalTo($this->time->addDays(3)))->toBeTrue();
+        }
+    })->with([['termination', 'cancelled'], ['expiry', 'expired'], ['decline', 'declined'], ['owner suspension', 'cancelled'], ['cancellation', 'cancelled']]);
 });
 
 it('emails the current offer and original deadline once per issuance or explicit resend', function () {

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Settings\EmploymentOfferController;
 use App\Http\Controllers\Settings\ProfileController;
+use App\Http\Controllers\Settings\ReactivationResponseController;
 use App\Http\Controllers\Settings\SecurityController;
 use App\Http\Controllers\Teams\TeamController;
 use App\Http\Controllers\Teams\TeamInvitationController;
@@ -35,6 +36,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('settings/offers/{offer}', [EmploymentOfferController::class, 'show'])->whereNumber('offer')->name('offers.show');
     Route::post('settings/offers/{offer}', [EmploymentOfferController::class, 'respond'])->whereNumber('offer')->name('offers.respond');
+    Route::get('settings/reactivations/{id}', [ReactivationResponseController::class, 'show'])->whereNumber('id')->name('reactivation-response.show');
+    Route::post('settings/reactivations/{id}', [ReactivationResponseController::class, 'respond'])->whereNumber('id')->name('reactivation-response.respond');
 
     Route::middleware(EnsureTeamMembership::class)->group(function () {
         Route::get('settings/teams/{team}', [TeamController::class, 'edit'])->name('teams.edit');

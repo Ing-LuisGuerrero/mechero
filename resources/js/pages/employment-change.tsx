@@ -14,6 +14,7 @@ type Employee = {
     name: string;
     status: 'active' | 'inactive';
     pending: number;
+    reactivation: boolean;
     attempt: string;
     revision: string;
 };
@@ -73,6 +74,9 @@ export default function EmploymentChange({
                         ? 'No pending invitations will be cancelled.'
                         : `${employee.pending} pending ${employee.pending === 1 ? 'invitation' : 'invitations'} authorized by this employee will be cancelled.`}
                 </p>
+                {employee.reactivation && (
+                    <p>The pending reactivation request will be cancelled.</p>
+                )}
                 <p>
                     We’ll queue an email for the employee. It won’t include your
                     note.

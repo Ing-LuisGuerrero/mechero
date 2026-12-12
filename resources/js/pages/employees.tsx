@@ -5,6 +5,7 @@ import { edit as assignments } from '@/routes/assignments';
 import { review } from '@/routes/deactivation';
 import { edit } from '@/routes/delegation';
 import { index as invitations } from '@/routes/employee-invitations';
+import { edit as reactivate } from '@/routes/reactivation';
 import { review as terminate } from '@/routes/termination';
 
 type Employee = {
@@ -110,6 +111,19 @@ export default function Employees({
                                 ownerMembership !== employee.membership_id &&
                                 employee.status !== 'terminated' && (
                                     <div className="flex basis-full flex-wrap gap-x-4 gap-y-2 text-sm font-medium text-destructive">
+                                        {employee.status === 'inactive' &&
+                                            !dashboard?.readOnly && (
+                                                <Link
+                                                    className="text-foreground underline underline-offset-4"
+                                                    aria-label={`Reactivation for ${employee.name}, employee #${employee.membership_id}`}
+                                                    href={reactivate([
+                                                        currentTeam!.slug,
+                                                        employee.membership_id,
+                                                    ])}
+                                                >
+                                                    Reactivation
+                                                </Link>
+                                            )}
                                         {employee.status === 'active' && (
                                             <Link
                                                 className="underline underline-offset-4"

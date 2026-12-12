@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\EmployeeInvitation;
+use App\Models\EmployeeReactivation;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DatabaseClock;
@@ -28,9 +29,11 @@ class DeliverEmployeeNotices extends Command
     {
         $now = $clock->now()->format('Y-m-d H:i:s.u');
         $due = DB::table('employee_invitation_notices')->where('deliver_at', '<=', $now)
-            ->select('id', 'created_at', 'deliver_at', 'attempts', 'event', 'invitation_id as target_id')
+            ->selectRaw("id, created_at, deliver_at, attempts, event, invitation_id as target_id, 'employee_invitation_notices' as source")
+            ->unionAll(DB::table('reactivation_notices')->where('deliver_at', '<=', $now)
+                ->selectRaw("id, created_at, deliver_at, attempts, event, reactivation_id as target_id, 'reactivation_notices' as source"))
             ->unionAll(DB::table('employment_changes')->where('deliver_at', '<=', $now)
-                ->select('id', 'created_at', 'deliver_at', 'attempts', 'event', 'membership_id as target_id'))
+                ->selectRaw("id, created_at, deliver_at, attempts, event, membership_id as target_id, 'employment_changes' as source"))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
         if ($due->isEmpty()) {
             return self::SUCCESS;
@@ -55,17 +58,19 @@ class DeliverEmployeeNotices extends Command
                 1 => $now->addHour(),
                 default => null,
             };
-            $employmentChange = in_array($notice->event, ['deactivated', 'terminated'], true);
-            $row = DB::table($employmentChange ? 'employment_changes' : 'employee_invitation_notices')->where('id', $notice->id);
+            $row = DB::table($notice->source)->where('id', $notice->id);
             if (! (clone $row)->where('deliver_at', $notice->deliver_at)->where('attempts', $notice->attempts)
                 ->update(['attempts' => $notice->attempts + 1, 'deliver_at' => $retry?->format('Y-m-d H:i:s.u')])) {
                 continue;
             }
 
             $mail = CarbonImmutable::parse($notice->created_at, 'UTC')->gt($now->subDays(30))
-                ? DB::transaction(fn () => $employmentChange
-                    ? $this->employmentMessage($notice->target_id, $notice->event)
-                    : $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions)) : null;
+                ? DB::transaction(fn () => match ($notice->source) {
+                    'employment_changes' => $this->employmentMessage($notice->target_id, $notice->event),
+                    'reactivation_notices' => $this->reactivationMessage($notice->target_id, $notice->event, $permissions, $clock),
+                    'employee_invitation_notices' => $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions),
+                    default => throw new \LogicException('Unknown employee notice source.'),
+                }) : null;
             if ($mail !== null) {
                 try {
                     $sent = Mail::raw($mail['body'], fn (Message $message) => $message->to($mail['to'])->subject($mail['subject']));
@@ -89,6 +94,34 @@ class DeliverEmployeeNotices extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /** @return array{to: string, subject: string, body: string}|null */
+    private function reactivationMessage(int $id, string $event, EffectivePermissions $permissions, DatabaseClock $clock): ?array
+    {
+        $restaurant = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')
+            ->where('id', EmployeeReactivation::query()->select('restaurant_id')->whereKey($id))->sharedLock()->first();
+        if (! $restaurant) {
+            return null;
+        }
+        $offer = EmployeeReactivation::query()->findOrFail($id);
+        $employee = User::query()->findOrFail($offer->employee_id);
+        if (in_array($event, ['send', 'resend'], true)) {
+            if (! $employee->hasVerifiedEmail() || $offer->currentStatus($restaurant, $clock->now()) !== 'pending'
+                || ! ($roles = $offer->selectableRoles($restaurant, $permissions))) {
+                return null;
+            }
+            $names = implode(', ', array_map(fn ($role) => "{$role->name} #{$role->id}", $roles));
+
+            return ['to' => $employee->email, 'subject' => 'Your Mechero reactivation request',
+                'body' => "Restaurant: {$restaurant->name}\nProposed roles: {$names}\nExpires: ".$offer->expires_at->utc()->format('Y-m-d H:i:s.u')." UTC\n\nSign in to your personal account to review the full request. Opening this link does not restore access.\n".route('reactivation-response.show', $id)];
+        }
+        $owner = User::query()->find($restaurant->owner_id);
+        if (! $owner?->hasVerifiedEmail() || ! $permissions->activeEmployment($restaurant, $owner) || $offer->status !== $event) {
+            return null;
+        }
+
+        return ['to' => $owner->email, 'subject' => 'Mechero reactivation response', 'body' => "{$employee->name} {$event} the reactivation request."];
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

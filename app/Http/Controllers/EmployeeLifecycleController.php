@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\EmploymentStatus;
 use App\Models\EmployeeInvitation;
+use App\Models\EmployeeReactivation;
 use App\Models\Membership;
 use App\Models\Team;
 use App\Services\AccountSecondFactor;
@@ -68,7 +69,7 @@ class EmployeeLifecycleController extends Controller
         }
         $preview = $this->preview($current_team, $target, $request->attributes->get('dashboard')['binding'], $data['attempt'], $terminate);
         if (! $this->eligible($target, $terminate) || ! hash_equals($preview['revision'], $data['revision'])) {
-            return $redirect->withErrors(['employment' => 'The employee or pending invitations changed. Review the employee again.']);
+            return $redirect->withErrors(['employment' => 'The employee or pending requests changed. Review the employee again.']);
         }
 
         if ($terminate) {
@@ -122,16 +123,19 @@ class EmployeeLifecycleController extends Controller
         return $target;
     }
 
-    /** @return array{membership: int, name: string, status: string, pending: int, attempt: string, revision: string} */
+    /** @return array{membership: int, name: string, status: string, pending: int, reactivation: bool, attempt: string, revision: string} */
     private function preview(Team $restaurant, Membership $target, string $binding, string $attempt, bool $terminate): array
     {
         $offers = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->where('authorizer_id', $target->user_id)
             ->where('status', 'pending')->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))
             ->orderBy('id')->pluck('revision', 'id');
+        $reactivation = $terminate ? EmployeeReactivation::query()->where('membership_id', $target->id)->where('status', 'pending')
+            ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))->first(['id', 'revision']) : null;
         $state = [$terminate ? 'terminate' : 'deactivate', $binding, $attempt, $restaurant->id, $restaurant->name, $restaurant->owner_id,
-            $target->id, $target->user_id, $target->user->name, $target->status, $target->dashboard_entry_version, $offers];
+            $target->id, $target->user_id, $target->user->name, $target->status, $target->dashboard_entry_version, $offers, $reactivation];
 
         return ['membership' => $target->id, 'name' => $target->user->name, 'status' => $target->status->value, 'pending' => $offers->count(),
+            'reactivation' => $reactivation !== null,
             'attempt' => $attempt, 'revision' => hash_hmac('sha256', json_encode($state, JSON_THROW_ON_ERROR), config('app.key'))];
     }
 }

@@ -44,7 +44,8 @@ class EnsureDashboardAccess
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
-                'deactivation.store', 'termination.store',
+                'reactivation.edit' => false,
+                'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
                 'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
@@ -59,7 +60,7 @@ class EnsureDashboardAccess
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*'))
+                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))
                     || (! $roles && $request->routeIs('roles', 'assignments.*'))) {

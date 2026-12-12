@@ -8,6 +8,7 @@ use App\Http\Controllers\EmployeeInvitationController;
 use App\Http\Controllers\EmployeeLifecycleController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
+use App\Http\Controllers\ReactivationController;
 use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\Teams\TeamInvitationController;
@@ -58,6 +59,10 @@ Route::prefix('{current_team}')
         Route::prefix('employees/{membership}/terminate')->whereNumber('membership')->name('termination.')->controller(EmployeeLifecycleController::class)->group(function () {
             Route::get('/', 'review')->name('review');
             Route::post('/', 'store')->name('store');
+        });
+        Route::prefix('employees/{membership}/reactivate')->whereNumber('membership')->name('reactivation.')->controller(ReactivationController::class)->group(function () {
+            Route::get('/', 'edit')->name('edit');
+            Route::post('/', 'update')->name('update');
         });
         Route::prefix('employees/invitations')->name('employee-invitations.')->controller(EmployeeInvitationController::class)->group(function () {
             Route::get('/', 'index')->name('index');

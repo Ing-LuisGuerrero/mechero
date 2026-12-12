@@ -7,6 +7,7 @@ import PendingInvitationsModal from '@/components/pending-invitations-modal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { show } from '@/routes/offers';
+import { show as review } from '@/routes/reactivation-response';
 import { edit, index } from '@/routes/teams';
 import type { DashboardInvitation, Team } from '@/types';
 
@@ -14,7 +15,9 @@ export default function TeamsIndex({
     teams,
     pendingInvitations,
     employmentOffers,
+    reactivations,
 }: {
+    reactivations: { id: number; name: string }[];
     employmentOffers: { id: number; name: string }[];
     teams: Team[];
     pendingInvitations: DashboardInvitation[];
@@ -31,6 +34,27 @@ export default function TeamsIndex({
                 open={showInvitations && pendingInvitations.length > 0}
                 onOpenChange={setShowInvitations}
             />
+            {reactivations.length > 0 && (
+                <section className="space-y-3 rounded-xl border bg-card p-5 sm:p-6">
+                    <h2 className="text-lg font-semibold">
+                        Reactivation requests
+                    </h2>
+                    {reactivations.map(({ id, name }) => (
+                        <div
+                            key={id}
+                            className="flex flex-wrap items-center justify-between gap-3 border-t pt-3"
+                        >
+                            <span className="wrap-anywhere">{name}</span>
+                            <Button asChild size="sm">
+                                <Link href={review(id)}>
+                                    Review reactivation
+                                    <span className="sr-only"> at {name}</span>
+                                </Link>
+                            </Button>
+                        </div>
+                    ))}
+                </section>
+            )}
             {employmentOffers.length > 0 && (
                 <section className="space-y-3 rounded-xl border bg-card p-5 sm:p-6">
                     <h2 className="text-lg font-semibold">

@@ -57,8 +57,10 @@ class Team extends Model
         static::updated(function (Team $team) {
             if ($team->wasChanged('withdrawn_at') && $team->withdrawn_at !== null) {
                 EmployeeInvitation::cancelPending($team->id);
+                EmployeeReactivation::cancelPending($team->id);
             } elseif ($team->wasChanged('owner_id')) {
                 EmployeeInvitation::cancelPending($team->id, $team->getOriginal('owner_id'));
+                EmployeeReactivation::cancelPending($team->id);
             }
         });
     }

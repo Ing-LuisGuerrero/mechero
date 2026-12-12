@@ -43,6 +43,7 @@ class Membership extends Pivot
         static::updated(function (Membership $membership) {
             if ($membership->wasChanged('status') && $membership->status !== EmploymentStatus::Active) {
                 EmployeeInvitation::cancelPending($membership->team_id, $membership->user_id);
+                EmployeeReactivation::cancelPending($membership->team_id, $membership);
             }
         });
     }

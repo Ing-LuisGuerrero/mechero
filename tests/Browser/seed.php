@@ -47,6 +47,8 @@ $cafe = app(CreateTeam::class)->handle($owner, 'Café Sur');
 $definition = new RoleDefinition($cafe->id, 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []);
 $role = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
 app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->id, (string) Str::uuid());
+$returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
+$cafe->members()->attach($returning, ['role' => TeamRole::Member, 'status' => 'inactive']);
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination'] as $name) {
     $user = User::factory()->create([

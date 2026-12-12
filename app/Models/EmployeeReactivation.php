@@ -1,0 +1,81 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\EmploymentStatus;
+use App\Services\DatabaseClock;
+use App\Services\EffectivePermissions;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * @property int $id
+ * @property int $restaurant_id
+ * @property int $membership_id
+ * @property int $owner_id
+ * @property int $employee_id
+ * @property list<int> $previous_roles
+ * @property list<int> $role_ids
+ * @property int $revision
+ * @property string $status
+ * @property CarbonImmutable $expires_at
+ */
+class EmployeeReactivation extends Model
+{
+    protected $dateFormat = 'Y-m-d H:i:s.u';
+
+    protected $attributes = ['revision' => 1, 'status' => 'pending'];
+
+    protected function casts(): array
+    {
+        return ['previous_roles' => 'array', 'role_ids' => 'array', 'expires_at' => 'immutable_datetime'];
+    }
+
+    public static function cancelPending(int $restaurant, ?Membership $member = null): void
+    {
+        $query = self::query()->where('restaurant_id', $restaurant)->where('status', 'pending');
+        if ($member) {
+            $query->where(fn ($q) => $q->where('membership_id', $member->id)->orWhere('owner_id', $member->user_id));
+        }
+        $query->where('expires_at', '>', app(DatabaseClock::class)->now()->format('Y-m-d H:i:s.u'))->update(['status' => 'cancelled']);
+    }
+
+    public function currentStatus(Team $restaurant, CarbonImmutable $now): string
+    {
+        if ($this->status !== 'pending') {
+            return $this->status;
+        }
+        if ($now->gte($this->expires_at)) {
+            return 'expired';
+        }
+        if ($restaurant->id !== $this->restaurant_id || $restaurant->withdrawn_at || $restaurant->owner_id !== $this->owner_id
+            || $restaurant->owner_id === $this->employee_id
+            || ! $restaurant->memberships()->where('user_id', $this->owner_id)->where('status', EmploymentStatus::Active)->exists()
+            || ! $restaurant->memberships()->whereKey($this->membership_id)->where('user_id', $this->employee_id)->where('status', EmploymentStatus::Inactive)->exists()) {
+            return 'cancelled';
+        }
+
+        return 'pending';
+    }
+
+    /** @return list<RoleSnapshot>|null */
+    public function selectableRoles(Team $restaurant, EffectivePermissions $permissions): ?array
+    {
+        $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereKey($this->role_ids)->orderBy('id')->get();
+        if ($roles->isEmpty() || $roles->modelKeys() !== $this->role_ids || ! $roles->every(fn ($role) => $permissions->branchesAreSelectable($restaurant, $role->grants))) {
+            return null;
+        }
+
+        return array_values($roles->all());
+    }
+
+    public function notice(string $event, string $attempt, CarbonImmutable $now): void
+    {
+        $stamp = $now->format('Y-m-d H:i:s.u');
+        $notice = ['reactivation_id' => $this->id, 'attempt' => $attempt, 'event' => $event];
+        if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])) {
+            abort_unless(DB::table('reactivation_notices')->where($notice)->exists(), 409);
+        }
+    }
+}

@@ -645,6 +645,45 @@ test('the selector hides at the server deadline and reopening requires fresh sig
     await expect(page).toHaveURL(/\/dashboard-login$/);
 });
 
+test('an inactive employee returns only after reviewing the owner’s selected roles in account settings', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Café Sur' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await page
+        .getByRole('link', { name: /Reactivation for Inés Mora/ })
+        .click();
+    const review = page.getByRole('button', { name: 'Review roles' });
+    await expect(review).toBeDisabled();
+    await page.getByRole('checkbox', { name: /Floor team/ }).check();
+    await review.click();
+    await expect(
+        page.getByText(/Includes current and future branches/),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Send request' }).click();
+    await expect(
+        page.getByText('Pending request', { exact: true }),
+    ).toBeVisible();
+    await page.goto('/login');
+    await page.getByLabel('Email address').fill('returning@example.test');
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    await page
+        .getByRole('link', { name: 'Review reactivation at Café Sur' })
+        .click();
+    await expect(page.getByText(/Requested by Rosa López/)).toBeVisible();
+    await expect(
+        page.getByText('Dashboard: No access · Service: Included'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Accept reactivation' }).click();
+    await expect(page.getByText('Reactivation accepted')).toBeVisible();
+    await page.getByText('Back to teams').click();
+    await expect(
+        page.locator('[data-test="team-row"]').filter({ hasText: 'Café Sur' }),
+    ).toBeVisible();
+});
+
 test('a recipient reviews the full offer before explicitly accepting in account settings', async ({
     page,
 }) => {

@@ -49,6 +49,10 @@ class TeamController extends Controller
             ]);
 
         return Inertia::render('teams/index', [
+            'reactivations' => Team::query()->join('employee_reactivations as requests', 'requests.restaurant_id', '=', 'teams.id')
+                ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')->where('requests.employee_id', $user->id)
+                ->where('requests.status', 'pending')->where('requests.expires_at', '>', $clock->now()->format('Y-m-d H:i:s.u'))
+                ->orderBy('requests.expires_at')->get(['requests.id', 'teams.name']),
             'employmentOffers' => Team::query()
                 ->join('employee_invitations as offers', 'offers.restaurant_id', '=', 'teams.id')
                 ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')

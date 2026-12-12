@@ -130,7 +130,13 @@ Only the active owner can deactivate an active employee or terminate an active o
 
 Deactivation requires no extra credentials. Termination checks the current password and configured second factor in the same transaction as the change. It never grants reusable confirmation. At five minutes after verification the transaction must roll back, including any recovery code replacement. A terminated employee must accept a new invitation to return.
 
-Both actions retain historical assignments, clear delegation and increment the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome. Reactivation, voluntary departure and Service/PIN enforcement remain separate work. When those workflows exist, termination must also cancel pending reactivation and invalidate the restaurant PIN.
+Both actions retain historical assignments, clear delegation and increment the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. Termination also cancels a pending reactivation and requires a new review if that request changed. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome. Voluntary departure and Service/PIN enforcement remain separate work.
+
+## Reactivation requires both owner review and employee acceptance
+
+Dashboard → Employees → Reactivation shows historical roles separately from an empty selection. Only the active owner can propose a complete set for an inactive employee. One request can be pending per employment. Replacing roles invalidates the employee’s previous review. Neither replacement nor explicit resend extends the original three-day deadline. Cancellation, decline, loss of owner authority, restaurant withdrawal or expiry restores no access.
+
+Settings → Teams lets the employee review the request without Dashboard access. It follows the same account through verified email changes. Acceptance rechecks the account, employment, owner, deadline and every proposed scope under the restaurant lock. It replaces assignments with exactly the reviewed snapshots, clears delegation and requires fresh area entry. The request retains previous role references. Replaying a response cannot restore a subsequently removed role.
 
 ## Employee email runs after commit
 
