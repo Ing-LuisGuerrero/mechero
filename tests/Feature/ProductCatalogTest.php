@@ -130,6 +130,52 @@ it('allows authorized catalog reads but blocks business-configuration writes aft
     $this->assertDatabaseCount('categories', 0);
 });
 
+it('shows the requested branch without menu data when :dataset', function (string $state, string $message) {
+    $restaurant = app(CreateTeam::class)->handle(User::factory()->create(), 'Casa Verde');
+    $branch = $restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $restaurant->branches()->create(['name' => 'Not ready', 'slug' => 'other']);
+    $restaurant->branches()->create(['name' => 'Former site', 'slug' => 'former', 'is_active' => true])->forceFill(['permanently_closed_at' => now()])->save();
+    $other = Team::factory()->create();
+    $other->branches()->create(['name' => 'Elsewhere', 'slug' => 'north', 'is_active' => true]);
+    $category = $restaurant->categories()->create(['name' => 'Drinks']);
+    $product = $restaurant->products()->create(['name' => 'Coffee', 'price' => '2.50', 'category_id' => $category->id]);
+    $product->publish($product->draftRevision());
+    $url = route('menu.show', [$restaurant, 'north']);
+    $this->get($url)->assertOk()->assertSee('Coffee')->assertSee('$2.50');
+
+    if ($state === 'pending' || $state === 'suspended') {
+        $branch->update(['is_active' => false]);
+    }
+    if ($state === 'suspended') {
+        $branch->forceFill(['suspended_at' => now()])->save();
+    }
+    if (in_array($state, ['closed', 'withdrawn-closed'])) {
+        $branch->forceFill(['permanently_closed_at' => now()])->save();
+    }
+    if (str_starts_with($state, 'withdrawn')) {
+        $restaurant->update(['withdrawn_at' => now()]);
+    }
+
+    $response = $this->get($url)->assertOk()->assertSee('Casa Verde')->assertSee('North')->assertSee($message)
+        ->assertDontSee('Coffee')->assertDontSee('$2.50')->assertDontSee('Drinks')->assertDontSee('Not ready')
+        ->assertDontSee('Former site')->assertDontSee('Elsewhere')->assertDontSee($restaurant->owner->email);
+    if ($state === 'closed') {
+        $response->assertSee('South')->assertSee(route('menu.show', [$restaurant, 'south']));
+        $restaurant->branches()->where('slug', 'south')->update(['is_active' => false]);
+        $this->get($url)->assertSee($message)->assertDontSee('Other branches');
+    } else {
+        $response->assertDontSee('South');
+    }
+    $this->get(route('menu.show', [$other, 'north']))->assertSee('Elsewhere')->assertSee('No products');
+})->with([
+    'setup is pending' => ['pending', 'The menu for this branch is not available yet.'],
+    'the branch is suspended' => ['suspended', 'This branch is temporarily out of service.'],
+    'the branch permanently closed' => ['closed', 'This branch has permanently closed.'],
+    'an active restaurant branch loses its public menu on withdrawal' => ['withdrawn', 'This restaurant is unavailable.'],
+    'withdrawal overrides the closed branch picker' => ['withdrawn-closed', 'This restaurant is unavailable.'],
+]);
+
 test('both branch menus change only on explicit publication', function () {
     $user = User::factory()->make();
     $user->save();
@@ -170,7 +216,7 @@ test('both branch menus change only on explicit publication', function () {
     $this->get($url)->assertInertia(fn (Assert $page) => $page->where('product.price', '0.00'));
     $this->post("$url/publish", $previousReview)->assertSessionHasErrors('publication');
     foreach ($menus as $menu) {
-        $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', '$25.50'])->assertDontSee('Taco sampler')->assertDontSee('Specials');
+        $this->get($menu)->assertSeeInOrder(['Specials', 'No products in this category.', 'Tacos', 'Street taco', '$25.50'])->assertDontSee('Taco sampler');
     }
     $this->post("$url/publish", $review())->assertSessionHasNoErrors();
     expect($status())->toBe('Published');
@@ -180,7 +226,7 @@ test('both branch menus change only on explicit publication', function () {
     $this->delete("$url/publication")->assertRedirect();
     expect($status())->toBe('Unpublished');
     foreach ($menus as $menu) {
-        $this->get($menu)->assertDontSee('Taco sampler');
+        $this->get($menu)->assertDontSee('Taco sampler')->assertSeeInOrder(['No products are available', 'Specials', 'Tacos']);
     }
     $this->post("$url/publish", $review())->assertSessionHasNoErrors();
     auth()->logout();
@@ -206,10 +252,15 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
     $draft[$field] = $field === 'name' ? $newLabel : $restaurant->categories()->create(['name' => $newLabel])->id;
     $this->put($url, $draft)->assertSessionHasNoErrors();
     $this->post("$url/publish", $review)->assertSessionHasErrors('publication');
-    $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', '$25.50'])->assertDontSee($newLabel);
+    $menuBefore = $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', '$25.50']);
+    if ($field === 'name') {
+        $menuBefore->assertDontSee($newLabel);
+    } else {
+        $menuBefore->assertSeeInOrder(['Specials', 'No products in this category.', 'Tacos']);
+    }
 
     $this->post("$url/publish", ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')])->assertSessionHasNoErrors();
-    $this->get($menu)->assertSee($newLabel)->assertSee('$25.50');
+    $this->get($menu)->assertSeeInOrder([$newLabel, '$25.50']);
 })->with(['name' => 'name', 'category' => 'category_id']);
 
 test('description edits and removals reach both branch menus only after publishing the reviewed draft', function () {
@@ -260,7 +311,7 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
     $own->branches()->create(['name' => 'Inactive', 'slug' => 'inactive']);
 
     $this->get("/$own->slug/menu/other")->assertNotFound();
-    $this->get("/$own->slug/menu/inactive")->assertNotFound();
+    $this->get("/$own->slug/menu/inactive")->assertOk()->assertSee('not available yet')->assertDontSee('Other product');
     config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
     $this->get("/$own->slug/products")->assertRedirect(route('dashboard-sign-in'));
     $this->dashboardAs($user, $own)->get("/$other->slug/products")->assertForbidden();
