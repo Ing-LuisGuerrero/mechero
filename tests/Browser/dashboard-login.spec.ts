@@ -192,6 +192,44 @@ test('an owner can cancel or confirm deactivation and retain historical roles', 
     await expect(page.getByText('Private scheduling note')).toHaveCount(0);
 });
 
+test('an owner must confirm termination with fresh credentials even after Dashboard MFA', async ({
+    page,
+}) => {
+    await password(page, 'termination@example.test');
+    await page.getByRole('button', { name: 'Use a recovery code' }).click();
+    await page.getByLabel('Recovery code').fill('browser-recovery-code');
+    await page
+        .getByRole('button', { name: 'Verify code', exact: true })
+        .click();
+    await page.getByRole('link', { name: 'Café Luna' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    const terminate = page.getByRole('link', {
+        name: /Terminate employment for Sofia Díaz/,
+    });
+    await terminate.click();
+    await expect(page.getByText('Active → Terminated')).toBeVisible();
+    const submit = page.getByRole('button', {
+        name: 'Terminate employment',
+        exact: true,
+    });
+    await page.getByLabel('Your account password').fill('password');
+    await page.getByRole('button', { name: 'Use a recovery code' }).click();
+    await page.getByLabel('Recovery code').fill('browser-recovery-code');
+    await submit.click();
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await expect(page.getByLabel('Your account password')).toHaveValue('');
+    await page
+        .getByRole('button', { name: 'Use an authenticator code' })
+        .click();
+    await page.getByLabel('Your account password').fill('password');
+    await page.getByLabel('Authenticator code').fill(authenticatorCode());
+    await submit.click();
+    await expect(
+        page.getByRole('listitem').filter({ hasText: 'Sofia Díaz' }),
+    ).toContainText('terminated');
+    await expect(terminate).toHaveCount(0);
+});
+
 test('an owner reviews an edited role and retries a lost confirmation without creating another copy', async ({
     page,
 }) => {
@@ -450,12 +488,8 @@ test('an uncertain completion is never automatically replayed', async ({
     ).toHaveCount(0);
 });
 
-test('the browser completes configured TOTP after fresh password proof', async ({
-    page,
-}) => {
-    await password(page, 'totp@example.test');
-    await expect(page.getByLabel('Authenticator code')).toBeVisible();
-    const code = execFileSync(
+function authenticatorCode() {
+    return execFileSync(
         'php',
         [
             '-r',
@@ -463,7 +497,14 @@ test('the browser completes configured TOTP after fresh password proof', async (
         ],
         { encoding: 'utf8' },
     );
-    await page.getByLabel('Authenticator code').fill(code);
+}
+
+test('the browser completes configured TOTP after fresh password proof', async ({
+    page,
+}) => {
+    await password(page, 'totp@example.test');
+    await expect(page.getByLabel('Authenticator code')).toBeVisible();
+    await page.getByLabel('Authenticator code').fill(authenticatorCode());
     await page
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();

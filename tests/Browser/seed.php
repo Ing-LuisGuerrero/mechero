@@ -48,13 +48,17 @@ $definition = new RoleDefinition($cafe->id, 'Floor team', RoleTemplate::ServiceA
 $role = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
 app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->id, (string) Str::uuid());
 
-foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey'] as $name) {
+foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination'] as $name) {
     $user = User::factory()->create([
         'email' => $name.'@example.test',
         'two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'),
         'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['browser-recovery-code'])),
     ]);
+    if ($name === 'termination') {
+        $shop = app(CreateTeam::class)->handle($user, 'Café Luna');
+        $shop->members()->attach(User::factory()->create(['name' => 'Sofia Díaz']), ['role' => TeamRole::Member]);
+    }
     if ($name === 'passkey') {
         $authenticator = new PasskeyAuthenticator($user);
         file_put_contents(dirname(getenv('MECHERO_BROWSER_DATABASE')).'/passkey.json', json_encode(

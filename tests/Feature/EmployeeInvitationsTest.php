@@ -321,27 +321,28 @@ it('requires the exact currently verified account without consuming a mismatched
     $this->assertDatabaseHas('employee_invitation_notices', ['event' => 'accepted', 'recipient_id' => $this->owner->id]);
 });
 
-it('requires a fresh deactivation review when another authorizer replaces a pending offer', function () {
+it('requires a fresh :dataset review when another authorizer replaces a pending offer', function (string $action, EmploymentStatus $status) {
     $issuer = ($this->admin)(Permission::InviteEmployees, [$this->named->id]);
     $issue = fn ($email) => $this->invitations->issue($this->restaurant, $issuer, $email, $this->named->id, (string) Str::uuid());
     $original = $issue($this->recipient->email);
     $replaced = $issue('other@example.test');
     $membership = $this->permissions->activeEmployment($this->restaurant, $issuer);
-    $url = route('deactivation.review', [$this->restaurant, $membership->id]);
+    $url = route($action.'.review', [$this->restaurant, $membership->id]);
+    $confirmation = ['confirmed' => true, 'password' => 'password'];
     $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('employee');
     expect($review['pending'])->toBe(2);
     $this->invitations->replaceRole($this->restaurant, $this->owner, $replaced, 1, $this->all->id);
-    $this->post($url, $review + ['confirmed' => true])->assertSessionHasErrors('deactivation');
+    $this->post($url, $review + $confirmation)->assertSessionHasErrors('employment');
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Active);
     $review = $this->get($url)->inertiaProps('employee');
     expect($review['pending'])->toBe(1);
     $this->invitations->resend($this->restaurant, $this->owner, $original, 1, (string) Str::uuid());
-    $this->post($url, $review + ['confirmed' => true])->assertRedirect(route('employees', $this->restaurant));
-    expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
+    $this->post($url, $review + $confirmation)->assertRedirect(route('employees', $this->restaurant));
+    expect($membership->refresh()->status)->toBe($status)
         ->and(EmployeeInvitation::find($original)->status)->toBe('cancelled')
         ->and(EmployeeInvitation::find($replaced)->status)->toBe('pending');
     $this->assertDatabaseMissing('role_delegations', ['membership_id' => $membership->id]);
-});
+})->with([['deactivation', EmploymentStatus::Inactive], ['termination', EmploymentStatus::Terminated]]);
 
 it('transfers authority on replacement but never on resend and cancels only the affected offers', function () {
     $issuer = ($this->admin)(Permission::InviteEmployees, [$this->named->id, $this->personnel->id]);

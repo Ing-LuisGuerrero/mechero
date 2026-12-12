@@ -231,11 +231,12 @@ class DashboardSessions
      * @param  Closure(User, Team): T  $operation
      * @return T
      */
-    public function withAccess(Team $restaurant, #[SensitiveParameter] string $credential, bool $writesRestaurant, Closure $operation): mixed
+    public function withAccess(Team $restaurant, #[SensitiveParameter] string $credential, bool $writesRestaurant, Closure $operation, bool $writesAccount = false): mixed
     {
-        return DB::transaction(function () use ($restaurant, $credential, $writesRestaurant, $operation) {
+        return DB::transaction(function () use ($restaurant, $credential, $writesRestaurant, $operation, $writesAccount) {
             $session = $this->findSession($credential);
-            $user = User::query()->sharedLock()->findOrFail($session->user_id);
+            // A confirmation can consume a recovery code. Never upgrade a shared lock after locking the restaurant.
+            $user = User::query()->lock($writesAccount)->findOrFail($session->user_id);
             $query = Team::query()->where('is_personal', false);
             $writesRestaurant ? $query->lockForUpdate() : $query->sharedLock();
             $current = $query->find($restaurant->id);

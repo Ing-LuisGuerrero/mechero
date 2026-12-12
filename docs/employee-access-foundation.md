@@ -124,15 +124,17 @@ Dashboard → Invitations separates the creation form from invitation history. I
 
 Settings → Teams lists pending employee invitations for the verified personal account separately from legacy team invitations. Opening an invitation reviews the role without joining. Accept and decline submit the reviewed revision; a changed role requires a fresh decision. Acceptance does not switch teams or sign in to Dashboard or Service.
 
-## Owners can deactivate active employees
+## Owners can deactivate or terminate employment
 
-The Dashboard owner reviews the restaurant, employee, resulting state and number of pending invitations the employee currently authorizes. Confirmation is bound to the Dashboard session, restaurant, owner, employee, employment version and reviewed invitation set. No extra password challenge delays this protective action, including after restaurant withdrawal. A repeated attempt cannot affect a later activation.
+Only the active owner can deactivate an active employee or terminate an active or inactive employee, including after restaurant withdrawal. Dashboard shows the restaurant, employee, state change and number of pending invitations the employee currently authorizes. Confirmation covers that action, session, restaurant, owner, employee, employment version and invitation set. A repeated attempt cannot affect a later activation.
 
-Deactivation retains historical assignments, clears delegation and increments the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. Team settings and navigation require active membership. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome. Termination, reactivation, voluntary departure and Service/PIN enforcement remain separate work.
+Deactivation requires no extra credentials. Termination checks the current password and configured second factor in the same transaction as the change. It never grants reusable confirmation. At five minutes after verification the transaction must roll back, including any recovery code replacement. A terminated employee must accept a new invitation to return.
+
+Both actions retain historical assignments, clear delegation and increment the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome. Reactivation, voluntary departure and Service/PIN enforcement remain separate work. When those workflows exist, termination must also cancel pending reactivation and invalidate the restaurant PIN.
 
 ## Employee email runs after commit
 
-Issuance, explicit resend, responses and deactivation schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan employees:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.
+Issuance, explicit resend, responses, deactivation and termination schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan employees:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.
 
 The command claims up to 100 due notices per run. Each send rechecks the current offer, authority, branches, recipient eligibility and original deadline. Role replacement alone sends nothing; a queued offer uses the current role. The account link carries no acceptance credential. Responses go only to the current active owner’s verified address and include only the employee name and outcome. Expiry and cancellation send nothing. Legacy team invitations remain separate.
 

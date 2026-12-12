@@ -5,6 +5,7 @@ import { edit as assignments } from '@/routes/assignments';
 import { review } from '@/routes/deactivation';
 import { edit } from '@/routes/delegation';
 import { index as invitations } from '@/routes/employee-invitations';
+import { review as terminate } from '@/routes/termination';
 
 type Employee = {
     membership_id: number;
@@ -50,13 +51,11 @@ export default function Employees({
                     Select an assigned role to see its permissions and scope.
                 </p>
             </header>
-            {(errors.delegation ||
-                errors.assignment ||
-                errors.deactivation) && (
+            {(errors.delegation || errors.assignment || errors.employment) && (
                 <p role="alert" className="text-sm text-destructive">
                     {errors.delegation ||
                         errors.assignment ||
-                        errors.deactivation}
+                        errors.employment}
                 </p>
             )}
             <ul className="divide-y rounded-xl border bg-card">
@@ -109,17 +108,31 @@ export default function Employees({
                             )}
                             {ownerMembership !== null &&
                                 ownerMembership !== employee.membership_id &&
-                                employee.status === 'active' && (
-                                    <Link
-                                        className="basis-full text-sm font-medium text-destructive underline underline-offset-4"
-                                        aria-label={`Deactivate ${employee.name}, employee #${employee.membership_id}`}
-                                        href={review([
-                                            currentTeam!.slug,
-                                            employee.membership_id,
-                                        ])}
-                                    >
-                                        Deactivate
-                                    </Link>
+                                employee.status !== 'terminated' && (
+                                    <div className="flex basis-full flex-wrap gap-x-4 gap-y-2 text-sm font-medium text-destructive">
+                                        {employee.status === 'active' && (
+                                            <Link
+                                                className="underline underline-offset-4"
+                                                aria-label={`Deactivate ${employee.name}, employee #${employee.membership_id}`}
+                                                href={review([
+                                                    currentTeam!.slug,
+                                                    employee.membership_id,
+                                                ])}
+                                            >
+                                                Deactivate
+                                            </Link>
+                                        )}
+                                        <Link
+                                            className="underline underline-offset-4"
+                                            aria-label={`Terminate employment for ${employee.name}, employee #${employee.membership_id}`}
+                                            href={terminate([
+                                                currentTeam!.slug,
+                                                employee.membership_id,
+                                            ])}
+                                        >
+                                            Terminate employment
+                                        </Link>
+                                    </div>
                                 )}
                         </div>
                         <div className="min-w-0">

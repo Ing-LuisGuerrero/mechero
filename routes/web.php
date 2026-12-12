@@ -4,8 +4,8 @@ use App\Http\Controllers\DashboardLoginController;
 use App\Http\Controllers\DashboardSessionController;
 use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
-use App\Http\Controllers\EmployeeDeactivationController;
 use App\Http\Controllers\EmployeeInvitationController;
+use App\Http\Controllers\EmployeeLifecycleController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\RoleAssignmentController;
@@ -51,7 +51,11 @@ Route::prefix('{current_team}')
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
-        Route::prefix('employees/{membership}/deactivate')->whereNumber('membership')->name('deactivation.')->controller(EmployeeDeactivationController::class)->group(function () {
+        Route::prefix('employees/{membership}/deactivate')->whereNumber('membership')->name('deactivation.')->controller(EmployeeLifecycleController::class)->group(function () {
+            Route::get('/', 'review')->name('review');
+            Route::post('/', 'store')->name('store');
+        });
+        Route::prefix('employees/{membership}/terminate')->whereNumber('membership')->name('termination.')->controller(EmployeeLifecycleController::class)->group(function () {
             Route::get('/', 'review')->name('review');
             Route::post('/', 'store')->name('store');
         });

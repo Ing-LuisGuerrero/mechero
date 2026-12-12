@@ -29,8 +29,8 @@ class DeliverEmployeeNotices extends Command
         $now = $clock->now()->format('Y-m-d H:i:s.u');
         $due = DB::table('employee_invitation_notices')->where('deliver_at', '<=', $now)
             ->select('id', 'created_at', 'deliver_at', 'attempts', 'event', 'invitation_id as target_id')
-            ->unionAll(DB::table('employee_deactivations')->where('deliver_at', '<=', $now)
-                ->selectRaw("id, created_at, deliver_at, attempts, 'deactivated' as event, membership_id as target_id"))
+            ->unionAll(DB::table('employment_changes')->where('deliver_at', '<=', $now)
+                ->select('id', 'created_at', 'deliver_at', 'attempts', 'event', 'membership_id as target_id'))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
         if ($due->isEmpty()) {
             return self::SUCCESS;
@@ -55,16 +55,16 @@ class DeliverEmployeeNotices extends Command
                 1 => $now->addHour(),
                 default => null,
             };
-            $deactivation = $notice->event === 'deactivated';
-            $row = DB::table($deactivation ? 'employee_deactivations' : 'employee_invitation_notices')->where('id', $notice->id);
+            $employmentChange = in_array($notice->event, ['deactivated', 'terminated'], true);
+            $row = DB::table($employmentChange ? 'employment_changes' : 'employee_invitation_notices')->where('id', $notice->id);
             if (! (clone $row)->where('deliver_at', $notice->deliver_at)->where('attempts', $notice->attempts)
                 ->update(['attempts' => $notice->attempts + 1, 'deliver_at' => $retry?->format('Y-m-d H:i:s.u')])) {
                 continue;
             }
 
             $mail = CarbonImmutable::parse($notice->created_at, 'UTC')->gt($now->subDays(30))
-                ? DB::transaction(fn () => $deactivation
-                    ? $this->deactivationMessage($notice->target_id)
+                ? DB::transaction(fn () => $employmentChange
+                    ? $this->employmentMessage($notice->target_id, $notice->event)
                     : $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions)) : null;
             if ($mail !== null) {
                 try {
@@ -92,7 +92,7 @@ class DeliverEmployeeNotices extends Command
     }
 
     /** @return array{to: string, subject: string, body: string}|null */
-    private function deactivationMessage(int $membership): ?array
+    private function employmentMessage(int $membership, string $event): ?array
     {
         $recipient = Team::query()->join('team_members', 'teams.id', '=', 'team_members.team_id')
             ->join('users', 'users.id', '=', 'team_members.user_id')
@@ -100,7 +100,7 @@ class DeliverEmployeeNotices extends Command
             ->whereNotNull('users.email_verified_at')->toBase()->first(['teams.name', 'users.email']);
 
         return $recipient ? ['to' => $recipient->email, 'subject' => 'Mechero access update',
-            'body' => "Your employee access at {$recipient->name} was deactivated."] : null;
+            'body' => "Your employee access at {$recipient->name} was {$event}."] : null;
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

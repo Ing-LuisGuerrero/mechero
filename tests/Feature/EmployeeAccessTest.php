@@ -12,8 +12,10 @@ use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardSessions;
+use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
+use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -61,7 +63,7 @@ it('deactivates a personnel administrator once without affecting other restauran
     }
     $url = route('deactivation.review', [$this->restaurant, $membership->id]);
     $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertOk()
-        ->assertHeader('Cache-Control', 'no-store, private')->assertInertia(fn ($page) => $page->component('deactivation')
+        ->assertHeader('Cache-Control', 'no-store, private')->assertInertia(fn ($page) => $page->component('employment-change')
         ->missing('auth')->missing('teams')->where('employee.name', $this->employee->name))->inertiaProps('employee');
     $data = $review + ['confirmed' => true, 'reason' => str_repeat('é', 1000)];
     $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
@@ -72,7 +74,7 @@ it('deactivates a personnel administrator once without affecting other restauran
         ->and($this->employee->teamRole($this->restaurant))->toBeNull()
         ->and($sessions->availableRestaurants($credential))->toBe([$other->only('name', 'slug')]);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $membership->id, 'role_snapshot_id' => $role->id]);
-    $event = DB::table('employee_deactivations')->sole();
+    $event = DB::table('employment_changes')->sole();
     expect(Crypt::decryptString($event->reason))->toBe($data['reason']);
     $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page
         ->where('employees.1.role_state', 'historical')->missing('employees.1.reason'));
@@ -87,14 +89,14 @@ it('deactivates a personnel administrator once without affecting other restauran
     $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Active)
         ->and($sessions->availableRestaurants($credential))->toHaveCount(1);
-    $this->assertDatabaseCount('employee_deactivations', 1);
+    $this->assertDatabaseCount('employment_changes', 1);
 })->with([false, true]);
 
-it('denies deactivation to personnel administrators and protects owner and foreign employments', function () {
+it('denies personnel administrators and protects owner and foreign employments during :dataset', function (string $action) {
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $target = employeeAt($this->restaurant);
-    $url = fn ($id) => route('deactivation.review', [$this->restaurant, $id]);
+    $url = fn ($id) => route($action.'.review', [$this->restaurant, $id]);
     $local = $url($this->permissions->activeEmployment($this->restaurant, $target)->id);
     $this->dashboardAs($this->employee, $this->restaurant)->get($local)->assertForbidden();
     $this->post($local, ['confirmed' => true])->assertForbidden();
@@ -103,8 +105,8 @@ it('denies deactivation to personnel administrators and protects owner and forei
     $this->post($protected)->assertForbidden();
     $foreign = app(CreateTeam::class)->handle($this->owner, 'Elsewhere');
     $this->get($url($foreign->memberships()->first()->id))->assertNotFound();
-    $this->assertDatabaseCount('employee_deactivations', 0);
-});
+    $this->assertDatabaseCount('employment_changes', 0);
+})->with(['deactivation', 'termination']);
 
 it('requires explicit confirmation and rejects private note overflow, changed targets and newer activations', function () {
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
@@ -114,11 +116,88 @@ it('requires explicit confirmation and rejects private note overflow, changed ta
     $data = $review + ['confirmed' => true];
     $this->post($url, $data + ['reason' => str_repeat('x', 1001)])->assertSessionHasErrors('reason')->assertSessionMissing('_old_input.reason');
     $other = $this->permissions->activeEmployment($this->restaurant, employeeAt($this->restaurant));
-    $this->post(route('deactivation.store', [$this->restaurant, $other->id]), $data)->assertSessionHasErrors('deactivation');
+    $this->post(route('deactivation.store', [$this->restaurant, $other->id]), $data)->assertSessionHasErrors('employment');
     $member->increment('dashboard_entry_version');
-    $this->post($url, $data)->assertSessionHasErrors('deactivation');
-    $this->assertDatabaseCount('employee_deactivations', 0);
+    $this->post($url, $data)->assertSessionHasErrors('employment');
+    $this->assertDatabaseCount('employment_changes', 0);
     expect($member->refresh()->status)->toBe(EmploymentStatus::Active)->and($other->refresh()->status)->toBe(EmploymentStatus::Active);
+});
+
+it('requires fresh password confirmation to terminate :dataset employment and never repeats it after a return', function (string $status) {
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $member->update(['status' => $status]);
+    $url = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertOk()->inertiaProps('employee');
+    expect($review['status'])->toBe($status);
+    $data = $review + ['confirmed' => true, 'reason' => 'Confidential note'];
+    $this->withSession(['auth.password_confirmed_at' => time()])->post($url, $data)->assertSessionHasErrors('password');
+    $this->post($url, $data + ['password' => 'incorrect'])->assertSessionHasErrors('password')->assertSessionMissing('_old_input');
+    expect($member->refresh()->status->value)->toBe($status);
+    $data['password'] = 'password';
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Terminated)
+        ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessDashboard))->toBeFalse();
+    $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $role->id]);
+    $this->artisan('employees:deliver')->assertSuccessful();
+    $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+    expect($email->getTo()[0]->getAddress())->toBe($this->employee->email)
+        ->and($email->getTextBody())->toBe('Your employee access at Mechero was terminated.');
+
+    $invitations = app(EmployeeInvitations::class);
+    $newRole = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $newRole->id, (string) Str::uuid());
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $offer = $invitations->review($this->restaurant, $this->employee, $id);
+    $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active)
+        ->and($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$newRole->id]);
+    $this->assertDatabaseCount('employment_changes', 1);
+})->with(['active', 'inactive']);
+
+it('binds termination to its own review and consumes the owner recovery code only for a valid confirmation', function () {
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['one-use']))])->save();
+    $url = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->get($url)->assertInertia(fn ($page) => $page->where('requiresMfa', true))->inertiaProps('employee');
+    $proof = ['confirmed' => true, 'password' => 'password', 'recovery_code' => 'one-use'];
+    $deactivate = $this->get(route('deactivation.review', [$this->restaurant, $member->id]))->inertiaProps('employee');
+    $this->post($url, $deactivate + $proof)->assertSessionHasErrors('employment');
+    $this->post($url, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasErrors('password');
+    $this->post($url, $review + ['recovery_code' => 'wrong'] + $proof)->assertSessionHasErrors('password');
+    $member->update(['status' => EmploymentStatus::Inactive]);
+    $this->post($url, $review + $proof)->assertSessionHasErrors('employment');
+    expect($this->owner->refresh()->recoveryCodes())->toBe(['one-use']);
+    $fresh = $this->get($url)->inertiaProps('employee');
+    $this->post($url, $fresh + $proof)->assertSessionHasNoErrors();
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Terminated)
+        ->and($this->owner->refresh()->recoveryCodes())->not->toContain('one-use');
+});
+
+it('rolls back termination and recovery code consumption at the exact five-minute deadline', function () {
+    $now = app(DatabaseClock::class)->now();
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturnUsing(function () use (&$now) {
+        return $now;
+    });
+    $this->app->instance(DatabaseClock::class, $clock);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['one-use']))])->save();
+    $url = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->get($url)->inertiaProps('employee');
+    Membership::updated(function () use (&$now) {
+        $now = $now->addMinutes(5);
+    });
+    $this->post($url, $review + ['confirmed' => true, 'password' => 'password', 'recovery_code' => 'one-use'])->assertForbidden();
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active)
+        ->and($this->owner->refresh()->recoveryCodes())->toBe(['one-use']);
+    $this->assertDatabaseCount('employment_changes', 0);
 });
 
 test('restaurant creation establishes independent ownership and one active owner employment without an invitation', function () {
