@@ -102,7 +102,7 @@ class DashboardSessions extends PersonalAreaSessions
      *
      * @template T
      *
-     * @param  Closure(User, Team): T  $operation
+     * @param  Closure(User, Team, DashboardManagement): T  $operation
      * @return T
      */
     public function withAccess(Team $restaurant, #[SensitiveParameter] string $credential, bool $writesRestaurant, Closure $operation, bool $writesAccount = false): mixed
@@ -123,7 +123,7 @@ class DashboardSessions extends PersonalAreaSessions
                 throw new AuthorizationException('Dashboard access is unavailable.');
             }
 
-            $result = $operation($user, $current);
+            $result = $operation($user, $current, new DashboardManagement($current, $user, $writesRestaurant));
             // An operation can wait on its own product/target locks. Do not
             // return its result or commit its writes after session expiry.
             $this->requireValid($session, $user, $this->clock->now());

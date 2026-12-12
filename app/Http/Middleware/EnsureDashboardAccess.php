@@ -4,9 +4,11 @@ namespace App\Http\Middleware;
 
 use App\Enums\AccessPermission;
 use App\Enums\DashboardDestination;
+use App\Enums\ManagementAction;
 use App\Http\DashboardCookies;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\DashboardManagement;
 use App\Services\DashboardSessions;
 use App\Services\EffectivePermissions;
 use App\Tenancy\RestaurantContext;
@@ -67,15 +69,18 @@ class EnsureDashboardAccess
             };
             $binding = hash_hmac('sha256', (string) $restaurant->id, $credential);
 
-            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current) use ($request, $next, $write, $binding): Response {
+            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management) use ($request, $next, $write, $binding): Response {
                 $request->setUserResolver(fn () => $actor);
                 $owner = $actor->id === $current->owner_id;
+                if ($request->routeIs('products.*')) {
+                    $this->authorizeCatalog($request, $management);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
+                if ((! $owner && $request->routeIs('role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
                     || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))
@@ -94,7 +99,7 @@ class EnsureDashboardAccess
                 $request->attributes->set('dashboard', [
                     'revision' => $this->sessions->accessRevision($current, $actor, $terminals),
                     'terminalBranches' => $request->routeIs('terminal-management') ? $terminals : [], 'terminals' => $terminals !== [],
-                    'catalog' => $owner, 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
+                    'catalog' => $management->allows(ManagementAction::ViewSharedCatalog), 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
                     'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,
                 ]);
                 $response = $next($request);
@@ -122,6 +127,25 @@ class EnsureDashboardAccess
 
             return Inertia::render('auth/dashboard-unavailable', ['name' => config('app.name'), 'errors' => (object) []])
                 ->toResponse($request)->setStatusCode(403);
+        }
+    }
+
+    private function authorizeCatalog(Request $request, DashboardManagement $management): void
+    {
+        $management->require(ManagementAction::ViewSharedCatalog);
+        match ($request->route()?->getName()) {
+            'products.index', 'products.create', 'products.edit', 'products.publish' => null,
+            'products.categories.store' => $management->require(ManagementAction::CreateCategories),
+            'products.store' => $management->require(ManagementAction::CreateProducts),
+            'products.update' => $management->require(ManagementAction::EditSharedProductDefinitions),
+            'products.unpublish' => $management->require(ManagementAction::WithdrawProductsFromMenu),
+            default => throw new AuthorizationException,
+        };
+        if ($request->routeIs('products.store', 'products.update') && $request->has('price')) {
+            $management->require(ManagementAction::EditRestaurantCatalogPrices);
+        }
+        if ($request->routeIs('products.publish') || ($request->routeIs('products.update') && $request->boolean('save_and_publish'))) {
+            $management->requireCommercialReview(shared: true, branches: [], discard: false);
         }
     }
 }
