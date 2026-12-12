@@ -14,6 +14,20 @@ async function submitPassword(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+async function openEmployee(page: Page, name: string) {
+    await page.getByRole('button', { name: `${name}, employee #` }).click();
+    const profile = page.getByRole('complementary', {
+        name: 'Employee profile',
+    });
+    await expect(profile.getByRole('heading', { name })).toBeVisible();
+    return profile;
+}
+
+async function openEmploymentActions(page: Page, name: string) {
+    const profile = await openEmployee(page, name);
+    await profile.getByRole('button', { name: `Actions for ${name}` }).click();
+}
+
 test('an employee directory link survives sign-in when another tab requests a different restaurant', async ({
     page,
     context,
@@ -32,6 +46,191 @@ test('an employee directory link survives sign-in when another tab requests a di
     await expect(other.getByRole('link', { name: 'Casa Norte' })).toBeVisible();
 });
 
+test('profiles follow the filtered name order and close when the selected employee stops matching', async ({
+    page,
+}) => {
+    await page.goto('/casa-norte/employees');
+    await submitPassword(page, 'directory@example.test');
+    const search = page.getByRole('searchbox');
+    await search.fill('floor team');
+    await page.getByRole('button', { name: 'Sort by name, A to Z' }).click();
+    await page.getByRole('button', { name: 'Sort by name, Z to A' }).click();
+    const rows = page
+        .getByRole('region', { name: 'Employee directory' })
+        .getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText('Marco Ruiz');
+    const profile = await openEmployee(page, 'Marco Ruiz');
+    await expect(
+        profile.getByText('All current and future branches'),
+    ).toBeVisible();
+    await expect(
+        profile.getByRole('button', { name: 'Previous employee' }),
+    ).toBeDisabled();
+    const next = profile.getByRole('button', { name: 'Next employee' });
+    await next.click();
+    await expect(next).toBeDisabled();
+    await expect(
+        profile.getByRole('heading', { name: 'Elena Díaz' }),
+    ).toBeVisible();
+    await expect(profile.getByText('Centro')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(rows.last().getByRole('button')).toBeFocused();
+    await openEmployee(page, 'Elena Díaz');
+    await search.fill('lucia perez');
+    await expect(profile).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Lucía Pérez');
+    await search.clear();
+    await page.getByRole('combobox', { name: 'Assigned role' }).click();
+    const options = page.getByRole('option', { name: /^Floor team #\d+$/ });
+    await expect(options).toHaveCount(2);
+    await options.first().click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Elena Díaz');
+    await page.getByRole('button', { name: /^Inactive/ }).click();
+    await expect(page.getByText(/No matching employees/)).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(search).toBeFocused();
+    await expect(rows).toHaveCount(6);
+    await expect(profile).toHaveCount(0);
+});
+
+test('the profile overlays a narrow directory without resizing it and returns focus to the last employee viewed', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.goto('/casa-norte/employees');
+    await submitPassword(page, 'directory@example.test');
+    const directory = page.locator('section[aria-label="Employee directory"]');
+    await expect(directory).toBeVisible();
+    const bounds = await directory.boundingBox();
+    await openEmployee(page, 'Elena Díaz');
+    const sheet = page.getByRole('dialog', { name: 'Employee profile' });
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    expect(await directory.boundingBox()).toEqual(bounds);
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await sheet.getByRole('button', { name: 'Next employee' }).click();
+    const actions = sheet.getByRole('button', { name: /Actions for Marco/ });
+    await actions.click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    const marco = page.getByRole('button', { name: /Marco Ruiz, employee/ });
+    await expect(marco).toBeFocused();
+    await marco.click();
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    await page.mouse.click(bounds!.x + 12, bounds!.y + 12);
+    await expect(marco).toBeFocused();
+});
+
+test('the profile stays on the same employee as the sidebar and window change the available space', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/casa-norte/employees');
+    await submitPassword(page, 'directory@example.test');
+    const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+    await toggle.click();
+    const directory = page.getByRole('region', { name: 'Employee directory' });
+    const scope = directory.getByText('Scope', { exact: true });
+    await expect(scope).toBeVisible();
+    const profile = await openEmployee(page, 'Elena Díaz');
+    await expect(scope).toBeHidden();
+    await expect(directory.getByText('Roles', { exact: true })).toBeVisible();
+    const table = (await directory.boundingBox())!;
+    expect(table.x + table.width).toBeLessThanOrEqual(
+        (await profile.boundingBox())!.x,
+    );
+    await openEmployee(page, 'Lucía Pérez');
+    await toggle.click();
+    const sheet = page.getByRole('dialog', { name: 'Employee profile' });
+    await expect(
+        sheet.getByRole('heading', { name: 'Lucía Pérez' }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1680, height: 800 });
+    await expect(sheet).toHaveCount(0);
+    await expect(scope).toBeVisible();
+    await expect(
+        profile.getByRole('heading', { name: 'Lucía Pérez' }),
+    ).toBeVisible();
+    await expect(profile).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(directory).toBeHidden();
+    await profile
+        .getByRole('button', { name: 'Employees', exact: true })
+        .click();
+    await expect(
+        directory.getByRole('button', { name: /Lucía Pérez, employee/ }),
+    ).toBeFocused();
+});
+
+test.describe('on a narrow touch screen', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+    test('at 320px the actions menu sits beside the employee name and both role controls fit on one line', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.goto('/casa-norte/employees');
+        await submitPassword(page, 'directory@example.test');
+        await expect(
+            page.getByRole('searchbox', { name: 'Search employees' }),
+        ).toHaveAttribute('placeholder', 'Search');
+        await page.getByRole('button', { name: /Lucía Pérez, employee/ }).tap();
+        const name = page.getByRole('heading', { name: 'Lucía Pérez' });
+        const actions = page.getByRole('button', { name: /Actions for Lucía/ });
+        const roles = page.getByRole('link', { name: /Manage roles/ });
+        const delegation = page.getByRole('link', { name: /Delegation list/ });
+        await expect(actions).toBeInViewport({ ratio: 1 });
+        const heading = (await name.boundingBox())!;
+        const menu = (await actions.boundingBox())!;
+        expect(menu.x).toBeGreaterThanOrEqual(heading.x + heading.width);
+        expect(menu.y).toBeLessThan(heading.y + heading.height);
+        expect((await roles.boundingBox())!.y).toBe(
+            (await delegation.boundingBox())!.y,
+        );
+        await actions.tap();
+        await expect(
+            page.getByRole('menuitem', { name: 'Terminate employment' }),
+        ).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press('Escape');
+        const signOut = page.getByRole('button', {
+            name: 'Sign out of Dashboard',
+        });
+        await expect(signOut).toHaveText('Sign out');
+        await signOut.tap();
+        await expect(page).toHaveURL(/\/dashboard-login$/);
+    });
+
+    test('returning from a full-width employee profile keeps the search and employment status', async ({
+        page,
+    }) => {
+        await page.goto('/casa-norte/employees');
+        await submitPassword(page, 'directory@example.test');
+        const search = page.getByRole('searchbox');
+        await search.fill('diaz');
+        const active = page.getByRole('button', { name: /^Active/ });
+        await active.tap();
+        const row = page.getByRole('button', { name: /Elena Díaz, employee/ });
+        await row.tap();
+        await expect(search).toBeHidden();
+        await expect(
+            page.getByRole('heading', { name: 'Elena Díaz' }),
+        ).toBeVisible();
+        await page
+            .getByRole('button', { name: 'Employees', exact: true })
+            .tap();
+        await expect(row).toBeFocused();
+        await expect(search).toHaveValue('diaz');
+        await expect(active).toHaveAttribute('aria-pressed', 'true');
+    });
+});
+
 test('resuming Dashboard hides a revoked directory and refreshes the restaurant list without signing out', async ({
     page,
     context,
@@ -41,6 +240,16 @@ test('resuming Dashboard hides a revoked directory and refreshes the restaurant 
     await page.getByRole('link', { name: 'Casa Sol' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
     await expect(page.getByText('Leo Reyes', { exact: true })).toBeVisible();
+    const profile = await openEmployee(page, 'Leo Reyes');
+    await expect(profile.getByText('Restaurant owner')).toBeVisible();
+    await expect(profile.getByRole('link')).toHaveCount(0);
+    await openEmployee(page, 'Julia Mora');
+    await expect(
+        profile.getByRole('button', { name: /Actions for/ }),
+    ).toHaveCount(0);
+    await expect(
+        profile.getByRole('link', { name: /Delegation list/ }),
+    ).toHaveCount(0);
     const picker = await context.newPage();
     await picker.goto('/dashboard');
     await expect(picker.getByText('Casa Sol')).toBeVisible();
@@ -52,13 +261,14 @@ test('resuming Dashboard hides a revoked directory and refreshes the restaurant 
         await owner
             .getByRole('link', { name: 'Employees', exact: true })
             .click();
-        await owner
-            .getByRole('link', { name: /Deactivate Julia Mora/ })
-            .click();
+        await openEmploymentActions(owner, 'Julia Mora');
+        await owner.getByRole('menuitem', { name: 'Deactivate' }).click();
         await owner
             .getByRole('button', { name: 'Deactivate employee' })
             .click();
-        await expect(owner.getByText(/Historical roles/)).toBeVisible();
+        await expect(await openEmployee(owner, 'Julia Mora')).toContainText(
+            'No current access',
+        );
     } finally {
         await owner.close();
     }
@@ -130,7 +340,7 @@ test('an owner can change and resend a pending invitation without extending its 
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
-    await page.getByRole('link', { name: 'Employee invitations' }).click();
+    await page.getByRole('link', { name: 'Invite employee' }).click();
     await page.getByLabel('Email address').fill('new@example.test');
     await page.getByRole('combobox', { name: 'Initial role' }).click();
     const floorRoles = page.getByRole('option', { name: /^Floor team #\d+$/ });
@@ -182,9 +392,11 @@ test('an owner can assign and remove a second role and see when access overlaps'
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Ana Cruz');
     await expect(
         page.getByRole('link', { name: /Manage roles for Ana Cruz/ }),
     ).toHaveCount(0);
+    await openEmployee(page, 'Elena Díaz');
     await page
         .getByRole('link', { name: /Manage roles for Elena Díaz/ })
         .click();
@@ -217,6 +429,7 @@ test('an owner can delegate a specific role, reject a stale edit and clear the l
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Lucía Pérez');
     await page.getByRole('link', { name: 'Delegation list' }).click();
     await expect(
         page.getByRole('heading', { name: 'Lucía Pérez', level: 1 }),
@@ -261,9 +474,12 @@ test('removal does not promise Service access when roles overlap only at a close
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Café Sur' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Eva Luna');
     await page.getByRole('link', { name: /Manage roles for Eva Luna/ }).click();
     await expect(
-        page.getByText('Terrace (permanently closed), Garden'),
+        page
+            .getByRole('article')
+            .getByText('Terrace (permanently closed), Garden'),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: 'Remove role' })).toHaveCount(
         2,
@@ -280,6 +496,7 @@ test('the directory and catalog identify the closed branch without hiding the re
     await page.getByRole('link', { name: 'Café Sur' }).click();
     for (const name of ['Employees', 'Roles']) {
         await page.getByRole('link', { name, exact: true }).click();
+        if (name === 'Employees') await openEmployee(page, 'Eva Luna');
         const role = page
             .locator('details')
             .filter({ hasText: 'Outdoor team' });
@@ -298,12 +515,16 @@ test('an owner can distinguish historical assignments and inspect same-name role
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
-    const historical = page
-        .getByRole('listitem')
-        .filter({ hasText: 'Ana Cruz' });
-    await expect(historical).toContainText(
-        'Historical roles · No current access',
-    );
+    const historical = await openEmployee(page, 'Ana Cruz');
+    await expect(historical).toContainText('No current access');
+    await expect(
+        historical.getByText('Restaurant', { exact: true }),
+    ).toBeVisible();
+    await expect(
+        historical.getByText('All current and future branches'),
+    ).toBeVisible();
+    await expect(historical.getByText('Access Dashboard')).toBeVisible();
+    await expect(historical.getByText('Authorize terminals')).toBeVisible();
     await page.getByRole('link', { name: 'Roles', exact: true }).click();
     const roles = page.locator('details').filter({ hasText: 'Floor team' });
     await expect(roles).toHaveCount(2);
@@ -321,33 +542,45 @@ test('an owner can cancel or confirm deactivation and retain historical roles', 
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    const owner = await openEmployee(page, 'Rosa López');
     await expect(
-        page.getByRole('link', { name: /Deactivate (Rosa López|Ana Cruz)/ }),
+        owner.getByRole('button', { name: /Actions for/ }),
     ).toHaveCount(0);
-    const deactivate = page.getByRole('link', {
-        name: /Deactivate Marco Ruiz/,
-    });
+    const deactivate = page.getByRole('menuitem', { name: 'Deactivate' });
+    await openEmploymentActions(page, 'Ana Cruz');
+    await expect(
+        page.getByRole('menuitem', { name: 'Terminate employment' }),
+    ).toBeVisible();
+    await expect(deactivate).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await openEmploymentActions(page, 'Marco Ruiz');
     await deactivate.click();
     await expect(page.getByText('Active → Inactive')).toBeVisible();
     await page.getByRole('link', { name: 'Cancel' }).click();
+    await openEmploymentActions(page, 'Marco Ruiz');
     await deactivate.click();
     await page
         .getByLabel('Private owner note (optional)')
         .fill('Private scheduling note');
     await page.getByRole('button', { name: 'Deactivate employee' }).click();
-    const employee = page
-        .getByRole('listitem')
-        .filter({ hasText: 'Marco Ruiz' });
-    await expect(employee).toContainText(
-        'Historical roles · No current access',
-    );
+    const employee = await openEmployee(page, 'Marco Ruiz');
+    await expect(employee).toContainText('No current access');
     await expect(employee).toContainText('Floor team');
-    await expect(deactivate).toHaveCount(0);
+    await expect(
+        employee.getByRole('link', { name: /Reactivation/ }),
+    ).toBeVisible();
     await expect(page.getByText('Private scheduling note')).toHaveCount(0);
     await employee.getByRole('button', { name: /View owner note/ }).click();
     await expect(employee.getByText('Private scheduling note')).toBeVisible();
     await employee.getByRole('button', { name: /Hide owner note/ }).click();
     await expect(page.getByText('Private scheduling note')).toHaveCount(0);
+    await employee.getByRole('button', { name: /View owner note/ }).click();
+    await expect(employee.getByText('Private scheduling note')).toBeVisible();
+    await openEmployee(page, 'Ana Cruz');
+    await expect(page.getByText('Private scheduling note')).toHaveCount(0);
+    await expect(
+        page.getByRole('button', { name: /View owner note/ }),
+    ).toBeVisible();
 });
 
 test('an owner must confirm termination with fresh credentials even after Dashboard MFA', async ({
@@ -361,10 +594,8 @@ test('an owner must confirm termination with fresh credentials even after Dashbo
         .click();
     await page.getByRole('link', { name: 'Café Luna' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
-    const terminate = page.getByRole('link', {
-        name: /Terminate employment for Sofia Díaz/,
-    });
-    await terminate.click();
+    await openEmploymentActions(page, 'Sofia Díaz');
+    await page.getByRole('menuitem', { name: 'Terminate employment' }).click();
     await expect(page.getByText('Active → Terminated')).toBeVisible();
     const submit = page.getByRole('button', {
         name: 'Terminate employment',
@@ -385,7 +616,11 @@ test('an owner must confirm termination with fresh credentials even after Dashbo
     await expect(
         page.getByRole('listitem').filter({ hasText: 'Sofia Díaz' }),
     ).toContainText('terminated');
-    await expect(terminate).toHaveCount(0);
+    const terminated = await openEmployee(page, 'Sofia Díaz');
+    await expect(
+        terminated.getByRole('button', { name: /Actions for/ }),
+    ).toHaveCount(0);
+    await expect(terminated.getByRole('link')).toHaveCount(0);
 });
 
 test('an owner reviews an edited role and retries a lost confirmation without creating another copy', async ({
@@ -840,6 +1075,7 @@ test('an inactive employee can accept replacement roles after a branch closes wi
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Café Sur' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Inés Mora');
     await page
         .getByRole('link', { name: /Reactivation for Inés Mora/ })
         .click();

@@ -879,7 +879,9 @@ it('limits Dashboard role changes to the administrator’s current delegation an
     $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
     $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
     $url = route('assignments.edit', [$this->restaurant, $id]);
-    $this->dashboardAs($admin, $this->restaurant)->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('assignmentTargets', [$id]));
+    $this->dashboardAs($admin, $this->restaurant)->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page
+        ->where('assignmentTargets', [$id])->where('canManageEmployment', false)->where('canInvite', true)
+        ->where('ownerMembership', $this->permissions->activeEmployment($this->restaurant, $this->owner)->id));
     $data = ['revision' => $this->get($url)->assertInertia(fn ($page) => $page->has('roles', 1)->where('roles.0.id', $service->id))->inertiaProps('revision')];
     $this->put("$url/$personnel->id", $data)->assertForbidden();
     $this->put("$url/$service->id", $data)->assertRedirect($url)->assertSessionHasNoErrors();
@@ -897,6 +899,8 @@ it('allows only session-bound removal of existing roles after withdrawal', funct
     $url = route('assignments.edit', [$this->restaurant, $id]);
     $this->restaurant->update(['withdrawn_at' => now()]);
     $page = $this->dashboardAs($this->owner, $this->restaurant)->get($url);
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page
+        ->where('ownerMembership', $id)->where('canManageEmployment', true)->where('canInvite', false)->where('dashboard.invitations', true));
     $data = ['revision' => $page->inertiaProps('revision')];
     $this->dashboardAs($this->owner, $this->restaurant)->withHeader('X-Dashboard-Context', $page->inertiaProps('dashboard.binding'))->delete("$url/$service->id", $data)->assertForbidden();
     $this->assertDatabaseCount('role_assignments', 1);

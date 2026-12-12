@@ -40,7 +40,9 @@ class EmployeeAccessController extends Controller
 
         return Inertia::render('employees', [
             'closedBranchIds' => $current_team->closedBranchIds(),
-            'ownerMembership' => $owner ? $ownerId : null,
+            'ownerMembership' => $ownerId,
+            'canManageEmployment' => $owner,
+            'canInvite' => $current_team->withdrawn_at === null && $permissions->has($current_team, $actor, AccessPermission::InviteEmployees),
             'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
         ]);
     }

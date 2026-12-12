@@ -1,3 +1,5 @@
+import { Monitor, UsersRound, Utensils } from 'lucide-react';
+
 const permissions = {
     'dashboard:access': 'Access Dashboard',
     'service:access': 'Access Service',
@@ -17,6 +19,12 @@ export const templateNames = {
     service_access: 'Service access',
     terminal_administrator: 'Terminal administrator',
     employee_administrator: 'Employee administrator',
+};
+
+export const roleIcons = {
+    service_access: Utensils,
+    terminal_administrator: Monitor,
+    employee_administrator: UsersRound,
 };
 
 type Grant = {
@@ -39,6 +47,10 @@ export type Template = {
     }[];
 };
 
+function permissionLabel(permission: string) {
+    return permissions[permission as keyof typeof permissions] ?? permission;
+}
+
 function scopeLabel({ scope, branches }: Grant, closed?: ReadonlySet<number>) {
     switch (scope) {
         case 'restaurant':
@@ -54,6 +66,32 @@ function scopeLabel({ scope, branches }: Grant, closed?: ReadonlySet<number>) {
                 )
                 .join(', ');
     }
+}
+
+export function roleScopes(role: Role, closed: ReadonlySet<number>) {
+    const groups = Map.groupBy(Object.entries(role.grants), ([, grant]) =>
+        grant.scope === 'named_branches'
+            ? grant.branches
+                  .map((branch) => branch.id)
+                  .sort((a, b) => a - b)
+                  .join(',')
+            : grant.scope,
+    );
+
+    return Array.from(groups, ([key, grants]) => {
+        const grant = grants[0][1];
+        return {
+            key,
+            scope: grant.scope,
+            label:
+                grant.scope === 'all_branches'
+                    ? 'All current and future branches'
+                    : scopeLabel(grant, closed),
+            permissions: grants.map(([permission]) =>
+                permissionLabel(permission),
+            ),
+        };
+    });
 }
 
 export function RoleDetails({
@@ -107,10 +145,7 @@ export function PermissionList({
                     key={permission}
                     className="grid gap-1 py-2 sm:grid-cols-2"
                 >
-                    <dt>
-                        {permissions[permission as keyof typeof permissions] ??
-                            permission}
-                    </dt>
+                    <dt>{permissionLabel(permission)}</dt>
                     <dd className="text-muted-foreground">{scope}</dd>
                 </div>
             ))}

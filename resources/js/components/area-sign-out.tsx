@@ -1,6 +1,7 @@
 import { LogOut } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { dashboardSignIn, serviceSignIn } from '@/routes';
 
 function conceal(hidden: boolean) {
@@ -52,6 +53,8 @@ export default function AreaSignOut({
 
     const [pending, setPending] = useState(false);
     const [failed, setFailed] = useState(false);
+    const compact = useIsMobile() && area === 'dashboard';
+    const action = pending ? 'Signing out…' : `Sign out of ${label}`;
 
     useLayoutEffect(() => {
         let generation = 0;
@@ -176,12 +179,18 @@ export default function AreaSignOut({
         <div className="ml-auto text-right" data-area-sign-out>
             <Button
                 type="button"
-                variant="outline"
+                variant={compact ? 'ghost' : 'outline'}
+                className={
+                    compact
+                        ? 'h-11 gap-1.5 text-[13px] has-[>svg]:px-2'
+                        : undefined
+                }
+                aria-label={action}
                 disabled={pending}
                 onClick={signOut}
             >
                 <LogOut />
-                {pending ? 'Signing out…' : `Sign out of ${label}`}
+                {compact && !pending ? 'Sign out' : action}
             </Button>
             {failed && (
                 <p role="alert" className="text-sm text-destructive">
