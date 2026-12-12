@@ -159,6 +159,11 @@ describe('reactivation', function () {
         if ($reason === 'termination') {
             $url = route('termination.review', [$this->restaurant, $this->member->id]);
             $this->post($url, $this->get($url)->inertiaProps('employee') + ['password' => 'password', 'confirmed' => true])->assertSessionHasNoErrors();
+        } elseif ($reason === 'departure') {
+            $url = route('teams.leave', $this->restaurant);
+            $review = $this->get($url)->assertInertia(fn ($page) => $page->where('employee.reactivation', true))->inertiaProps('employee');
+            $this->withCookie(config('session.cookie'), session()->getId());
+            $this->delete($url, $review + ['password' => 'password', 'confirmed' => true])->assertSessionHasNoErrors();
         } elseif ($reason === 'expiry') {
             $this->time = $this->time->addDays(3);
         } elseif ($reason === 'decline') {
@@ -172,13 +177,13 @@ describe('reactivation', function () {
         }
         $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertRedirect($this->url);
         $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', $expected)->missing('roles'));
-        expect($this->member->refresh()->status)->toBe($reason === 'termination' ? EmploymentStatus::Terminated : EmploymentStatus::Inactive);
+        expect($this->member->refresh()->status)->toBe(in_array($reason, ['termination', 'departure']) ? EmploymentStatus::Terminated : EmploymentStatus::Inactive);
         if ($reason === 'expiry') {
             $this->dashboardAs($this->owner, $this->restaurant);
             ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
             expect(EmployeeReactivation::where('status', 'pending')->sole()->expires_at->equalTo($this->time->addDays(3)))->toBeTrue();
         }
-    })->with([['termination', 'cancelled'], ['expiry', 'expired'], ['decline', 'declined'], ['owner suspension', 'cancelled'], ['cancellation', 'cancelled']]);
+    })->with([['termination', 'cancelled'], ['departure', 'cancelled'], ['expiry', 'expired'], ['decline', 'declined'], ['owner suspension', 'cancelled'], ['cancellation', 'cancelled']]);
 });
 
 it('emails the current offer and original deadline once per issuance or explicit resend', function () {

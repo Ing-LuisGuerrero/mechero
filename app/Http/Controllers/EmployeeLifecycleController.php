@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Enums\EmploymentStatus;
+use App\Enums\TeamRole;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
 use App\Models\Membership;
 use App\Models\Team;
+use App\Models\User;
 use App\Services\AccountSecondFactor;
 use App\Services\DatabaseClock;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -21,7 +23,7 @@ use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
-/** EnsureDashboardAccess verifies active ownership and locks the restaurant through commit. */
+/** Owner actions run under EnsureDashboardAccess. Personal departure locks the account before the restaurant. */
 class EmployeeLifecycleController extends Controller
 {
     public function __construct(private DatabaseClock $clock, private AccountSecondFactor $secondFactor) {}
@@ -44,49 +46,91 @@ class EmployeeLifecycleController extends Controller
     public function store(Request $request, Team $current_team, int $membership): RedirectResponse
     {
         $target = $this->target($current_team, $membership);
-        $terminate = $request->routeIs('termination.store');
-        $event = $terminate ? 'terminated' : 'deactivated';
-        $review = $terminate ? 'termination.review' : 'deactivation.review';
+
+        return $this->confirm($request, $current_team, $target, $request->user(), $request->attributes->get('dashboard')['binding']);
+    }
+
+    public function reviewDeparture(Request $request, Team $restaurant): Response|RedirectResponse
+    {
+        $target = $this->ownEmployment($restaurant, $request->user());
+        if ($target->status === EmploymentStatus::Terminated) {
+            return to_route('teams.index');
+        }
+        Inertia::encryptHistory();
+
+        return Inertia::render('settings/departure', [
+            'restaurant' => $restaurant->only('name', 'slug'),
+            'employee' => $this->preview($restaurant, $target, 'departure:'.$request->session()->getId(), (string) Str::uuid(), true),
+            'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
+        ]);
+    }
+
+    public function leave(Request $request, Team $restaurant): RedirectResponse
+    {
+        return DB::transaction(function () use ($request, $restaurant) {
+            $actor = User::query()->lockForUpdate()->findOrFail($request->user()->id);
+            abort_unless($actor->hasVerifiedEmail(), 403);
+            $current = Team::query()->lockForUpdate()->findOrFail($restaurant->id);
+
+            return $this->confirm($request, $current, $this->ownEmployment($current, $actor), $actor, 'departure:'.$request->session()->getId());
+        });
+    }
+
+    private function ownEmployment(Team $restaurant, User $actor): Membership
+    {
+        abort_if($restaurant->is_personal || $restaurant->owner_id === $actor->id, 403);
+        $member = $restaurant->memberships()->where('user_id', $actor->id)->where('role', '!=', TeamRole::Owner)->first();
+        abort_if($member === null, 403);
+
+        return $member;
+    }
+
+    private function confirm(Request $request, Team $current_team, Membership $target, User $actor, string $binding): RedirectResponse
+    {
+        $membership = $target->id;
+        $departure = $request->routeIs('teams.leave');
+        $terminate = $departure || $request->routeIs('termination.store');
+        $event = $departure ? 'departed' : ($terminate ? 'terminated' : 'deactivated');
+        $review = $departure ? to_route('teams.departure', $current_team) : to_route($terminate ? 'termination.review' : 'deactivation.review', [$current_team, $membership]);
         // Never flash credentials or the private reason to the shared account session.
         $validator = Validator::make($request->all(), [
             'attempt' => 'required|uuid', 'revision' => 'required|string|size:64',
-            'confirmed' => 'accepted', 'reason' => 'nullable|string|max:1000',
+            'confirmed' => 'accepted', 'reason' => $departure ? 'missing' : 'nullable|string|max:1000',
         ] + ($terminate ? [
             'password' => 'required|string',
             'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/', 'prohibits:recovery_code'],
             'recovery_code' => 'nullable|string|max:255|prohibits:code',
         ] : []));
         if ($validator->fails()) {
-            return to_route($review, [$current_team, $membership])->withErrors($validator);
+            return $review->withErrors($validator);
         }
         $data = $validator->validated();
-        $redirect = to_route('employees', $current_team);
+        $redirect = $departure ? to_route('teams.index') : to_route('employees', $current_team);
         $previous = DB::table('employment_changes')->where('attempt', $data['attempt'])->first();
         if ($previous) {
             abort_unless($previous->membership_id === $membership && $previous->event === $event && hash_equals($previous->revision, $data['revision']), 403);
 
             return $redirect;
         }
-        $preview = $this->preview($current_team, $target, $request->attributes->get('dashboard')['binding'], $data['attempt'], $terminate);
+        $preview = $this->preview($current_team, $target, $binding, $data['attempt'], $terminate);
         if (! $this->eligible($target, $terminate) || ! hash_equals($preview['revision'], $data['revision'])) {
-            return $redirect->withErrors(['employment' => 'The employee or pending requests changed. Review the employee again.']);
+            return $redirect->withErrors(['employment' => $departure ? 'Your employment or pending requests changed. Review your departure again.' : 'The employee or pending requests changed. Review the employee again.']);
         }
 
         if ($terminate) {
-            $owner = $request->user();
-            $key = 'termination:'.$owner->id;
+            $key = 'termination:'.$actor->id;
             if (RateLimiter::tooManyAttempts($key, 5)) {
-                return to_route($review, [$current_team, $membership])->withErrors(['password' => 'Too many attempts. Try again in a minute.']);
+                return $review->withErrors(['password' => 'Too many attempts. Try again in a minute.']);
             }
             try {
-                if (! Hash::check($data['password'], $owner->password)) {
+                if (! Hash::check($data['password'], $actor->password)) {
                     throw new AuthorizationException;
                 }
-                $this->secondFactor->verify($owner, $data['code'] ?? null, $data['recovery_code'] ?? null);
+                $this->secondFactor->verify($actor, $data['code'] ?? null, $data['recovery_code'] ?? null);
             } catch (AuthorizationException) {
                 RateLimiter::hit($key);
 
-                return to_route($review, [$current_team, $membership])->withErrors(['password' => 'Could not verify your account. Check your credentials and try again.']);
+                return $review->withErrors(['password' => 'Could not verify your account. Check your credentials and try again.']);
             }
             $expires = $this->clock->now()->addMinutes(5);
         }
@@ -96,15 +140,24 @@ class EmployeeLifecycleController extends Controller
         $target->save();
         DB::table('role_delegations')->where('restaurant_id', $current_team->id)->where('membership_id', $membership)->delete();
         $now = $this->clock->now()->format('Y-m-d H:i:s.u');
-        DB::table('employment_changes')->insert([
+        $change = DB::table('employment_changes')->insertGetId([
             'event' => $event,
             'restaurant_id' => $current_team->id, 'membership_id' => $membership,
             'attempt' => $data['attempt'], 'revision' => $data['revision'],
             'reason' => isset($data['reason']) ? Crypt::encryptString($data['reason']) : null,
             'created_at' => $now, 'deliver_at' => $now,
         ]);
+        if ($departure) {
+            DB::table('departure_owner_notices')->insert(['change_id' => $change, 'created_at' => $now, 'deliver_at' => $now]);
+            if ($actor->isCurrentTeam($current_team)) {
+                $actor->update(['current_team_id' => $actor->fallbackTeam()?->id]);
+            }
+        }
         if (isset($expires) && $this->clock->now()->gte($expires)) {
             throw new AuthorizationException('Termination confirmation expired.');
+        }
+        if ($departure) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => "You left {$current_team->name}."]);
         }
 
         return $redirect;

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { employees } from '@/routes';
 import { store } from '@/routes/deactivation';
+import { index, leave } from '@/routes/teams';
 import { store as endEmployment } from '@/routes/termination';
 
 type Employee = {
@@ -21,34 +22,52 @@ type Employee = {
 
 export default function EmploymentChange({
     employee,
-    terminate,
+    restaurant,
+    terminate = !!restaurant,
     requiresMfa,
 }: {
     employee: Employee;
-    terminate: boolean;
+    restaurant?: { slug: string; name: string };
+    terminate?: boolean;
     requiresMfa: boolean;
 }) {
     const { currentTeam, dashboard, errors } = usePage().props;
-    const back = employees(currentTeam!.slug);
+    const back = restaurant ? index() : employees(currentTeam!.slug);
     const [recovery, setRecovery] = useState(false);
     const action = terminate ? endEmployment : store;
-    const label = terminate ? 'Terminate employment' : 'Deactivate employee';
+    const label = restaurant
+        ? 'Leave restaurant'
+        : terminate
+          ? 'Terminate employment'
+          : 'Deactivate employee';
     return (
-        <main className="w-full max-w-3xl space-y-6 p-6 md:p-10">
+        <section
+            className={
+                restaurant
+                    ? 'space-y-5 rounded-xl border bg-card p-5 sm:p-6'
+                    : 'w-full max-w-3xl space-y-6 p-6 md:p-10'
+            }
+        >
             <Head title={label} />
             <Link
                 className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
                 href={back}
             >
-                <ChevronLeft className="size-4" /> Employees
+                <ChevronLeft className="size-4" />{' '}
+                {restaurant ? 'Teams' : 'Employees'}
             </Link>
             <header className="space-y-2 wrap-anywhere">
                 <p className="text-sm font-medium text-muted-foreground">
-                    {currentTeam!.name} · Employee #{employee.membership}
+                    {restaurant ? employee.name : currentTeam!.name} · Employee
+                    #{employee.membership}
                 </p>
                 <h1 className="text-3xl font-semibold tracking-tight">
-                    {terminate ? 'Terminate employment for' : 'Deactivate'}{' '}
-                    {employee.name}?
+                    {restaurant
+                        ? 'Leave'
+                        : terminate
+                          ? 'Terminate employment for'
+                          : 'Deactivate'}{' '}
+                    {restaurant ? restaurant.name : employee.name}?
                 </h1>
             </header>
             <section className="space-y-3 rounded-xl border bg-card p-5 text-sm">
@@ -78,14 +97,21 @@ export default function EmploymentChange({
                     <p>The pending reactivation request will be cancelled.</p>
                 )}
                 <p>
-                    We’ll queue an email for the employee. It won’t include your
-                    note.
+                    {restaurant
+                        ? 'We’ll email you and the restaurant owner to confirm your departure.'
+                        : 'We’ll queue an email for the employee. It won’t include your note.'}
                 </p>
             </section>
             <Form
                 key={employee.attempt}
-                {...action.form([currentTeam!.slug, employee.membership])}
-                headers={{ 'X-Dashboard-Context': dashboard!.binding }}
+                {...(restaurant
+                    ? leave.form(restaurant.slug)
+                    : action.form([currentTeam!.slug, employee.membership]))}
+                headers={
+                    restaurant
+                        ? undefined
+                        : { 'X-Dashboard-Context': dashboard!.binding }
+                }
                 className="space-y-5"
             >
                 {({ processing }) => (
@@ -100,26 +126,28 @@ export default function EmploymentChange({
                             name="revision"
                             value={employee.revision}
                         />
-                        <div className="space-y-2">
-                            <Label htmlFor="reason">
-                                Private owner note (optional)
-                            </Label>
-                            <textarea
-                                className="min-h-24 w-full rounded-md border bg-card p-3 text-sm"
-                                id="reason"
-                                name="reason"
-                                maxLength={1000}
-                                autoComplete="off"
-                                aria-describedby="reason-limit"
-                            />
-                            <p
-                                id="reason-limit"
-                                className="text-sm text-muted-foreground"
-                            >
-                                Up to 1,000 characters. Only the restaurant
-                                owner can read this note.
-                            </p>
-                        </div>
+                        {!restaurant && (
+                            <div className="space-y-2">
+                                <Label htmlFor="reason">
+                                    Private owner note (optional)
+                                </Label>
+                                <textarea
+                                    className="min-h-24 w-full rounded-md border bg-card p-3 text-sm"
+                                    id="reason"
+                                    name="reason"
+                                    maxLength={1000}
+                                    autoComplete="off"
+                                    aria-describedby="reason-limit"
+                                />
+                                <p
+                                    id="reason-limit"
+                                    className="text-sm text-muted-foreground"
+                                >
+                                    Up to 1,000 characters. Only the restaurant
+                                    owner can read this note.
+                                </p>
+                            </div>
+                        )}
                         {terminate && (
                             <fieldset className="space-y-4 border-t pt-4">
                                 <legend className="pr-3 font-semibold">
@@ -203,6 +231,6 @@ export default function EmploymentChange({
                     </>
                 )}
             </Form>
-        </main>
+        </section>
     );
 }

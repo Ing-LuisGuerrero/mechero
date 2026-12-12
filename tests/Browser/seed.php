@@ -49,6 +49,9 @@ $role = $roles->create($cafe, $owner, $definition, $definition->revision(), (str
 app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->id, (string) Str::uuid());
 $returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
 $cafe->members()->attach($returning, ['role' => TeamRole::Member, 'status' => 'inactive']);
+$departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leaving@example.test']);
+$cafe->members()->attach($departing, ['role' => TeamRole::Member, 'status' => 'inactive']);
+$restaurant->members()->attach($departing, ['role' => TeamRole::Member]);
 
 foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termination'] as $name) {
     $user = User::factory()->create([

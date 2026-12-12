@@ -645,6 +645,37 @@ test('the selector hides at the server deadline and reopening requires fresh sig
     await expect(page).toHaveURL(/\/dashboard-login$/);
 });
 
+test('an inactive employee can leave from account settings while keeping another restaurant', async ({
+    page,
+}) => {
+    await page.goto('/login');
+    await page.getByLabel('Email address').fill('leaving@example.test');
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    const leave = page.getByRole('link', {
+        name: 'Leave restaurant: Café Sur',
+    });
+    await leave.click();
+    await expect(page.getByText('Inactive → Terminated')).toBeVisible();
+    await expect(page.getByText(/Alma Reyes · Employee #/)).toBeVisible();
+    await expect(page.locator('textarea')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await leave.click();
+    const submit = page.getByRole('button', { name: 'Leave restaurant' });
+    const password = page.getByLabel('Your account password');
+    await password.fill('wrong');
+    await submit.click();
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await expect(password).toHaveValue('');
+    await password.fill('password');
+    await submit.click();
+    await expect(
+        page.getByRole('link', { name: 'Leave restaurant: Casa Norte' }),
+    ).toBeVisible();
+    await expect(leave).toHaveCount(0);
+    await expect(page.getByText('You left Café Sur.')).toBeVisible();
+});
+
 test('an inactive employee returns only after reviewing the owner’s selected roles in account settings', async ({
     page,
 }) => {

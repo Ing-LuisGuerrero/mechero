@@ -49,6 +49,11 @@ class TeamController extends Controller
             ]);
 
         return Inertia::render('teams/index', [
+            'departures' => Team::query()->join('team_members', 'team_members.team_id', '=', 'teams.id')
+                ->where('teams.is_personal', false)->where('teams.owner_id', '!=', $user->id)
+                ->where('team_members.user_id', $user->id)->where('team_members.role', '!=', TeamRole::Owner)
+                ->whereIn('team_members.status', [EmploymentStatus::Active, EmploymentStatus::Inactive])
+                ->orderBy('teams.name')->toBase()->get(['teams.slug', 'teams.name', 'team_members.status']),
             'reactivations' => Team::query()->join('employee_reactivations as requests', 'requests.restaurant_id', '=', 'teams.id')
                 ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')->where('requests.employee_id', $user->id)
                 ->where('requests.status', 'pending')->where('requests.expires_at', '>', $clock->now()->format('Y-m-d H:i:s.u'))
@@ -150,32 +155,6 @@ class TeamController extends Controller
         abort_unless($request->user()->belongsToTeam($team), 403);
 
         $request->user()->switchTeam($team);
-
-        return to_route('teams.index');
-    }
-
-    /**
-     * Leave the specified team.
-     */
-    public function leave(Request $request, Team $team): RedirectResponse
-    {
-        Gate::authorize('leave', $team);
-
-        $user = $request->user();
-
-        $fallbackTeam = $user->isCurrentTeam($team)
-            ? $user->fallbackTeam($team)
-            : null;
-
-        $team->memberships()
-            ->where('user_id', $user->id)
-            ->delete();
-
-        if ($fallbackTeam) {
-            $user->switchTeam($fallbackTeam);
-        }
-
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('You left the team ":name"', ['name' => $team->name])]);
 
         return to_route('teams.index');
     }

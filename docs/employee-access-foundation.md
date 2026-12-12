@@ -130,7 +130,13 @@ Only the active owner can deactivate an active employee or terminate an active o
 
 Deactivation requires no extra credentials. Termination checks the current password and configured second factor in the same transaction as the change. It never grants reusable confirmation. At five minutes after verification the transaction must roll back, including any recovery code replacement. A terminated employee must accept a new invitation to return.
 
-Both actions retain historical assignments, clear delegation and increment the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. Termination also cancels a pending reactivation and requires a new review if that request changed. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome. Voluntary departure and Service/PIN enforcement remain separate work.
+Both actions retain historical assignments, clear delegation and increment the restaurant-specific Dashboard entry version. Saving the membership cancels the employee’s pending authorizations. Termination also cancels a pending reactivation and requires a new review if that request changed. An optional encrypted owner note never enters mail or shared page data. The employee email contains only the restaurant and outcome.
+
+## Employees can leave without Dashboard access
+
+Settings → Teams lets a verified non-owner leave their own active or inactive employment. Inactive restaurants appear separately and cannot be opened as active teams. Personal teams and ownership are protected. The employee reviews the restaurant, identity, state and cancellations, then confirms with their current password and configured second factor. No manager approval or reason is required.
+
+Departure ends access like termination. The personal account and other employments stay intact. Returning requires a new invitation and acceptance. The departing employee and current owner receive separate emails with independent retries. Service session and PIN invalidation still depend on the Service implementation.
 
 ## Reactivation requires both owner review and employee acceptance
 
@@ -140,7 +146,7 @@ Settings → Teams lets the employee review the request without Dashboard access
 
 ## Employee email runs after commit
 
-Issuance, explicit resend, responses, deactivation and termination schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan employees:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.
+Issuance, explicit resend, responses, deactivation, termination and departure schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan employees:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.
 
 The command claims up to 100 due notices per run. Each send rechecks the current offer, authority, branches, recipient eligibility and original deadline. Role replacement alone sends nothing; a queued offer uses the current role. The account link carries no acceptance credential. Responses go only to the current active owner’s verified address and include only the employee name and outcome. Expiry and cancellation send nothing. Legacy team invitations remain separate.
 

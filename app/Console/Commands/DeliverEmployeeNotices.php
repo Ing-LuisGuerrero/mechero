@@ -34,6 +34,8 @@ class DeliverEmployeeNotices extends Command
                 ->selectRaw("id, created_at, deliver_at, attempts, event, reactivation_id as target_id, 'reactivation_notices' as source"))
             ->unionAll(DB::table('employment_changes')->where('deliver_at', '<=', $now)
                 ->selectRaw("id, created_at, deliver_at, attempts, event, membership_id as target_id, 'employment_changes' as source"))
+            ->unionAll(DB::table('departure_owner_notices')->where('deliver_at', '<=', $now)
+                ->selectRaw("id, created_at, deliver_at, attempts, 'departed' as event, change_id as target_id, 'departure_owner_notices' as source"))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
         if ($due->isEmpty()) {
             return self::SUCCESS;
@@ -67,6 +69,7 @@ class DeliverEmployeeNotices extends Command
             $mail = CarbonImmutable::parse($notice->created_at, 'UTC')->gt($now->subDays(30))
                 ? DB::transaction(fn () => match ($notice->source) {
                     'employment_changes' => $this->employmentMessage($notice->target_id, $notice->event),
+                    'departure_owner_notices' => $this->departureOwnerMessage($notice->target_id, $permissions),
                     'reactivation_notices' => $this->reactivationMessage($notice->target_id, $notice->event, $permissions, $clock),
                     'employee_invitation_notices' => $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions),
                     default => throw new \LogicException('Unknown employee notice source.'),
@@ -133,7 +136,24 @@ class DeliverEmployeeNotices extends Command
             ->whereNotNull('users.email_verified_at')->toBase()->first(['teams.name', 'users.email']);
 
         return $recipient ? ['to' => $recipient->email, 'subject' => 'Mechero access update',
-            'body' => "Your employee access at {$recipient->name} was {$event}."] : null;
+            'body' => $event === 'departed' ? "You left {$recipient->name}." : "Your employee access at {$recipient->name} was {$event}."] : null;
+    }
+
+    /** @return array{to: string, subject: string, body: string}|null */
+    private function departureOwnerMessage(int $change, EffectivePermissions $permissions): ?array
+    {
+        $departure = DB::table('employment_changes')->where('id', $change)->where('event', 'departed')->firstOrFail();
+        $restaurant = Team::query()->where('is_personal', false)->whereKey($departure->restaurant_id)->sharedLock()->first();
+        if (! $restaurant) {
+            return null;
+        }
+        $owner = User::query()->find($restaurant->owner_id);
+        if (! $owner?->hasVerifiedEmail() || ! $permissions->activeEmployment($restaurant, $owner)) {
+            return null;
+        }
+
+        return ['to' => $owner->email, 'subject' => 'Mechero employee departure',
+            'body' => "Employee #{$departure->membership_id} left {$restaurant->name}."];
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

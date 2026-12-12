@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\EmployeeLifecycleController;
 use App\Http\Controllers\Settings\EmploymentOfferController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\ReactivationResponseController;
@@ -33,6 +34,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('settings/teams', [TeamController::class, 'index'])->name('teams.index');
     Route::post('settings/teams', [TeamController::class, 'store'])->name('teams.store');
+    Route::get('settings/teams/{restaurant}/leave', [EmployeeLifecycleController::class, 'reviewDeparture'])->name('teams.departure');
+    Route::delete('settings/teams/{restaurant}/leave', [EmployeeLifecycleController::class, 'leave'])->name('teams.leave');
 
     Route::get('settings/offers/{offer}', [EmploymentOfferController::class, 'show'])->whereNumber('offer')->name('offers.show');
     Route::post('settings/offers/{offer}', [EmploymentOfferController::class, 'respond'])->whereNumber('offer')->name('offers.respond');
@@ -44,7 +47,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('settings/teams/{team}', [TeamController::class, 'update'])->name('teams.update');
         Route::delete('settings/teams/{team}', [TeamController::class, 'destroy'])->name('teams.destroy');
         Route::post('settings/teams/{team}/switch', [TeamController::class, 'switch'])->name('teams.switch');
-        Route::delete('settings/teams/{team}/leave', [TeamController::class, 'leave'])->name('teams.leave');
 
         Route::patch('settings/teams/{team}/members/{user}', [TeamMemberController::class, 'update'])->name('teams.members.update');
         Route::delete('settings/teams/{team}/members/{user}', [TeamMemberController::class, 'destroy'])->name('teams.members.destroy');

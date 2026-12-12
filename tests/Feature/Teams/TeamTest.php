@@ -240,7 +240,7 @@ test('deleting non current team leaves current team unchanged', function () {
     expect($user->fresh()->current_team_id)->toEqual($personalTeam->id);
 });
 
-test('members can leave non personal teams', function () {
+it('requires a reviewed departure and current password instead of deleting a membership', function () {
     $owner = User::factory()->create();
     $member = User::factory()->create();
     $team = Team::factory()->create();
@@ -248,12 +248,16 @@ test('members can leave non personal teams', function () {
     $team->members()->attach($owner, ['role' => TeamRole::Owner->value]);
     $team->members()->attach($member, ['role' => TeamRole::Member->value]);
 
-    $response = $this
-        ->actingAs($member)
-        ->delete(route('teams.leave', $team));
+    $url = route('teams.leave', $team);
+    $this->actingAs($member)->delete($url)->assertSessionHasErrors(['password', 'confirmed', 'revision']);
+    expect($member->belongsToTeam($team))->toBeTrue();
+    $review = $this->get($url)->assertOk()->inertiaProps('employee');
+    $this->withCookie(config('session.cookie'), session()->getId());
+    $response = $this->delete($url, $review + ['password' => 'password', 'confirmed' => true]);
 
     $response->assertRedirect(route('teams.index'));
-    $response->assertInertiaFlash('toast', ['type' => 'success', 'message' => "You left the team \"{$team->name}\""]);
+    $response->assertInertiaFlash('toast', ['type' => 'success', 'message' => "You left {$team->name}."]);
+    $this->assertDatabaseHas('team_members', ['id' => $review['membership'], 'status' => 'terminated']);
 
     expect($member->fresh()->belongsToTeam($team))->toBeFalse();
 });
@@ -274,9 +278,10 @@ test('leaving current team switches to alphabetically first remaining team', fun
 
     $member->update(['current_team_id' => $zuluTeam->id]);
 
-    $response = $this
-        ->actingAs($member)
-        ->delete(route('teams.leave', $zuluTeam));
+    $url = route('teams.leave', $zuluTeam);
+    $review = $this->actingAs($member)->get($url)->inertiaProps('employee');
+    $this->withCookie(config('session.cookie'), session()->getId());
+    $response = $this->delete($url, $review + ['password' => 'password', 'confirmed' => true]);
 
     $response->assertRedirect(route('teams.index'));
 
