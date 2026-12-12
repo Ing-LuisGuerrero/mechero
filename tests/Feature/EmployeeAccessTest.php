@@ -273,6 +273,15 @@ it('keeps each employment period’s roles and original deadline when an employe
         '2029-02-28 23:59:00.123456', '2029-02-28 23:59:00.123456', '2029-03-01 00:00:00.123456',
     ])->and($changes->map(fn ($change) => json_decode($change->historical_role_ids))->all())
         ->toBe([[$admin->id, $service->id], [$admin->id, $service->id], [$service->id]]);
+
+    $directory = app(EmployeeAccessDirectory::class);
+    $now = CarbonImmutable::parse('2029-03-01 00:00:00.123455', 'UTC');
+    expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
+    $now = $now->addMicrosecond();
+    expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->toBe([$this->owner->name]);
+    $this->assertDatabaseCount('employment_changes', 3);
+    $member->refresh()->update(['status' => EmploymentStatus::Active]);
+    expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
 });
 
 it('rejects earlier assignment and delegation reviews when a rehired administrator has the same roles', function () {

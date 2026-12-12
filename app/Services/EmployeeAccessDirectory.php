@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  */
 class EmployeeAccessDirectory
 {
-    public function __construct(private EffectivePermissions $permissions) {}
+    public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock) {}
 
     /**
      * Inactive/terminated assignments are reference only, never effective grants.
@@ -34,7 +34,14 @@ class EmployeeAccessDirectory
             $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
                 ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
 
-            return array_values($restaurant->memberships()->with('user:id,name')->orderBy('id')->get()
+            // A returning employee reuses the membership. An earlier period must not hide a later one.
+            $expired = DB::table('employment_changes')->select('membership_id')->where('restaurant_id', $restaurant->id)
+                ->whereIn('event', ['terminated', 'departed'])->groupBy('membership_id')
+                ->havingRaw('MAX(retention_ends_at) <= ?', [$this->clock->now()->format('Y-m-d H:i:s.u')]);
+
+            return array_values($restaurant->memberships()
+                ->where(fn ($query) => $query->where('status', '!=', EmploymentStatus::Terminated)->orWhereNotIn('id', $expired))
+                ->with('user:id,name')->orderBy('id')->get()
                 ->map(function ($employment) use ($branches, $roles, $assignments) {
                     $assignedRoles = [];
                     foreach ($assignments->get($employment->id, []) as $assignment) {
