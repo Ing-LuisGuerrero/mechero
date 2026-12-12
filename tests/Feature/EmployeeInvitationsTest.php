@@ -67,6 +67,52 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('shows only delegated choices to an inviter without revealing the invitation directory', function () {
+    $id = ($this->issue)();
+    $issuer = ($this->admin)(Permission::InviteEmployees, [$this->all->id, $this->personnel->id]);
+    $url = route('employee-invitations.index', $this->restaurant);
+    $this->dashboardAs($issuer, $this->restaurant)->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertDontSee($this->recipient->email)->assertInertia(fn ($page) => $page->component('employee-invitations')
+        ->missing('auth')->missing('teams')->where('offers', null)->where('manageRoles', null)
+        ->where('issueRoles', [$this->all->id])->has('choices', 1)->where('choices.0.grants.service:access.scope', 'all_branches'));
+    $data = ['email' => 'guest@example.test', 'role' => $this->all->id, 'attempt' => (string) Str::uuid()];
+    $this->post($url, ['role' => $this->named->id] + $data)->assertForbidden();
+    $this->post($url, $data)->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->delete("$url/$id", ['revision' => 1])->assertForbidden();
+    $this->assertDatabaseCount('employee_invitations', 2);
+    $this->assertDatabaseCount('team_invitations', 0);
+});
+
+it('keeps invitation viewing independent from issuing, resending and cancelling in Dashboard', function () {
+    $id = ($this->issue)();
+    $viewer = ($this->admin)(Permission::ViewInvitations, []);
+    $url = route('employee-invitations.index', $this->restaurant);
+    $this->dashboardAs($viewer, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page->where('offers.0.email', $this->recipient->email)
+        ->where('issueRoles', null)->where('manageRoles', null)->where('choices', [])->missing('offers.0.authorizer_id'));
+    $this->post($url, ['email' => 'another@example.test', 'role' => $this->named->id, 'attempt' => (string) Str::uuid()])->assertForbidden();
+    $this->post("$url/$id/resend", ['revision' => 1, 'attempt' => (string) Str::uuid()])->assertForbidden();
+    $this->delete("$url/$id", ['revision' => 1])->assertForbidden();
+    $admin = ($this->admin)(Permission::AdministerInvitations, [$this->all->id]);
+    $this->dashboardAs($admin, $this->restaurant)->get($url)->assertForbidden();
+    $this->put("$url/$id", ['revision' => 1, 'role' => $this->all->id])->assertRedirectToRoute('dashboard', $this->restaurant);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'authorizer_id' => $admin->id, 'revision' => 2]);
+});
+
+it('rejects stale Dashboard actions after role replacement, a session change or restaurant withdrawal', function () {
+    $id = ($this->issue)();
+    $url = route('employee-invitations.index', $this->restaurant);
+    $binding = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('dashboard.binding');
+    $this->put("$url/$id", ['revision' => 1, 'role' => $this->all->id])->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->delete("$url/$id", ['revision' => 1])->assertSessionHasErrors('invitation');
+    $this->dashboardAs($this->owner, $this->restaurant)->withHeader('X-Dashboard-Context', $binding)->delete("$url/$id", ['revision' => 2])->assertForbidden();
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'pending']);
+    $this->restaurant->update(['withdrawn_at' => now()]);
+    $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page->where('offers.0.status', 'cancelled')
+        ->where('issueRoles', null)->where('manageRoles', null));
+    $this->post("$url/$id/resend", ['revision' => 2, 'attempt' => (string) Str::uuid()])->assertForbidden();
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+});
+
 it('keeps the exact three-day deadline after resend and replacement', function (int $offset, string $expected) {
     $id = ($this->issue)();
     $original = ($this->review)($id);

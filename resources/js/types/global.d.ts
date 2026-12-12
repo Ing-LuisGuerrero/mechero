@@ -15,6 +15,7 @@ declare module '@inertiajs/core' {
             dashboard?: {
                 catalog: boolean;
                 employees: boolean;
+                invitations: boolean;
                 roles: boolean;
                 readOnly: boolean;
                 binding: string;

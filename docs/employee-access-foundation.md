@@ -120,7 +120,9 @@ Choices preserve duplicate snapshot references without changing grants or exposi
 
 Recipient operations reload the verified account before locking the restaurant. A review binds the account to the specific offer revision. Acceptance rechecks authority, scope, time and employment, then activates exactly that snapshot. Retrying a completed response returns its outcome without restoring access. Returning after termination clears old assignments and delegation. No acceptance creates an authenticated session or a PIN.
 
-These are internal use cases. Dashboard and personal-account routes must enforce their respective session boundaries before calling them. Issuance, explicit resend and responses record notification intent atomically; no email is sent yet. Delivery must recheck the recipient, offer and deadline before sending and must never retry an access transition. Legacy invitation routes and records are unchanged.
+Dashboard → Invitations separates the creation form from invitation history. Invite employees allows creation without exposing other recipients. View invitations permits history without granting actions. Administrators can cancel pending offers even with an empty delegation list. The eligible roles for resend and replacement come from the acting administrator’s current list. Dashboard checks session and restaurant binding on every change and rejects stale revisions.
+
+Personal-account review and response still need authenticated routes. Issuance, explicit resend and responses record notification intent atomically; no email is sent yet. Delivery must recheck the recipient, offer and deadline before sending and must never retry an access transition. Legacy invitation routes and records are unchanged.
 
 ## All included mutations share one lock order
 

@@ -3,6 +3,7 @@ import { RoleDetails, type Role } from '@/components/role-details';
 import { Badge } from '@/components/ui/badge';
 import { edit as assignments } from '@/routes/assignments';
 import { edit } from '@/routes/delegation';
+import { index as invitations } from '@/routes/employee-invitations';
 
 type Employee = {
     membership_id: number;
@@ -21,7 +22,7 @@ export default function Employees({
     assignmentTargets: number[];
     delegationTargets: number[];
 }) {
-    const { currentTeam, errors } = usePage().props;
+    const { currentTeam, dashboard, errors } = usePage().props;
     return (
         <main className="w-full max-w-4xl space-y-6 p-6 md:p-10">
             <Head title="Employees" />
@@ -29,9 +30,19 @@ export default function Employees({
                 <p className="text-sm font-medium text-muted-foreground">
                     {currentTeam?.name}
                 </p>
-                <h1 className="text-3xl font-semibold tracking-tight">
-                    Employees
-                </h1>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h1 className="text-3xl font-semibold tracking-tight">
+                        Employees
+                    </h1>
+                    {dashboard?.invitations && (
+                        <Link
+                            className="text-sm font-medium underline underline-offset-4"
+                            href={invitations(currentTeam!.slug)}
+                        >
+                            Employee invitations
+                        </Link>
+                    )}
+                </div>
                 <p className="text-sm text-muted-foreground">
                     Select an assigned role to see its permissions and scope.
                 </p>

@@ -4,6 +4,7 @@ use App\Http\Controllers\DashboardLoginController;
 use App\Http\Controllers\DashboardSessionController;
 use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
+use App\Http\Controllers\EmployeeInvitationController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\RoleAssignmentController;
@@ -49,6 +50,13 @@ Route::prefix('{current_team}')
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
+        Route::prefix('employees/invitations')->name('employee-invitations.')->controller(EmployeeInvitationController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::put('{invitation}', 'manage')->whereNumber('invitation')->name('replace');
+            Route::post('{invitation}/resend', 'manage')->whereNumber('invitation')->name('resend');
+            Route::delete('{invitation}', 'manage')->whereNumber('invitation')->name('cancel');
+        });
         Route::prefix('employees/{membership}/roles')->whereNumber('membership')->name('assignments.')->controller(RoleAssignmentController::class)->group(function () {
             Route::get('/', 'edit')->name('edit');
             Route::put('{role}', 'change')->whereNumber('role')->name('assign');

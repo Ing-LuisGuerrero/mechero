@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
-import { ShieldCheck, Users, Utensils } from 'lucide-react';
+import { Mail, ShieldCheck, Users, Utensils } from 'lucide-react';
 import { employees, roles } from '@/routes';
+import { index as invitations } from '@/routes/employee-invitations';
 import { index as products } from '@/routes/products';
 
 export function useDashboardTools() {
@@ -23,6 +24,14 @@ export function useDashboardTools() {
             href: employees.url(currentTeam.slug),
             icon: Users,
             description: 'View employment status and assigned roles.',
+        });
+    }
+    if (dashboard.invitations) {
+        tools.push({
+            title: 'Invitations',
+            href: invitations.url(currentTeam.slug),
+            icon: Mail,
+            description: 'Employee invitations and deadlines.',
         });
     }
     if (dashboard.roles) {

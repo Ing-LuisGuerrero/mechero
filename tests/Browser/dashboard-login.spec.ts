@@ -10,6 +10,55 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('an owner can change and resend a pending invitation without extending its deadline', async ({
+    page,
+    context,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await page.getByRole('link', { name: 'Employee invitations' }).click();
+    await page.getByLabel('Email address').fill('new@example.test');
+    await page.getByRole('combobox', { name: 'Initial role' }).click();
+    await page.getByRole('option', { name: 'Floor team #1' }).click();
+    await expect(page.getByText('Centro')).toBeVisible();
+    await page.getByRole('button', { name: 'Create invitation' }).click();
+    await expect(page.getByText('Invitation created.')).toBeVisible();
+    const offer = page
+        .getByRole('article')
+        .filter({ hasText: 'new@example.test' });
+    const deadline = await offer.locator('time').getAttribute('datetime');
+    expect(deadline).toBeTruthy();
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await expect(stale.getByRole('article')).toContainText('Floor team #1');
+    await offer.getByText('Change role').click();
+    await offer.getByRole('combobox').click();
+    await page.getByRole('option', { name: 'Floor team #2' }).click();
+    await expect(
+        offer.getByText('Includes current and future branches.'),
+    ).toBeVisible();
+    await offer.getByText('Save role').click();
+    await expect(
+        page.getByText('Role changed. The deadline is unchanged.'),
+    ).toBeVisible();
+    await stale.getByText('Cancel invitation').click();
+    await expect(stale.getByRole('alert')).toContainText(
+        'The offered role changed',
+    );
+    await stale.close();
+    await offer.getByText('Resend').click();
+    await expect(
+        page.getByText('Resend requested. The deadline is unchanged.'),
+    ).toBeVisible();
+    await expect(offer.locator('time')).toHaveAttribute('datetime', deadline!);
+    await offer.getByText('Cancel invitation').click();
+    await expect(offer.getByText('cancelled')).toBeVisible();
+    await page.reload();
+    await expect(offer).toContainText('Floor team #2');
+    await expect(offer.getByRole('button')).toHaveCount(0);
+});
+
 test('an owner can assign and remove a second role and see when access overlaps', async ({
     page,
 }) => {

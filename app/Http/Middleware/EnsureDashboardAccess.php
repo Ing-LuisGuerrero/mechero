@@ -43,7 +43,8 @@ class EnsureDashboardAccess
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
-                'dashboard', 'employees', 'roles', 'delegation.edit', 'assignments.edit', 'products.index', 'products.create', 'products.edit' => false,
+                'dashboard', 'employees', 'roles', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
+                'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
                 'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
                 default => abort(403),
@@ -55,7 +56,10 @@ class EnsureDashboardAccess
                 $owner = $actor->id === $current->owner_id;
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
+                $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
+                    || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
                 if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*'))
+                    || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))
                     || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
                     throw new AuthorizationException;
@@ -68,7 +72,7 @@ class EnsureDashboardAccess
                 }
                 $this->context->establish($current);
                 $request->attributes->set('dashboard', [
-                    'catalog' => $owner, 'employees' => $employees, 'roles' => $roles,
+                    'catalog' => $owner, 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
                     'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,
                 ]);
                 $response = $next($request);
