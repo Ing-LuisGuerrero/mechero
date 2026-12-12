@@ -6,6 +6,7 @@ use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
+use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\Teams\TeamInvitationController;
 use App\Http\Middleware\EnsureDashboardAccess;
@@ -48,6 +49,11 @@ Route::prefix('{current_team}')
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::get('employees', [EmployeeAccessController::class, 'employees'])->name('employees');
+        Route::prefix('employees/{membership}/roles')->whereNumber('membership')->name('assignments.')->controller(RoleAssignmentController::class)->group(function () {
+            Route::get('/', 'edit')->name('edit');
+            Route::put('{role}', 'change')->whereNumber('role')->name('assign');
+            Route::delete('{role}', 'change')->whereNumber('role')->name('remove');
+        });
         Route::get('employees/{membership}/delegation', [DelegationController::class, 'edit'])->whereNumber('membership')->name('delegation.edit');
         Route::put('employees/{membership}/delegation', [DelegationController::class, 'update'])->whereNumber('membership')->name('delegation.update');
         Route::get('roles', [EmployeeAccessController::class, 'roles'])->name('roles');

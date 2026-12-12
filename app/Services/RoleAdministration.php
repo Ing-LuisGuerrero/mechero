@@ -200,7 +200,7 @@ class RoleAdministration
     public function assignmentChoices(Team $restaurant, User $actor, User $employee): array
     {
         return DB::transaction(function () use ($restaurant, $actor, $employee) {
-            $restaurant = $this->lockRestaurant($restaurant);
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
             if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
                 throw new AuthorizationException('Dashboard entry is required for role changes.');
             }
@@ -259,7 +259,7 @@ class RoleAdministration
     public function removalRetainsAccess(Team $restaurant, User $actor, User $employee, RoleSnapshot $role): bool
     {
         return DB::transaction(function () use ($restaurant, $actor, $employee, $role) {
-            $restaurant = $this->lockRestaurant($restaurant);
+            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
             $this->requireEmployment($restaurant, $employee);
             $role = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->findOrFail($role->id);
             if (! $this->canChangeAssignment($restaurant, $actor, $employee, $role, AccessPermission::RemoveRoles)) {

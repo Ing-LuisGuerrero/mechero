@@ -508,6 +508,60 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('rejects a stale removal when another role no longer covers the employee’s branch', function () {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $url = route('assignments.edit', [$this->restaurant, $id]);
+    $page = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertInertia(fn ($page) => $page->component('assignments')->missing('auth')->missing('employee.email')
+            ->where('roles.0.retainsAccess', false)->where('roles.0.grants.service:access.branches.0.name', 'North')
+            ->where('roles.1.grants.service:access.scope', 'all_branches'));
+    $this->put("$url/$all->id", ['revision' => $page->inertiaProps('revision')])->assertRedirect($url)->assertSessionHasNoErrors();
+    $data = ['revision' => $this->get($url)->assertInertia(fn ($page) => $page->where('roles.0.retainsAccess', true)
+        ->where('roles.1.retainsAccess', true))->inertiaProps('revision')];
+    $this->delete("$url/$all->id", $data)->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->delete("$url/$north->id", $data)->assertSessionHasErrors('assignment');
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$north->id]);
+});
+
+it('limits Dashboard role changes to the administrator’s current delegation and ordinary employees', function () {
+    $admin = employeeAt($this->restaurant);
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $admin, $personnel);
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $url = route('assignments.edit', [$this->restaurant, $id]);
+    $this->dashboardAs($admin, $this->restaurant)->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('assignmentTargets', [$id]));
+    $data = ['revision' => $this->get($url)->assertInertia(fn ($page) => $page->has('roles', 1)->where('roles.0.id', $service->id))->inertiaProps('revision')];
+    $this->put("$url/$personnel->id", $data)->assertForbidden();
+    $this->put("$url/$service->id", $data)->assertRedirect($url)->assertSessionHasNoErrors();
+    $data = ['revision' => $this->get($url)->assertInertia(fn ($page) => $page->where('roles.0.removable', true))->inertiaProps('revision')];
+    $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
+    $this->delete("$url/$service->id", $data)->assertForbidden();
+    $this->get($url)->assertInertia(fn ($page) => $page->where('roles.0.removable', false));
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$service->id]);
+});
+
+it('allows only session-bound removal of existing roles after withdrawal', function () {
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->owner, $service);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->owner)->id;
+    $url = route('assignments.edit', [$this->restaurant, $id]);
+    $this->restaurant->update(['withdrawn_at' => now()]);
+    $page = $this->dashboardAs($this->owner, $this->restaurant)->get($url);
+    $data = ['revision' => $page->inertiaProps('revision')];
+    $this->dashboardAs($this->owner, $this->restaurant)->withHeader('X-Dashboard-Context', $page->inertiaProps('dashboard.binding'))->delete("$url/$service->id", $data)->assertForbidden();
+    $this->assertDatabaseCount('role_assignments', 1);
+    $this->dashboardAs($this->owner, $this->restaurant)->delete("$url/$service->id", $data)->assertRedirect($url)->assertSessionHasNoErrors();
+    $revision = $this->get($url)->assertInertia(fn ($page) => $page->where('roles', []))->inertiaProps('revision');
+    $this->put("$url/$service->id", ['revision' => $revision])->assertForbidden();
+    $this->assertDatabaseCount('role_assignments', 0);
+    expect($this->restaurant->fresh()->owner_id)->toBe($this->owner->id);
+});
+
 it('lets the owner save and clear one administrator’s list without granting Service access', function () {
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);

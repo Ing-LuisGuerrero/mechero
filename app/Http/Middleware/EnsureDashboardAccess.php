@@ -43,8 +43,8 @@ class EnsureDashboardAccess
             // Check entry before Laravel binds a product or shares page data.
             $restaurant = Team::query()->where('is_personal', false)->where('slug', $request->route('current_team'))->firstOrFail();
             $write = match ($request->route()?->getName()) {
-                'dashboard', 'employees', 'roles', 'delegation.edit', 'products.index', 'products.create', 'products.edit' => false,
-                'role-creation.review', 'role-creation.store', 'delegation.update',
+                'dashboard', 'employees', 'roles', 'delegation.edit', 'assignments.edit', 'products.index', 'products.create', 'products.edit' => false,
+                'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
                 default => abort(403),
             };
@@ -56,13 +56,14 @@ class EnsureDashboardAccess
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 if ((! $owner && $request->routeIs('products.*', 'role-creation.*', 'delegation.*'))
-                    || (! $employees && $request->routeIs('employees'))
-                    || (! $roles && $request->routeIs('roles'))) {
+                    || (! $employees && $request->routeIs('employees', 'assignments.*'))
+                    || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
                     throw new AuthorizationException;
                 }
                 // An open form belongs to the original session and destination,
                 // even if another tab signs in again as the same owner.
-                if ($write && ($current->withdrawn_at !== null || ! hash_equals($binding, (string) $request->header('X-Dashboard-Context')))) {
+                if ($write && (($current->withdrawn_at !== null && ! $request->routeIs('assignments.remove'))
+                    || ! hash_equals($binding, (string) $request->header('X-Dashboard-Context')))) {
                     throw new AuthorizationException;
                 }
                 $this->context->establish($current);

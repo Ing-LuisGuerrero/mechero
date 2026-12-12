@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AccessPermission;
 use App\Models\Team;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
@@ -18,18 +19,27 @@ class EmployeeAccessController extends Controller
         $actor = $request->user('dashboard');
         $employees = $this->directory->employees($current_team, $actor);
         $administrators = [];
-        if ($actor->id === $current_team->owner_id) {
-            $ownerMembership = $permissions->activeEmployment($current_team, $actor);
-            foreach ($employees as $employee) {
-                if ($employee['membership_id'] !== $ownerMembership?->id && $employee['role_state'] === 'current'
-                    && array_any($employee['roles'], fn ($role) => $permissions->grantsPersonnelAdministration($role['grants']))) {
-                    $administrators[] = $employee['membership_id'];
-                }
+        $targets = [];
+        $owner = $actor->id === $current_team->owner_id;
+        $canManage = $permissions->has($current_team, $actor, AccessPermission::ViewRoles)
+            && ($permissions->has($current_team, $actor, AccessPermission::AssignRoles) || $permissions->has($current_team, $actor, AccessPermission::RemoveRoles));
+        $ownerId = $current_team->memberships()->where('user_id', $current_team->owner_id)->value('id');
+        foreach ($employees as $employee) {
+            if ($employee['role_state'] !== 'current') {
+                continue;
+            }
+            $id = $employee['membership_id'];
+            $admin = array_any($employee['roles'], fn ($role) => $permissions->grantsPersonnelAdministration($role['grants']));
+            if ($owner && $id !== $ownerId && $admin) {
+                $administrators[] = $id;
+            }
+            if ($canManage && ($owner || ($id !== $ownerId && ! $admin))) {
+                $targets[] = $id;
             }
         }
 
         return Inertia::render('employees', [
-            'employees' => $employees, 'delegationTargets' => $administrators,
+            'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
         ]);
     }
 

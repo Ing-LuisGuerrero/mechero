@@ -1,0 +1,150 @@
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ChevronLeft } from 'lucide-react';
+import { useState } from 'react';
+import PendingActionButton from '@/components/pending-action-button';
+import {
+    PermissionList,
+    templateNames,
+    type Role,
+} from '@/components/role-details';
+import { employees } from '@/routes';
+import { assign, remove } from '@/routes/assignments';
+
+type Assignment = Role & {
+    assigned: boolean;
+    removable: boolean;
+    retainsAccess: boolean;
+};
+
+export default function Assignments({
+    employee,
+    roles,
+    revision,
+}: {
+    employee: { name: string; membership_id: number };
+    roles: Assignment[];
+    revision: string;
+}) {
+    const {
+        props: { currentTeam, dashboard, errors },
+        flash,
+    } = usePage();
+    const [pending, setPending] = useState<number | null>(null);
+    const id = employee.membership_id;
+    const slug = currentTeam!.slug;
+
+    function change(role: Assignment) {
+        const action = role.assigned ? remove : assign;
+        router.visit(action([slug, id, role.id]), {
+            data: { revision },
+            headers: { 'X-Dashboard-Context': dashboard!.binding },
+            onStart: () => setPending(role.id),
+            onFinish: () => setPending(null),
+        });
+    }
+
+    return (
+        <main className="w-full max-w-4xl space-y-6 p-6 md:p-10">
+            <Head title="Manage roles" />
+            <Link
+                className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
+                href={employees(slug)}
+            >
+                <ChevronLeft className="size-4" /> Employees
+            </Link>
+            <header className="space-y-2 wrap-anywhere">
+                <p className="text-sm font-medium text-muted-foreground">
+                    {currentTeam!.name} · Manage roles · Employee #{id}
+                </p>
+                <h1 className="text-3xl font-semibold tracking-tight">
+                    {employee.name}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                    {dashboard!.readOnly
+                        ? 'This restaurant is withdrawn. You can only remove roles.'
+                        : 'Changes take effect immediately. To replace a role, assign the new one first.'}
+                </p>
+            </header>
+            {errors.assignment ? (
+                <p role="alert" className="text-sm text-destructive">
+                    {errors.assignment}
+                </p>
+            ) : (
+                (flash.roleAssigned === id || flash.roleRemoved === id) && (
+                    <p role="status" className="text-sm font-medium">
+                        {flash.roleAssigned === id
+                            ? 'Role assigned.'
+                            : 'Role removed.'}
+                    </p>
+                )
+            )}
+            {[true, false].map((assigned) => {
+                const group = roles.filter(
+                    (role) => role.assigned === assigned,
+                );
+                if (!assigned && dashboard!.readOnly) return null;
+                const title = assigned ? 'Assigned roles' : 'Available roles';
+                return (
+                    <section key={title} className="space-y-3">
+                        <h2 className="text-lg font-semibold">{title}</h2>
+                        <div className="divide-y rounded-xl border bg-card">
+                            {!group.length && (
+                                <p className="p-5 text-sm text-muted-foreground">
+                                    {assigned
+                                        ? 'No assigned roles.'
+                                        : 'No roles available to assign.'}
+                                </p>
+                            )}
+                            {group.map((role) => (
+                                <article
+                                    key={role.id}
+                                    className="space-y-3 p-5 wrap-anywhere"
+                                >
+                                    <div>
+                                        <h3 className="font-medium">
+                                            {role.name} #{role.id}
+                                        </h3>
+                                        <p className="text-sm text-muted-foreground">
+                                            {templateNames[role.template]}
+                                        </p>
+                                    </div>
+                                    <PermissionList role={role} />
+                                    {role.retainsAccess && (
+                                        <p className="text-sm">
+                                            This employee will still have access
+                                            through another role.
+                                        </p>
+                                    )}
+                                    {(!assigned || role.removable) && (
+                                        <PendingActionButton
+                                            processing={pending === role.id}
+                                            disabled={pending !== null}
+                                            variant={
+                                                assigned ? 'outline' : 'default'
+                                            }
+                                            onClick={() => change(role)}
+                                            pendingLabel={
+                                                assigned
+                                                    ? 'Removing…'
+                                                    : 'Assigning…'
+                                            }
+                                            status={
+                                                assigned
+                                                    ? 'Removing role'
+                                                    : 'Assigning role'
+                                            }
+                                        >
+                                            {assigned
+                                                ? 'Remove role'
+                                                : 'Assign role'}
+                                        </PendingActionButton>
+                                    )}
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                );
+            })}
+        </main>
+    );
+}

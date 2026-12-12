@@ -10,6 +10,40 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('an owner can assign and remove a second role and see when access overlaps', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await expect(
+        page.getByRole('link', { name: /Manage roles for Ana Cruz/ }),
+    ).toHaveCount(0);
+    await page
+        .getByRole('link', { name: /Manage roles for Elena Díaz/ })
+        .click();
+    const all = page
+        .getByRole('article')
+        .filter({ hasText: 'Floor team' })
+        .filter({ hasText: 'Includes current and future branches.' });
+    const note = page.getByText(
+        'This employee will still have access through another role.',
+    );
+    await all.getByRole('button', { name: 'Assign role' }).click();
+    await expect(page.getByText('Role assigned.')).toBeVisible();
+    await expect(note).toHaveCount(2);
+    await all.getByRole('button', { name: 'Remove role' }).click();
+    await expect(page.getByText('Role removed.')).toBeVisible();
+    await page.reload();
+    await expect(
+        page
+            .getByRole('article')
+            .filter({ hasText: 'Centro' })
+            .getByRole('button', { name: 'Remove role' }),
+    ).toBeVisible();
+    await expect(note).toHaveCount(0);
+});
+
 test('an owner can delegate a specific role, reject a stale edit and clear the list', async ({
     page,
     context,

@@ -54,7 +54,7 @@ class HandleInertiaRequests extends Middleware
         if ($request->routeIs('dashboard-sign-in')) {
             return ['name' => config('app.name')];
         }
-        if ($request->routeIs('dashboard', 'employees', 'roles', 'delegation.*', 'products.*')) {
+        if ($request->routeIs('dashboard', 'employees', 'roles', 'delegation.*', 'assignments.*', 'products.*')) {
             return [
                 ...parent::share($request),
                 'name' => config('app.name'),

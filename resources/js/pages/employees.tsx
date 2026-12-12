@@ -1,6 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { RoleDetails, type Role } from '@/components/role-details';
 import { Badge } from '@/components/ui/badge';
+import { edit as assignments } from '@/routes/assignments';
 import { edit } from '@/routes/delegation';
 
 type Employee = {
@@ -13,9 +14,11 @@ type Employee = {
 
 export default function Employees({
     employees,
+    assignmentTargets,
     delegationTargets,
 }: {
     employees: Employee[];
+    assignmentTargets: number[];
     delegationTargets: number[];
 }) {
     const { currentTeam, errors } = usePage().props;
@@ -33,9 +36,9 @@ export default function Employees({
                     Select an assigned role to see its permissions and scope.
                 </p>
             </header>
-            {errors.delegation && (
+            {(errors.delegation || errors.assignment) && (
                 <p role="alert" className="text-sm text-destructive">
-                    {errors.delegation}
+                    {errors.delegation || errors.assignment}
                 </p>
             )}
             <ul className="divide-y rounded-xl border bg-card">
@@ -58,6 +61,20 @@ export default function Employees({
                             >
                                 {employee.status}
                             </Badge>
+                            {assignmentTargets.includes(
+                                employee.membership_id,
+                            ) && (
+                                <Link
+                                    aria-label={`Manage roles for ${employee.name}, employee #${employee.membership_id}`}
+                                    className="basis-full text-sm font-medium underline underline-offset-4"
+                                    href={assignments([
+                                        currentTeam!.slug,
+                                        employee.membership_id,
+                                    ])}
+                                >
+                                    Manage roles · #{employee.membership_id}
+                                </Link>
+                            )}
                             {delegationTargets.includes(
                                 employee.membership_id,
                             ) && (

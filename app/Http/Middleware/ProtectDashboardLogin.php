@@ -21,7 +21,7 @@ class ProtectDashboardLogin extends PreventRequestForgery
     /** @param Request $request */
     public function handle($request, Closure $next): Response
     {
-        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'roles', 'role-creation.*', 'delegation.*', 'products.*')) {
+        if (! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'roles', 'role-creation.*', 'delegation.*', 'assignments.*', 'products.*')) {
             return $next($request);
         }
 

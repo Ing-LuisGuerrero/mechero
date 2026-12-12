@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\EmploymentStatus;
+use App\Models\RoleSnapshot;
+use App\Models\Team;
+use App\Services\EffectivePermissions;
+use App\Services\EmployeeAccessDirectory;
+use App\Services\RoleAdministration;
+use DomainException;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class RoleAssignmentController extends Controller
+{
+    public function __construct(private RoleAdministration $roles, private EffectivePermissions $permissions) {}
+
+    public function edit(Request $request, Team $current_team, int $membership): Response|RedirectResponse
+    {
+        $employment = $current_team->memberships()->findOrFail($membership);
+        if ($employment->status !== EmploymentStatus::Active) {
+            return to_route('employees', $current_team);
+        }
+        $actor = $request->user('dashboard');
+        $employee = $employment->user;
+        $choices = $this->roles->assignmentChoices($current_team, $actor, $employee);
+        $assigned = $this->permissions->roles($current_team, $employee)->keyBy('id');
+        $branches = $current_team->branches()->pluck('name', 'id')->all();
+        $roles = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
+            ->whereIn('id', [...$assigned->modelKeys(), ...$choices['assignable']])->orderBy('id')->get();
+
+        return Inertia::render('assignments', [
+            'employee' => ['name' => $employee->name, 'membership_id' => $membership],
+            'revision' => $this->revision($membership, $assigned->modelKeys()),
+            'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $current_team, $actor, $employee) {
+                $removable = in_array($role->id, $choices['removable'], true);
+
+                return [
+                    'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
+                    'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches),
+                    'assigned' => $assigned->has($role->id), 'removable' => $removable,
+                    'retainsAccess' => $removable && $this->roles->removalRetainsAccess($current_team, $actor, $employee, $role),
+                ];
+            }),
+        ]);
+    }
+
+    public function change(Request $request, Team $current_team, int $membership, int $role): RedirectResponse
+    {
+        $employment = $current_team->memberships()->findOrFail($membership);
+        $snapshot = RoleSnapshot::query()->where('restaurant_id', $current_team->id)->findOrFail($role);
+        if ($employment->status !== EmploymentStatus::Active) {
+            return to_route('employees', $current_team)->withErrors(['assignment' => 'This employee is no longer active. No changes were saved.']);
+        }
+        $redirect = to_route('assignments.edit', [$current_team, $membership]);
+        $assigned = $this->permissions->roles($current_team, $employment->user)->modelKeys();
+        if ($request->input('revision') !== $this->revision($membership, $assigned)) {
+            return $redirect->withErrors(['assignment' => 'Assignments changed. Review the current roles and try again.']);
+        }
+        $assign = $request->routeIs('assignments.assign');
+        try {
+            if ($assign) {
+                $this->roles->assign($current_team, $request->user('dashboard'), $employment->user, $snapshot);
+            } else {
+                $this->roles->remove($current_team, $request->user('dashboard'), $employment->user, $snapshot);
+            }
+        } catch (DomainException $error) {
+            return $redirect->withErrors(['assignment' => $error->getMessage()]);
+        }
+        Inertia::flash($assign ? 'roleAssigned' : 'roleRemoved', $membership);
+
+        return $redirect;
+    }
+
+    /** @param array<int, int|string> $ids */
+    private function revision(int $membership, array $ids): string
+    {
+        sort($ids);
+
+        return hash('sha256', json_encode([$membership, $ids], JSON_THROW_ON_ERROR));
+    }
+}
