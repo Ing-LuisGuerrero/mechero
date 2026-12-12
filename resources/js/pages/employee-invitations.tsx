@@ -221,8 +221,8 @@ export default function EmployeeInvitations({
             {(issueRoles || manageRoles) && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Mail className="size-4 shrink-0" />
-                    Email delivery is not connected yet. Creating or resending
-                    an invitation won’t send an email.
+                    Creating or resending an invitation queues an email. The
+                    deadline stays the same even if delivery is delayed.
                 </p>
             )}
             {issueRoles && (

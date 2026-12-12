@@ -17,8 +17,12 @@ use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Symfony\Component\Mailer\Exception\TransportException;
 
 beforeEach(function () {
     $this->time = CarbonImmutable::parse('2026-12-30 23:50:00.123456', 'UTC');
@@ -66,6 +70,112 @@ beforeEach(function () {
     $this->review = fn (int $id) => $this->invitations->review($this->restaurant, $this->recipient, $id);
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
+
+it('emails the current offer and original deadline once per issuance or explicit resend', function () {
+    $messages = Mail::mailer()->getSymfonyTransport()->messages();
+    $id = ($this->issue)();
+    $this->time = $this->time->addDays(2);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
+    expect($messages)->toBeEmpty();
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    expect($messages)->toHaveCount(1);
+    $attempt = (string) Str::uuid();
+    foreach ([1, 2] as $submission) {
+        $this->invitations->resend($this->restaurant, $this->owner, $id, 2, $attempt);
+        $this->artisan('invitations:deliver')->assertSuccessful();
+    }
+    expect($messages)->toHaveCount(2);
+    foreach ($messages as $sent) {
+        $email = $sent->getOriginalMessage();
+        expect($email->getTo())->toHaveCount(1)->and($email->getTo()[0]->getAddress())->toBe('elena@example.test')
+            ->and($email->getTextBody())->toContain('Casa Norte', "Service access #{$this->all->id}", '2027-01-02 23:50:00.123456 UTC', route('teams.index'))
+            ->not->toContain($attempt, ($this->review)($id)['revision'], $this->owner->email);
+    }
+});
+
+it('sends only the employee name and outcome once to the current verified owner', function (bool $accept, string $status) {
+    $id = ($this->issue)();
+    $revision = ($this->review)($id)['revision'];
+    $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, $accept);
+    $newOwner = User::factory()->create();
+    $this->restaurant->memberships()->create(['user_id' => $newOwner->id, 'role' => TeamRole::Member]);
+    $this->restaurant->update(['owner_id' => $newOwner->id]);
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, $accept);
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+    expect($email->getTo())->toHaveCount(1)->and($email->getTo()[0]->getAddress())->toBe($newOwner->email)
+        ->and($email->getTextBody())->toBe("{$this->recipient->name} {$status} the invitation.");
+})->with([[true, 'accepted'], [false, 'declined']]);
+
+it('suppresses undeliverable invitations without changing their stored state', function (string $reason) {
+    $id = ($this->issue)();
+    match ($reason) {
+        'expired' => $this->time = $this->time->addDays(3),
+        'cancelled' => $this->invitations->cancel($this->restaurant, $this->owner, $id, 1),
+        'closed branch' => DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]),
+        'employed' => $this->restaurant->memberships()->create(['user_id' => $this->recipient->id, 'role' => TeamRole::Member]),
+        'lost authority' => $this->restaurant->memberships()->update(['status' => 'inactive']),
+    };
+    $before = EmployeeInvitation::find($id)->status;
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    expect(Mail::mailer()->getSymfonyTransport()->messages())->toBeEmpty()
+        ->and(EmployeeInvitation::find($id)->status)->toBe($before);
+})->with(['expired', 'cancelled', 'closed branch', 'employed', 'lost authority']);
+
+it('rechecks the owner after delivery fails and never replays acceptance', function () {
+    $id = ($this->issue)();
+    ($this->accept)($id, ($this->review)($id)['revision']);
+    $calls = 0;
+    Event::listen(MessageSending::class, function () use (&$calls) {
+        if (++$calls === 1) {
+            throw new TransportException('Private provider diagnostic');
+        }
+    });
+    $this->artisan('invitations:deliver')->doesntExpectOutputToContain('Private provider diagnostic')->assertFailed();
+    expect(EmployeeInvitation::find($id)->status)->toBe('accepted');
+    $this->roles->remove($this->restaurant, $this->owner, $this->recipient, $this->named);
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    expect($calls)->toBe(1);
+    $this->owner->update(['email' => 'updated@example.test']);
+    $this->time = $this->time->addMinutes(5);
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+    expect($email->getTo()[0]->getAddress())->toBe('updated@example.test');
+    $this->assertDatabaseCount('role_assignments', 0);
+});
+
+it('never forwards an outcome to an unverified or inactive owner or after the delivery window', function (string $reason) {
+    $id = ($this->issue)();
+    ($this->accept)($id, ($this->review)($id)['revision']);
+    match ($reason) {
+        'unverified' => $this->owner->forceFill(['email_verified_at' => null])->save(),
+        'inactive' => $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => 'inactive']),
+        'too late' => $this->time = $this->time->addDays(30),
+    };
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    expect(Mail::mailer()->getSymfonyTransport()->messages())->toBeEmpty();
+})->with(['unverified', 'inactive', 'too late']);
+
+it('stops retrying after three failed sends without extending the offer', function () {
+    $id = ($this->issue)();
+    $deadline = EmployeeInvitation::find($id)->expires_at;
+    Event::listen(MessageSending::class, fn () => false);
+    foreach ([0, 5, 60] as $delay) {
+        $this->time = $this->time->addMinutes($delay);
+        $this->artisan('invitations:deliver')->assertFailed();
+    }
+    $this->time = $this->time->addDay();
+    $this->artisan('invitations:deliver')->assertSuccessful();
+    expect(EmployeeInvitation::find($id)->expires_at->equalTo($deadline))->toBeTrue();
+});
+
+it('refuses mailers that log private messages without consuming the delivery attempt', function (string $mailer) {
+    ($this->issue)();
+    config(['mail.default' => $mailer]);
+    $this->artisan('invitations:deliver')->assertFailed();
+    $this->assertDatabaseHas('employee_invitation_notices', ['attempts' => 0]);
+})->with(['log', 'failover']);
 
 it('requires the invited verified personal account to review or answer an invitation', function () {
     $id = ($this->issue)();

@@ -256,10 +256,23 @@ class EmployeeInvitations
         return $invitation;
     }
 
+    public function canSendOffer(Team $restaurant, EmployeeInvitation $invitation): bool
+    {
+        return $invitation->restaurant_id === $restaurant->id
+            && $this->currentStatus($restaurant, $invitation) === 'pending'
+            && $this->permissions->branchesAreSelectable($restaurant, $invitation->role->grants)
+            && $this->eligibleEmail($restaurant, $invitation->email);
+    }
+
+    private function eligibleEmail(Team $restaurant, string $email): bool
+    {
+        return $restaurant->memberships()->where('status', '!=', EmploymentStatus::Terminated)
+            ->whereHas('user', fn ($query) => $query->whereRaw('lower(email) = ?', [$email]))->doesntExist();
+    }
+
     private function requireEligibleEmail(Team $restaurant, string $email): void
     {
-        if ($restaurant->memberships()->where('status', '!=', EmploymentStatus::Terminated)
-            ->whereHas('user', fn ($query) => $query->whereRaw('lower(email) = ?', [$email]))->exists()) {
+        if (! $this->eligibleEmail($restaurant, $email)) {
             throw new DomainException('An existing employment cannot be changed by invitation.');
         }
     }
@@ -293,7 +306,8 @@ class EmployeeInvitations
             'attempt' => $attempt, 'invitation_id' => $invitation->id, 'event' => $event, 'actor_id' => $actor->id,
             'recipient_id' => $recipientId, 'role_snapshot_id' => $invitation->role_snapshot_id, 'revision' => $invitation->revision,
         ];
-        if (! DB::table('employee_invitation_notices')->insertOrIgnore($notice + ['created_at' => $this->clock->now()->format('Y-m-d H:i:s.u')])
+        $now = $this->clock->now()->format('Y-m-d H:i:s.u');
+        if (! DB::table('employee_invitation_notices')->insertOrIgnore($notice + ['created_at' => $now, 'deliver_at' => $now])
             && ! DB::table('employee_invitation_notices')->where($notice)->exists()) {
             throw new DomainException('This attempt was used for a different invitation.');
         }

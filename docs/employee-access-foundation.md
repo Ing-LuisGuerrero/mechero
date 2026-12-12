@@ -124,7 +124,13 @@ Dashboard → Invitations separates the creation form from invitation history. I
 
 Settings → Teams lists pending employee invitations for the verified personal account separately from legacy team invitations. Opening an invitation reviews the role without joining. Accept and decline submit the reviewed revision; a changed role requires a fresh decision. Acceptance does not switch teams or sign in to Dashboard or Service.
 
-Issuance, explicit resend and responses record notification intent atomically; no email is sent yet. Delivery must recheck the recipient, offer and deadline before sending and must never retry an access transition. Legacy invitation routes and records are unchanged.
+## Invitation email runs after commit
+
+Issuance, explicit resend and responses schedule email in the same transaction as the change. Laravel’s scheduler runs `php artisan invitations:deliver` every minute. Configure a direct mail transport, the public HTTPS `APP_URL`, a sender and the scheduler before enabling delivery. The default log mailer, composite transports and configured recipient overrides are rejected. Tests use the in-memory transport. Earlier unscheduled records are not backfilled.
+
+The command claims up to 100 due notices per run. Each send rechecks the current offer, authority, branches, recipient eligibility and original deadline. Role replacement alone sends nothing; a queued offer uses the current role. The account link carries no acceptance credential. Responses go only to the current active owner’s verified address and include only the employee name and outcome. Expiry and cancellation send nothing. Legacy team invitations remain separate.
+
+The command reserves a retry before contacting the provider, without holding a restaurant lock during mail delivery. It retries after five minutes and then one hour, with three total attempts. These are implementation defaults, not an SLA. A provider may accept a message before an acknowledgment is lost; a retry can duplicate the email, never the access change. The command returns failure without printing provider diagnostics. Delivery stops at 30 days from the event; retention cleanup, provider operations and abuse tuning remain separate work.
 
 ## All included mutations share one lock order
 
