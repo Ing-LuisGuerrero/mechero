@@ -16,6 +16,7 @@ use Illuminate\Support\Str;
  * @property int $team_id
  * @property int $user_id
  * @property EmploymentStatus $status
+ * @property bool $history_erased
  * @property int $dashboard_entry_version
  * @property string|null $service_employment_version
  * @property Carbon|null $created_at

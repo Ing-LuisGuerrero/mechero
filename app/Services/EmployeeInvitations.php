@@ -184,6 +184,7 @@ class EmployeeInvitations
                         DB::table($table)->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id)->delete();
                     }
                     $employment->dashboard_entry_version++;
+                    $employment->history_erased = false;
                 }
                 $employment->status = EmploymentStatus::Active;
                 $employment->save();
@@ -307,6 +308,9 @@ class EmployeeInvitations
 
     private function notice(EmployeeInvitation $invitation, string $event, User $actor, string $attempt, ?int $recipientId = null): void
     {
+        if (DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists()) {
+            throw new DomainException('This invitation attempt has expired. Review a new invitation.');
+        }
         $notice = [
             'attempt' => $attempt, 'invitation_id' => $invitation->id, 'event' => $event, 'actor_id' => $actor->id,
             'recipient_id' => $recipientId, 'role_snapshot_id' => $invitation->role_snapshot_id, 'revision' => $invitation->revision,

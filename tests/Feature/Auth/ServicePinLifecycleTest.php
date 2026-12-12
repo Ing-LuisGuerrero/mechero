@@ -6,6 +6,7 @@ use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\User;
+use App\Services\DatabaseClock;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
 use App\Services\ServicePinRetries;
@@ -61,6 +62,21 @@ it('preserves a valid PIN through password change, temporary absence and restore
     expect(($this->attempt)())->toBeFalse();
     $this->roles->assign($this->restaurant, $this->owner, $this->user, $this->role);
     expect(($this->attempt)())->toBeTrue();
+});
+
+it('erases departure history without losing the previous PIN comparison or changing another restaurant', function () {
+    $url = route('teams.leave', $this->restaurant);
+    $review = $this->actingAs($this->user)->get($url)->inertiaProps('employee');
+    $this->withCookie(config('session.cookie'), session()->getId())->delete($url, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturn(app(DatabaseClock::class)->now()->addYears(2));
+    $this->app->instance(DatabaseClock::class, $clock);
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('employment_changes');
+    $this->assertDatabaseEmpty('departure_owner_notices');
+    expect($this->pins->verify($this->other, '047293'))->toBeTrue()
+        ->and($this->pins->verify($this->member, '047293'))->toBeFalse()
+        ->and(fn () => $this->pins->replace($this->member, '047293'))->toThrow(DomainException::class);
 });
 
 it('requires a different PIN after :dataset and rehire without restarting a pause', function (bool $leaving) {

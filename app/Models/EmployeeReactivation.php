@@ -74,6 +74,7 @@ class EmployeeReactivation extends Model
 
     public function notice(string $event, string $attempt, CarbonImmutable $now): void
     {
+        abort_if(DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists(), 409);
         $stamp = $now->format('Y-m-d H:i:s.u');
         $notice = ['reactivation_id' => $this->id, 'attempt' => $attempt, 'event' => $event];
         if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])) {

@@ -1,0 +1,10 @@
+# Employee data cleanup
+
+Laravel schedules `employees:prune` hourly. Run the scheduler every minute. The command uses a single database UTC time for each run. Access checks still enforce deadlines on every request. Physical deletion follows on the next successful run, so alert on missed or failed runs. After resolving a failure, rerun `php artisan employees:prune` and check the exit status. Earlier batches can commit independently. Running it again neither extends a deadline nor resends an email.
+
+* Ended and expired personal-area sessions, login proofs and passkey challenges lose their stored credentials. Expired account MFA proofs are deleted. A revoked or expired device loses its verifier, then its metadata 30 days after revocation or expiry.
+* Delivery records expire 30 days after the event, even after retries. The lifetime of an offer ends at its actual outcome or its untouched expiry. After a further 30 days the offer is deleted. Creating or resending an offer leaves only an unlinked operation UUID to prevent replay. Removing an accepted invitation does not remove the grant.
+* Each departure or termination fixes the period’s deadline at 12 calendar months, clamping leap day to February 28 when necessary. Cleanup deletes the period’s events, historical roles and notes. It removes the final assignment rows only if the relationship is still closed and no later period remains. Inactivity alone has no such deadline.
+* The remaining closed membership is an access barrier, not a directory record. Its account and restaurant keys and entry versions prevent reuse of personal sessions on rehire and bind the one invalidated PIN verifier and retry state. It has no employment dates, grants, notes or branch history. These references are pseudonymous, not anonymous. Deleting the account must remove the PIN material earlier.
+
+These are product cutoffs, not a legal determination. Confirm legal exceptions, scheduler operations and backup erasure separately before release. Never serve a restored copy before replaying erasures and invalidations.

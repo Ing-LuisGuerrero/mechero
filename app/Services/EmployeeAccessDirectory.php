@@ -40,6 +40,7 @@ class EmployeeAccessDirectory
                 ->havingRaw('MAX(retention_ends_at) <= ?', [$this->clock->now()->format('Y-m-d H:i:s.u')]);
 
             return array_values($restaurant->memberships()
+                ->where('history_erased', false)
                 ->where(fn ($query) => $query->where('status', '!=', EmploymentStatus::Terminated)->orWhereNotIn('id', $expired))
                 ->with('user:id,name')->orderBy('id')->get()
                 ->map(function ($employment) use ($branches, $roles, $assignments) {

@@ -48,6 +48,21 @@ beforeEach(function () {
     $this->withCredentials();
 });
 
+it('clears expired terminal credentials before erasing the device metadata thirty days later', function () {
+    $revoked = ($this->terminal)($this->south);
+    $revoked->forceFill(['revoked_at' => $this->time, 'credential_hash' => null])->save();
+    $this->time = $this->time->addDays(30)->subMicrosecond();
+    $this->artisan('employees:prune')->assertSuccessful();
+    expect($this->device->fresh()->credential_hash)->not->toBeNull()->and($revoked->fresh())->not->toBeNull();
+    $this->time = $this->time->addMicrosecond();
+    $this->artisan('employees:prune')->assertSuccessful();
+    expect($this->device->fresh()->credential_hash)->toBeNull()->and($revoked->fresh())->toBeNull();
+    $later = ($this->terminal)($this->south);
+    $this->time = $this->time->addDays(30);
+    $this->artisan('employees:prune')->assertSuccessful();
+    expect($this->device->fresh())->toBeNull()->and($later->fresh())->not->toBeNull();
+});
+
 it('lists only eligible names and verifies just the selected employee until branch access changes', function () {
     $this->employee->update(['name' => $this->owner->name]);
     $dashboard = ($this->grant)(AccessPermission::ViewTerminals);

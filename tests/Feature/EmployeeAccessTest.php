@@ -321,11 +321,22 @@ it('keeps each employment period’s roles and original deadline when an employe
 
     $directory = app(EmployeeAccessDirectory::class);
     $now = CarbonImmutable::parse('2029-03-01 00:00:00.123455', 'UTC');
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseCount('employment_changes', 1);
+    $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $service->id]);
     expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
     $now = $now->addMicrosecond();
     expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->toBe([$this->owner->name]);
-    $this->assertDatabaseCount('employment_changes', 3);
-    $member->refresh()->update(['status' => EmploymentStatus::Active]);
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('employment_changes');
+    $this->assertDatabaseMissing('role_assignments', ['membership_id' => $member->id]);
+    $this->assertDatabaseHas('team_members', ['id' => $member->id, 'created_at' => null, 'updated_at' => null]);
+    expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->toBe([$this->owner->name]);
+    $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $admin->id, (string) Str::uuid());
+    $offer = $invitations->review($this->restaurant, $this->employee, $id);
+    $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
+    expect($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$admin->id]);
     expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
 });
 

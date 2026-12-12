@@ -74,6 +74,34 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('prunes delivery records before an untouched invitation expires from history and never reissues a retired attempt', function () {
+    $attempt = (string) Str::uuid();
+    $issue = fn () => $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->named->id, $attempt);
+    $id = $issue();
+    $this->time = $this->time->addDays(30)->subMicrosecond();
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+    $this->time = $this->time->addMicrosecond();
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('employee_invitation_notices');
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id]);
+    $this->time = $this->time->addDays(3);
+    $this->artisan('employees:prune')->assertSuccessful();
+    expect($issue)->toThrow(DomainException::class);
+    $this->assertDatabaseEmpty('employee_invitations');
+    $this->assertDatabaseEmpty('employee_invitation_notices');
+});
+
+it('keeps accepted employment and current grants after erasing the offer and its delivery history', function () {
+    $id = ($this->issue)();
+    ($this->accept)($id, ($this->review)($id)['revision']);
+    $this->time = $this->time->addDays(30);
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('employee_invitations');
+    $this->assertDatabaseEmpty('employee_invitation_notices');
+    expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->named->id]);
+});
+
 describe('reactivation', function () {
     beforeEach(function () {
         $this->member = $this->restaurant->memberships()->create(['user_id' => $this->recipient->id]);
@@ -94,6 +122,16 @@ describe('reactivation', function () {
 
             return $this->actingAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
         };
+    });
+
+    it('erases old reactivation details without clearing inactive employment or the previous assignments', function () {
+        ($this->send)();
+        $this->time = $this->time->addMonths(18);
+        $this->artisan('employees:prune')->assertSuccessful();
+        $this->assertDatabaseEmpty('employee_reactivations');
+        $this->assertDatabaseEmpty('reactivation_notices');
+        expect($this->member->fresh()->status)->toBe(EmploymentStatus::Inactive);
+        $this->assertDatabaseCount('role_assignments', 2);
     });
 
     it('requires a fresh Service sign-in after accepting reactivation without ending access elsewhere', function () {
