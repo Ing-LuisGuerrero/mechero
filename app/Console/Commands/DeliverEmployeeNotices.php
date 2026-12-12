@@ -34,6 +34,8 @@ class DeliverEmployeeNotices extends Command
                 ->selectRaw("id, created_at, deliver_at, attempts, event, reactivation_id as target_id, 'reactivation_notices' as source"))
             ->unionAll(DB::table('employment_changes')->where('deliver_at', '<=', $now)
                 ->selectRaw("id, created_at, deliver_at, attempts, event, membership_id as target_id, 'employment_changes' as source"))
+            ->unionAll(DB::table('service_pin_notices')->where('deliver_at', '<=', $now)
+                ->selectRaw("id, created_at, deliver_at, attempts, event, membership_id as target_id, 'service_pin_notices' as source"))
             ->unionAll(DB::table('departure_owner_notices')->where('deliver_at', '<=', $now)
                 ->selectRaw("id, created_at, deliver_at, attempts, 'departed' as event, change_id as target_id, 'departure_owner_notices' as source"))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
@@ -68,7 +70,7 @@ class DeliverEmployeeNotices extends Command
 
             $mail = CarbonImmutable::parse($notice->created_at, 'UTC')->gt($now->subDays(30))
                 ? DB::transaction(fn () => match ($notice->source) {
-                    'employment_changes' => $this->employmentMessage($notice->target_id, $notice->event),
+                    'employment_changes', 'service_pin_notices' => $this->employmentMessage($notice->target_id, $notice->event),
                     'departure_owner_notices' => $this->departureOwnerMessage($notice->target_id, $permissions),
                     'reactivation_notices' => $this->reactivationMessage($notice->target_id, $notice->event, $permissions, $clock),
                     'employee_invitation_notices' => $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions),
@@ -136,7 +138,11 @@ class DeliverEmployeeNotices extends Command
             ->whereNotNull('users.email_verified_at')->toBase()->first(['teams.name', 'users.email']);
 
         return $recipient ? ['to' => $recipient->email, 'subject' => 'Mechero access update',
-            'body' => $event === 'departed' ? "You left {$recipient->name}." : "Your employee access at {$recipient->name} was {$event}."] : null;
+            'body' => match ($event) {
+                'departed' => "You left {$recipient->name}.",
+                'set', 'replaced' => "Your Service PIN at {$recipient->name} was {$event}.",
+                default => "Your employee access at {$recipient->name} was {$event}.",
+            }] : null;
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

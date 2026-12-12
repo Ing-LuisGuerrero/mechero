@@ -5,6 +5,7 @@ set -eu
 database_dir=$(mktemp -d)
 trap 'rm -rf "$database_dir"' EXIT
 export MECHERO_BROWSER_DATABASE="$database_dir/catalog.sqlite"
+export SERVICE_PIN_KEYS="$(openssl rand -base64 32)"
 touch "$MECHERO_BROWSER_DATABASE"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
     -subj /CN=localhost -addext 'subjectAltName=DNS:localhost' \

@@ -7,6 +7,7 @@ import { dashboard } from '@/routes';
 import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
 import { branches } from '@/routes/service';
+import { edit as managePin } from '@/routes/service-pin';
 import { departure, edit, index } from '@/routes/teams';
 import type { Team } from '@/types';
 
@@ -21,6 +22,7 @@ export default function TeamsIndex({
     employmentOffers: { id: number; name: string }[];
     teams: (Team & {
         canRename: boolean;
+        canManagePin: boolean;
         dashboard: boolean;
         serviceBranches: string[];
     })[];
@@ -117,7 +119,7 @@ export default function TeamsIndex({
                             <li
                                 key={team.id}
                                 data-test="team-row"
-                                className="flex flex-wrap items-center justify-between gap-3 py-4 last:pb-0"
+                                className="space-y-3 py-4 last:pb-0"
                             >
                                 <div className="min-w-0 space-y-1">
                                     <div className="flex flex-wrap items-center gap-2">
@@ -167,6 +169,21 @@ export default function TeamsIndex({
                                                     : {team.name}
                                                 </span>
                                             </a>
+                                        </Button>
+                                    )}
+                                    {team.canManagePin && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            variant="outline"
+                                        >
+                                            <Link href={managePin(team.slug)}>
+                                                Manage PIN
+                                                <span className="sr-only">
+                                                    {' '}
+                                                    at {team.name}
+                                                </span>
+                                            </Link>
                                         </Button>
                                     )}
                                     {team.canRename && (

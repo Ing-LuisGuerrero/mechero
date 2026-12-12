@@ -7,6 +7,41 @@ async function signIn(page: Page, email: string) {
     await page.locator('button[type=submit]').click();
 }
 
+test('an employee can set and replace a restaurant PIN without knowing the old PIN', async ({
+    page,
+}) => {
+    await page.goto('/login');
+    await signIn(page, 'service@example.test');
+    const manage = page.getByRole('link', { name: 'Manage PIN at Casa Verde' });
+    const submit = async (pin: string) => {
+        await page.getByLabel('New PIN', { exact: true }).fill(pin);
+        await page.getByLabel('Confirm new PIN').fill(pin);
+        await page.getByLabel('Your account password').fill('password');
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+    };
+    await manage.click();
+    await expect(
+        page.getByRole('heading', { name: 'Set your Service PIN' }),
+    ).toBeVisible();
+    await submit('047293');
+    await manage.click();
+    await expect(
+        page.getByRole('heading', { name: 'Replace your Service PIN' }),
+    ).toBeVisible();
+    await submit('047293');
+    await expect(page.getByRole('alert')).toContainText(
+        'Choose a different Service PIN',
+    );
+    await expect(page.locator('#service_pin')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
+    await submit('837024');
+    await expect(manage).toBeVisible();
+    await page.getByRole('link', { name: 'Manage PIN at Casa Roja' }).click();
+    await expect(
+        page.getByRole('heading', { name: 'Set your Service PIN' }),
+    ).toBeVisible();
+});
+
 async function expectAreaCookies(context: BrowserContext, ...names: string[]) {
     const cookies = (await context.cookies()).filter(({ name }) =>
         name.startsWith('__Host-mechero_'),

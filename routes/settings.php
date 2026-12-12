@@ -5,6 +5,7 @@ use App\Http\Controllers\Settings\EmploymentOfferController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\ReactivationResponseController;
 use App\Http\Controllers\Settings\SecurityController;
+use App\Http\Controllers\Settings\ServicePinController;
 use App\Http\Controllers\Teams\TeamController;
 use App\Http\Middleware\EnsureTeamMembership;
 use Illuminate\Auth\Middleware\RequirePassword;
@@ -32,6 +33,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('settings/teams', [TeamController::class, 'index'])->name('teams.index');
     Route::post('settings/teams', [TeamController::class, 'store'])->name('teams.store');
+    Route::get('settings/teams/{restaurant}/service-pin', [ServicePinController::class, 'edit'])->name('service-pin.edit');
+    Route::put('settings/teams/{restaurant}/service-pin', [ServicePinController::class, 'update'])->middleware('throttle:6,1')->name('service-pin.update');
     Route::get('settings/teams/{restaurant}/leave', [EmployeeLifecycleController::class, 'reviewDeparture'])->name('teams.departure');
     Route::delete('settings/teams/{restaurant}/leave', [EmployeeLifecycleController::class, 'leave'])->name('teams.leave');
 
