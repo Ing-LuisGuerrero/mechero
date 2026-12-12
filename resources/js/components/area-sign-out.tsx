@@ -9,12 +9,17 @@ function conceal(hidden: boolean) {
     document.body.style.opacity = hidden ? '0' : '';
 }
 
-type Props = { session: string } & (
-    | { area: 'dashboard'; revision?: never }
-    | { area: 'service'; revision: string }
+type Props = { session: string; revision: string } & (
+    | { area: 'dashboard'; restaurant?: number }
+    | { area: 'service'; restaurant?: never }
 );
 
-export default function AreaSignOut({ session, area, revision }: Props) {
+export default function AreaSignOut({
+    session,
+    area,
+    revision,
+    restaurant,
+}: Props) {
     const label = area === 'service' ? 'Service' : 'Dashboard';
     function leave() {
         conceal(true);
@@ -34,7 +39,12 @@ export default function AreaSignOut({ session, area, revision }: Props) {
                 Accept: 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
                 [`X-${label}-Session`]: session,
-                ...(revision ? { 'X-Service-Destinations': revision } : {}),
+                [area === 'service'
+                    ? 'X-Service-Destinations'
+                    : 'X-Dashboard-Revision']: revision,
+                ...(restaurant
+                    ? { 'X-Dashboard-Restaurant': String(restaurant) }
+                    : {}),
                 'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
             },
         });
@@ -56,10 +66,9 @@ export default function AreaSignOut({ session, area, revision }: Props) {
             try {
                 const response = await send(activity ? 'POST' : 'GET');
                 if (current !== generation || document.hidden) return;
-                if (area === 'service' && response.status === 412) {
+                if (response.status === 412) {
                     hide();
-                    // Reopen only the current GET. The server sends a revoked
-                    // branch back to the chooser and preserves unaffected ones.
+                    // Reopen only the current GET, never replay a form.
                     window.location.reload();
                     return;
                 }
@@ -142,7 +151,7 @@ export default function AreaSignOut({ session, area, revision }: Props) {
                 window.removeEventListener(name, activity, true);
             conceal(false);
         };
-    }, [session, area, revision]);
+    }, [session, area, revision, restaurant]);
 
     async function signOut() {
         setPending(true);

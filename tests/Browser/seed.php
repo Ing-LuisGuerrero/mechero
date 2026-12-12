@@ -25,6 +25,16 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
 
 User::factory()->create(['email' => 'idle@example.test']);
 
+$manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);
+app(CreateTeam::class)->handle($manager, 'Casa Azul');
+$employer = User::factory()->create(['email' => 'employer@example.test', 'name' => 'Leo Reyes']);
+$shop = app(CreateTeam::class)->handle($employer, 'Casa Sol');
+$shop->members()->attach($manager, ['role' => TeamRole::Member]);
+$definition = new RoleDefinition($shop->id, 'Manager', RoleTemplate::EmployeeAdministrator, PermissionScope::Restaurant);
+$roles = app(RoleAdministration::class);
+$role = $roles->create($shop, $employer, $definition, $definition->revision(), (string) Str::uuid());
+$roles->assign($shop, $employer, $manager, $role);
+
 $personal = User::factory()->create(['email' => 'service@example.test']);
 $location = app(CreateTeam::class)->handle($personal, 'Casa Verde');
 foreach (['Centro', 'Mirador'] as $name) {
@@ -37,7 +47,6 @@ $branch = $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro
 foreach (['Front counter', 'Dining room'] as $name) {
     ServiceTerminal::forceCreate(['branch_id' => $branch->id, 'name' => $name, 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
 }
-$roles = app(RoleAdministration::class);
 foreach ([
     ['Elena Díaz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$branch->id]],
     ['Marco Ruiz', 'Floor team', RoleTemplate::ServiceAccess, PermissionScope::AllBranches, []],

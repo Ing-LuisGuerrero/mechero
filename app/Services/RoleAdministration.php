@@ -145,7 +145,7 @@ class RoleAdministration
             return [
                 'restaurant' => ['id' => $restaurant->id, 'name' => $restaurant->name],
                 'administrator' => ['membership_id' => $employment->id, 'name' => $employment->user->name],
-                'revision' => $this->listRevision($employment),
+                'revision' => $employment->delegationRevision(),
                 'branches' => $restaurant->branches()->orderBy('id')->pluck('name', 'id')->all(),
                 'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
                     ->whereIn('id', DB::table('role_delegations')->select('role_snapshot_id')
@@ -165,7 +165,7 @@ class RoleAdministration
             $this->requireOwner($restaurant, $owner);
             $this->requireNewGrantsAllowed($restaurant);
             $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
-            if ($this->listRevision($employment) !== $reviewedRevision) {
+            if ($employment->delegationRevision() !== $reviewedRevision) {
                 throw new DomainException('The delegation list changed. Review it again.');
             }
             $roleIds = array_values(array_unique($roleIds));
@@ -350,14 +350,6 @@ class RoleAdministration
         // All mutations in this kernel lock the restaurant first. This serializes
         // delegation/assignment revocation with writes relying on that authority.
         return Team::query()->where('is_personal', false)->lockForUpdate()->findOrFail($restaurant->id);
-    }
-
-    private function listRevision(Membership $employment): string
-    {
-        $ids = DB::table('role_delegations')->where('restaurant_id', $employment->team_id)
-            ->where('membership_id', $employment->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
-
-        return hash('sha256', json_encode([$employment->team_id, $employment->id, $employment->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
     }
 
     private function requireOwner(Team $restaurant, User $owner): void

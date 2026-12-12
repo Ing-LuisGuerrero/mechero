@@ -47,8 +47,8 @@ beforeEach(function () {
 
 it('checks Dashboard time without renewal and only accepts activity before expiry', function () {
     $credential = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
-    $binding = $this->withCookie('__Host-mechero_dashboard', $credential)->get('https://localhost/dashboard')->inertiaProps('dashboardSession');
-    $this->withHeader('X-Dashboard-Session', $binding);
+    $picker = $this->withCookie('__Host-mechero_dashboard', $credential)->get('https://localhost/dashboard');
+    $this->withHeaders(['X-Dashboard-Session' => $picker->inertiaProps('dashboardSession'), 'X-Dashboard-Revision' => $picker->inertiaProps('dashboardRevision')]);
     $url = 'https://localhost/dashboard-auth/session';
     $this->time = $this->time->addMinutes(29);
     $this->getJson($url)->assertExactJson(['remaining_ms' => 60000])->assertHeader('Cache-Control', 'no-store, private');

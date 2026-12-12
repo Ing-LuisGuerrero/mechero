@@ -42,6 +42,9 @@ class AreaLoginController extends Controller
         if ($this->sessions instanceof PersonalServiceSessions) {
             $revision = $this->sessions->destinationRevision($this->sessions->destinations($credential));
             abort_unless(hash_equals($revision, (string) $request->header('X-Service-Destinations')), 412);
+        } elseif ($this->sessions instanceof DashboardSessions) {
+            $revision = $this->sessions->currentRevision($credential, $request->header('X-Dashboard-Restaurant'));
+            abort_unless($revision !== null && hash_equals($revision, (string) $request->header('X-Dashboard-Revision')), 412);
         }
 
         return response()->json(['remaining_ms' => $request->isMethod('POST')

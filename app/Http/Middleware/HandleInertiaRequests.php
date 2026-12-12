@@ -49,6 +49,7 @@ class HandleInertiaRequests extends Middleware
         }
         if ($request->routeIs('restaurants')) {
             return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants'),
+                'dashboardRevision' => $request->attributes->get('dashboardRevision'),
                 'dashboardSession' => $request->attributes->get('dashboardSession')];
         }
         if ($request->routeIs('dashboard-sign-in', 'service-sign-in', 'service.*')) {

@@ -42,6 +42,51 @@ class DashboardSessions extends PersonalAreaSessions
         });
     }
 
+    /**
+     * Compare the open page with current authority inside withAccess. An
+     * overlapping role or a Service-only change need not discard an open form.
+     *
+     * @param  list<array{id: int, name: string, view: bool, revoke: bool}>  $terminals
+     */
+    public function accessRevision(Team $restaurant, User $actor, array $terminals): string
+    {
+        $owner = $restaurant->owner_id === $actor->id;
+        $grants = [];
+        $delegation = null;
+        if (! $owner) {
+            foreach ($this->permissions->roles($restaurant, $actor) as $role) {
+                foreach (AccessPermission::cases() as $permission) {
+                    if (! $permission->isBranchScoped() && $this->permissions->grants($role, $permission, null)) {
+                        $grants[$permission->value] = true;
+                    }
+                }
+            }
+            ksort($grants);
+            $delegation = $this->permissions->activeEmployment($restaurant, $actor)?->delegationRevision();
+        }
+
+        return hash('sha256', json_encode([$restaurant->id, $restaurant->slug, $restaurant->name,
+            $restaurant->withdrawn_at !== null, $owner, $grants, $delegation, $terminals], JSON_THROW_ON_ERROR));
+    }
+
+    public function currentRevision(#[SensitiveParameter] string $credential, ?string $restaurantId): ?string
+    {
+        if ($restaurantId === null) {
+            return $this->destinationRevision($this->availableRestaurants($credential));
+        }
+
+        $restaurant = Team::query()->find((int) $restaurantId);
+        if (! $restaurant) {
+            return null;
+        }
+
+        try {
+            return $this->withAccess($restaurant, $credential, false, fn (User $actor, Team $current) => $this->accessRevision($current, $actor, $this->permissions->terminalBranches($current, $actor)));
+        } catch (AuthorizationException) {
+            return null;
+        }
+    }
+
     private function canEnter(Team $restaurant, User $user, DashboardSession $session): bool
     {
         $employment = $this->permissions->activeEmployment($restaurant, $user);

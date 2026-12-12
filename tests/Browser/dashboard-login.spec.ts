@@ -10,6 +10,51 @@ async function password(page: Page, email: string) {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+test('resuming Dashboard hides a revoked directory and refreshes the restaurant list without signing out', async ({
+    page,
+    context,
+    browser,
+}) => {
+    await password(page, 'resume@example.test');
+    await page.getByRole('link', { name: 'Casa Sol' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await expect(page.getByText('Leo Reyes', { exact: true })).toBeVisible();
+    const picker = await context.newPage();
+    await picker.goto('/dashboard');
+    await expect(picker.getByText('Casa Sol')).toBeVisible();
+
+    const owner = await browser.newPage();
+    try {
+        await password(owner, 'employer@example.test');
+        await owner.getByRole('link', { name: 'Casa Sol' }).click();
+        await owner
+            .getByRole('link', { name: 'Employees', exact: true })
+            .click();
+        await owner
+            .getByRole('link', { name: /Deactivate Julia Mora/ })
+            .click();
+        await owner
+            .getByRole('button', { name: 'Deactivate employee' })
+            .click();
+        await expect(owner.getByText(/Historical roles/)).toBeVisible();
+    } finally {
+        await owner.close();
+    }
+
+    for (const tab of [page, picker]) {
+        await tab.evaluate(() =>
+            document.dispatchEvent(new Event('visibilitychange')),
+        );
+    }
+    await expect(
+        page.getByRole('heading', { name: 'Access unavailable' }),
+    ).toBeVisible();
+    await expect(page.getByText('Leo Reyes')).toHaveCount(0);
+    await expect(picker.getByText('Casa Sol')).toHaveCount(0);
+    await picker.getByRole('link', { name: 'Casa Azul' }).click();
+    await expect(picker.getByText('Choose another restaurant')).toBeVisible();
+});
+
 test('an owner can review, cancel and revoke one shared terminal', async ({
     page,
 }) => {
@@ -43,7 +88,11 @@ test('an owner can change and resend a pending invitation without extending its 
     await page.getByRole('link', { name: 'Employee invitations' }).click();
     await page.getByLabel('Email address').fill('new@example.test');
     await page.getByRole('combobox', { name: 'Initial role' }).click();
-    await page.getByRole('option', { name: 'Floor team #1' }).click();
+    const floorRoles = page.getByRole('option', { name: /^Floor team #\d+$/ });
+    await expect(floorRoles).toHaveCount(2);
+    const [initial, replacement] = await floorRoles.allInnerTexts();
+    expect(initial).not.toBe(replacement);
+    await floorRoles.first().click();
     await expect(page.getByText('Centro')).toBeVisible();
     await page.getByRole('button', { name: 'Create invitation' }).click();
     await expect(page.getByText('Invitation created.')).toBeVisible();
@@ -54,10 +103,10 @@ test('an owner can change and resend a pending invitation without extending its 
     expect(deadline).toBeTruthy();
     const stale = await context.newPage();
     await stale.goto(page.url());
-    await expect(stale.getByRole('article')).toContainText('Floor team #1');
+    await expect(stale.getByRole('article')).toContainText(initial);
     await offer.getByText('Change role').click();
     await offer.getByRole('combobox').click();
-    await page.getByRole('option', { name: 'Floor team #2' }).click();
+    await page.getByRole('option', { name: replacement, exact: true }).click();
     await expect(
         offer.getByText('Includes current and future branches.'),
     ).toBeVisible();
@@ -78,7 +127,7 @@ test('an owner can change and resend a pending invitation without extending its 
     await offer.getByText('Cancel invitation').click();
     await expect(offer.getByText('cancelled')).toBeVisible();
     await page.reload();
-    await expect(offer).toContainText('Floor team #2');
+    await expect(offer).toContainText(replacement);
     await expect(offer.getByRole('button')).toHaveCount(0);
 });
 

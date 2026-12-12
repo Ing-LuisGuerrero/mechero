@@ -6,9 +6,11 @@ import { dashboard } from '@/routes';
 export default function Restaurants({
     restaurants,
     dashboardSession,
+    dashboardRevision,
 }: {
     restaurants: { name: string; slug: string }[];
     dashboardSession: string;
+    dashboardRevision: string;
 }) {
     return (
         <>
@@ -36,7 +38,11 @@ export default function Restaurants({
                     Dashboard access.
                 </p>
             )}
-            <AreaSignOut area="dashboard" session={dashboardSession} />
+            <AreaSignOut
+                area="dashboard"
+                session={dashboardSession}
+                revision={dashboardRevision}
+            />
         </>
     );
 }

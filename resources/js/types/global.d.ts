@@ -13,6 +13,7 @@ declare module '@inertiajs/core' {
             name: string;
             dashboardSession?: string;
             dashboard?: {
+                revision: string;
                 catalog: boolean;
                 employees: boolean;
                 invitations: boolean;

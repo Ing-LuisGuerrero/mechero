@@ -51,6 +51,14 @@ class Membership extends Pivot
         });
     }
 
+    public function delegationRevision(): string
+    {
+        $ids = DB::table('role_delegations')->where('restaurant_id', $this->team_id)
+            ->where('membership_id', $this->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
+
+        return hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $ids], JSON_THROW_ON_ERROR));
+    }
+
     /** @param array<int, int> $branchIds */
     public function invalidateServiceEntry(array $branchIds): void
     {

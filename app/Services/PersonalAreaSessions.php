@@ -269,6 +269,12 @@ abstract class PersonalAreaSessions
         });
     }
 
+    /** @param list<array{name: string, slug: string, branches?: list<array{id: int, name: string}>}> $destinations */
+    public function destinationRevision(array $destinations): string
+    {
+        return hash('sha256', json_encode($destinations, JSON_THROW_ON_ERROR));
+    }
+
     public function remainingMilliseconds(#[SensitiveParameter] string $credential): int
     {
         return $this->sessionClock($credential, false);

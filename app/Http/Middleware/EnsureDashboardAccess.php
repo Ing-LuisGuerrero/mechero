@@ -35,7 +35,9 @@ class EnsureDashboardAccess
 
         try {
             if ($request->routeIs('restaurants')) {
-                $request->attributes->set('restaurants', $this->sessions->availableRestaurants($credential));
+                $restaurants = $this->sessions->availableRestaurants($credential);
+                $request->attributes->set('restaurants', $restaurants);
+                $request->attributes->set('dashboardRevision', $this->sessions->destinationRevision($restaurants));
 
                 return $next($request);
             }
@@ -79,6 +81,7 @@ class EnsureDashboardAccess
                 }
                 $this->context->establish($current);
                 $request->attributes->set('dashboard', [
+                    'revision' => $this->sessions->accessRevision($current, $actor, $terminals),
                     'terminalBranches' => $request->routeIs('terminal-management') ? $terminals : [], 'terminals' => $terminals !== [],
                     'catalog' => $owner, 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
                     'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,

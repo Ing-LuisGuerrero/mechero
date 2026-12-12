@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Enums\TeamRole;
+use App\Models\DashboardSession;
 use App\Models\RoleSnapshot;
 use App\Models\User;
 use App\Services\RoleAdministration;
@@ -45,6 +46,40 @@ it('lists only current Dashboard destinations and denies a restored grant until 
     $this->get("/$restaurant->slug/dashboard")->assertForbidden()->assertInertia(fn (Assert $page) => $page
         ->component('auth/dashboard-unavailable')->missing('currentTeam')->missing('dashboard')->missing('auth'));
     $this->dashboardAs($employee, $restaurant)->get("/$restaurant->slug/dashboard")->assertOk();
+});
+
+it('refreshes Dashboard after delegation or action loss but preserves a form while another role grants the same access', function () {
+    $owner = User::factory()->create();
+    $employee = User::factory()->create();
+    $restaurant = app(CreateTeam::class)->handle($owner, 'Casa');
+    $restaurant->members()->attach($employee, ['role' => TeamRole::Member]);
+    $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro']);
+    $roles = app(RoleAdministration::class);
+    $assigned = [];
+    foreach ([RoleTemplate::EmployeeAdministrator, RoleTemplate::EmployeeAdministrator, RoleTemplate::TerminalAdministrator] as $index => $template) {
+        $scope = $template === RoleTemplate::TerminalAdministrator ? PermissionScope::AllBranches : PermissionScope::Restaurant;
+        $definition = new RoleDefinition($restaurant->id, "Lead $index", $template, $scope);
+        $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
+        $roles->assign($restaurant, $owner, $employee, $role);
+        $assigned[] = $role;
+    }
+    $url = "/$restaurant->slug/employees";
+    $page = $this->dashboardAs($employee, $restaurant)->withCredentials()->get($url)->assertOk();
+    $this->withHeaders(['X-Dashboard-Session' => $page->inertiaProps('dashboardSession'), 'X-Dashboard-Restaurant' => (string) $restaurant->id,
+        'X-Dashboard-Revision' => $page->inertiaProps('dashboard.revision')]);
+    $roles->remove($restaurant, $owner, $employee, $assigned[0]);
+    $this->getJson('/dashboard-auth/session')->assertOk();
+    $list = $roles->delegationList($restaurant, $owner, $employee);
+    $roles->setDelegationList($restaurant, $owner, $employee, [$assigned[2]->id], $list['revision']);
+    $this->getJson('/dashboard-auth/session')->assertStatus(412);
+    $this->withHeader('X-Dashboard-Revision', $this->get($url)->assertOk()->inertiaProps('dashboard.revision'));
+    $roles->remove($restaurant, $owner, $employee, $assigned[1]);
+    $session = DashboardSession::query()->sole();
+    $session->update(['idle_expires_at' => now()->addMinutes(5)]);
+    $this->postJson('/dashboard-auth/session')->assertStatus(412);
+    expect($session->fresh()->idle_expires_at->equalTo($session->idle_expires_at))->toBeTrue();
+    $this->get($url)->assertForbidden();
+    $this->get("/$restaurant->slug/dashboard")->assertOk();
 });
 
 it('shows only the directory granted to the Dashboard actor even when the account owner is signed in', function (string $allowed, string $denied) {
