@@ -70,6 +70,11 @@ app(EmployeeInvitations::class)->issue($cafe, $owner, $recipient->email, $role->
 $patio = $cafe->branches()->create(['name' => 'Patio', 'slug' => 'cafe-patio']);
 $definition = new RoleDefinition($cafe->id, 'Patio team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$patio->id]);
 $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
+$terrace = $cafe->branches()->create(['name' => 'Terrace', 'slug' => 'terrace']);
+$definition = new RoleDefinition($cafe->id, 'Terrace team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$terrace->id]);
+$terraceRole = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
+app(EmployeeInvitations::class)->issue($cafe, $owner, 'terrace@example.test', $terraceRole->id, (string) Str::uuid());
+$terrace->forceFill(['permanently_closed_at' => now()])->save();
 $returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
 $cafe->members()->attach($returning, ['status' => 'inactive']);
 $departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leaving@example.test']);

@@ -26,6 +26,7 @@ type Offer = {
     role: Pick<Role, 'id' | 'name'>;
     expires_at: string;
     status: string;
+    needsReplacement: boolean;
     revision: number;
 };
 
@@ -294,6 +295,14 @@ export default function EmployeeInvitations({
                                         <p>
                                             {offer.role.name} #{offer.role.id}
                                         </p>
+                                        {offer.needsReplacement && (
+                                            <p className="font-medium text-destructive">
+                                                A branch covered by this role
+                                                has permanently closed. The
+                                                recipient needs a different role
+                                                before they can accept.
+                                            </p>
+                                        )}
                                         <p className="text-muted-foreground">
                                             Deadline:{' '}
                                             <time dateTime={offer.expires_at}>

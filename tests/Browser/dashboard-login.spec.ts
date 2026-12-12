@@ -100,6 +100,29 @@ test('an owner can review, cancel and revoke one shared terminal', async ({
     ).toHaveCount(1);
 });
 
+test('an owner sees which pending invitation needs a different role after a branch closes', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Café Sur' }).click();
+    await page.getByRole('link', { name: 'Invitations', exact: true }).click();
+    const offer = page
+        .getByRole('article')
+        .filter({ hasText: 'terrace@example.test' });
+    await expect(offer).toContainText('permanently closed');
+    await expect(offer.getByText('Resend')).toHaveCount(0);
+    await expect(offer.getByText('Cancel invitation')).toBeEnabled();
+    const deadline = await offer.locator('time').getAttribute('datetime');
+    expect(deadline).toBeTruthy();
+    await offer.getByText('Change role').click();
+    await offer.getByRole('combobox').click();
+    await page.getByRole('option', { name: /Floor team/ }).click();
+    await offer.getByText('Save role').click();
+    await expect(offer.getByText('Resend')).toBeEnabled();
+    await expect(offer).not.toContainText('permanently closed');
+    await expect(offer.locator('time')).toHaveAttribute('datetime', deadline!);
+});
+
 test('an owner can change and resend a pending invitation without extending its deadline', async ({
     page,
     context,

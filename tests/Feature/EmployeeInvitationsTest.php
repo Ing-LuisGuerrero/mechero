@@ -561,6 +561,7 @@ it('allows cancellation without delegation but denies resend and view-only admin
     $directory = $this->invitations->directory($this->restaurant, $viewer);
     expect($directory[0]['email'])->toBe($this->recipient->email)
         ->and($directory[0]['status'])->toBe('pending')
+        ->and($directory[0]['needsReplacement'])->toBeFalse()
         ->and(fn () => $this->invitations->directory($this->restaurant, $admin))->toThrow(AuthorizationException::class);
     expect(fn () => $this->invitations->cancel($this->restaurant, $viewer, $id, 1))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->invitations->resend($this->restaurant, $admin, $id, 1, (string) Str::uuid()))->toThrow(AuthorizationException::class)
@@ -577,7 +578,9 @@ it('requires a corrected offer after permanent closure and a fresh review even a
     DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]);
     $review = ($this->review)($id);
     expect($review['selectable'])->toBeFalse()->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
+    expect($this->invitations->directory($this->restaurant, $this->owner)[0]['needsReplacement'])->toBeTrue();
     $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 3, $this->all->id);
+    expect($this->invitations->directory($this->restaurant, $this->owner)[0]['needsReplacement'])->toBeFalse();
     expect(($this->accept)($id, ($this->review)($id)['revision']))->toBe('accepted');
 });
 
