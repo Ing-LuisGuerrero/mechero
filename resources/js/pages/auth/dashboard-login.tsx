@@ -5,7 +5,16 @@ export default function DashboardLogin({
 }: {
     destination: string;
 }) {
-    return <AreaLogin area="dashboard" destination={destination} />;
+    const fragment = typeof window === 'undefined' ? '' : location.hash;
+    return (
+        <AreaLogin
+            area="dashboard"
+            destination={
+                destination +
+                (/^#pair=[A-F0-9]{12}$/.test(fragment) ? fragment : '')
+            }
+        />
+    );
 }
 
 DashboardLogin.layout = {

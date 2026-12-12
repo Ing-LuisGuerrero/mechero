@@ -13,10 +13,14 @@ final class SelectBrowserMode
 
     public function handle(Request $request, Closure $next): Response
     {
-        $active = $request->hasCookie(self::COOKIE);
+        $mode = $request->cookie(self::COOKIE);
+        $active = is_string($mode) && preg_match('/\A[a-f0-9]{64}\z/', $mode);
         if ($request->routeIs('terminal.*')) {
             if (! $request->isSecure()) {
                 return response('Terminal mode requires HTTPS.', 400, ['Cache-Control' => 'no-store, private']);
+            }
+            if ($active) {
+                $request->attributes->set('terminalBrowser', hash('sha256', $mode));
             }
             if ($request->routeIs('terminal.show') || ($active ? ! $request->routeIs('terminal.enter') : $request->routeIs('terminal.enter'))) {
                 return $next($request);

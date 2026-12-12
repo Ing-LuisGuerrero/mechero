@@ -8,6 +8,12 @@ use App\Http\Middleware\SelectBrowserMode;
 use App\Http\PersonalServiceCookies;
 use App\Services\DashboardSessions;
 use App\Services\PersonalServiceSessions;
+use App\Services\TerminalPairing;
+use BaconQrCode\Renderer\Image\SvgImageBackEnd;
+use BaconQrCode\Renderer\ImageRenderer;
+use BaconQrCode\Renderer\RendererStyle\RendererStyle;
+use BaconQrCode\Writer;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
@@ -20,7 +26,24 @@ final class TerminalModeController extends Controller
 {
     public function show(Request $request): Page
     {
-        return Inertia::render('auth/terminal', ['active' => $request->hasCookie(SelectBrowserMode::COOKIE)]);
+        return Inertia::render('auth/terminal', ['active' => $request->attributes->has('terminalBrowser')]);
+    }
+
+    public function pairing(Request $request, TerminalPairing $pairing): JsonResponse
+    {
+        $browser = $request->attributes->get('terminalBrowser');
+        if ($request->routeIs('terminal.start')) {
+            $pairing->start($browser);
+        } elseif ($request->routeIs('terminal.cancel')) {
+            $pairing->cancel($browser, $request->validate(['code' => 'required|string|size:12'])['code']);
+        }
+        $pending = $pairing->pending($browser);
+        if ($pending && ! $pending['review']) {
+            $writer = new Writer(new ImageRenderer(new RendererStyle(240), new SvgImageBackEnd));
+            $pending['qr'] = 'data:image/svg+xml;base64,'.base64_encode($writer->writeString(route('restaurants').'#pair='.$pending['code']));
+        }
+
+        return response()->json(['pairing' => $pending]);
     }
 
     public function switchMode(
@@ -32,6 +55,9 @@ final class TerminalModeController extends Controller
         $response = response()->noContent();
         // Repeat cleanup on exit so a delayed personal login response cannot sign someone back in.
         DB::transaction(function () use ($request, $response, $dashboard, $dashboardCookies, $service, $serviceCookies) {
+            if ($browser = $request->attributes->get('terminalBrowser')) {
+                DB::table('terminal_pairings')->where('browser_hash', $browser)->delete();
+            }
             if ($attempt = $request->session()->get('login.attempt')) {
                 DB::table('account_login_attempts')->where('id', $attempt)->delete();
             }

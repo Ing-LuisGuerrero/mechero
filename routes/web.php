@@ -27,6 +27,9 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::get('/', 'show')->name('show');
         Route::post('enter', 'switchMode')->name('enter');
         Route::post('leave', 'switchMode')->name('leave');
+        Route::get('pairing', 'pairing')->name('pairing');
+        Route::post('pairing', 'pairing')->name('start');
+        Route::post('pairing/cancel', 'pairing')->name('cancel');
     });
 
 foreach (['dashboard', 'service'] as $area) {
@@ -70,6 +73,8 @@ Route::prefix('{current_team}')
         Route::prefix('branches/{branch}/terminals')->whereNumber('branch')->name('terminals.')
             ->controller(TerminalController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {
                 Route::get('/', 'index')->name('index');
+                Route::post('pair', 'pair')->name('pair');
+                Route::post('confirm', 'pair')->name('confirm');
                 Route::get('{terminal}/revocation', 'revocation')->whereNumber('terminal')->name('review');
                 Route::delete('{terminal}', 'revocation')->whereNumber('terminal')->name('revoke');
             });

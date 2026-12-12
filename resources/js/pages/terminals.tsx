@@ -1,6 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 import { Monitor } from 'lucide-react';
 import { useState } from 'react';
+import PairTerminal from '@/components/pair-terminal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -162,7 +163,10 @@ export default function Terminals() {
             {branch?.view && !busy && !error && !devices.length && (
                 <p>No terminals in this branch.</p>
             )}
-            {branch && !branch.view && (
+            {branch?.authorize && !busy && (
+                <PairTerminal key={branch.id} branch={branch.id} />
+            )}
+            {branch?.revoke && !branch.view && (
                 <form
                     key={branch.id}
                     className="flex flex-wrap gap-2"

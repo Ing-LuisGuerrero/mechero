@@ -8,6 +8,7 @@ use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
+use App\Services\TerminalPairing;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,20 @@ use Illuminate\Http\Request;
 class TerminalController extends Controller
 {
     public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock) {}
+
+    public function pair(Request $request, Team $current_team, int $branch, TerminalPairing $pairing): JsonResponse
+    {
+        abort_unless($request->isSecure(), 400);
+        $data = $request->validate(['code' => 'required|string|size:12|alpha_num:ascii', 'name' => 'required|string|max:80']);
+        $confirmation = $request->routeIs('terminals.confirm') ? $request->validate([
+            'revision' => 'required|string|size:64', 'identifier' => 'required|string|digits:6',
+            'password' => 'required|string', 'confirmed' => 'accepted',
+            'factor' => 'nullable|string|digits:6|prohibits:recovery_code', 'recovery_code' => 'nullable|string|max:255|prohibits:factor',
+        ]) : [];
+
+        return response()->json($pairing->review($current_team, $request->user(), $request->attributes->get('dashboardSessionId'),
+            $branch, strtoupper($data['code']), $data['name'], $confirmation));
+    }
 
     public function index(Request $request, Team $current_team, int $branch): JsonResponse
     {

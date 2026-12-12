@@ -18,6 +18,7 @@ class PruneEmployeeData extends Command
         $now = $clock->now();
         $current = $now->format('Y-m-d H:i:s.u');
         $cutoff = $now->subDays(30)->format('Y-m-d H:i:s.u');
+        DB::table('terminal_pairings')->where('expires_at', '<=', $current)->delete();
         DB::table('account_login_attempts')->where('expires_at', '<=', $current)->delete();
         foreach (['dashboard', 'personal_service'] as $area) {
             foreach (['login_attempts', 'passkey_challenges'] as $proof) {

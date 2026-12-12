@@ -23,6 +23,7 @@ declare module '@inertiajs/core' {
                     name: string;
                     view: boolean;
                     revoke: boolean;
+                    authorize: boolean;
                 }[];
                 roles: boolean;
                 readOnly: boolean;

@@ -79,7 +79,7 @@ class EffectivePermissions
         return $available;
     }
 
-    /** @return list<array{id: int, name: string, view: bool, revoke: bool}> */
+    /** @return list<array{id: int, name: string, view: bool, revoke: bool, authorize: bool}> */
     public function terminalBranches(Team $restaurant, User $actor): array
     {
         if (! $this->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
@@ -91,8 +91,9 @@ class EffectivePermissions
         foreach ($restaurant->branches()->orderBy('name')->orderBy('id')->get() as $branch) {
             $view = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::ViewTerminals, $branch));
             $revoke = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::RevokeTerminals, $branch));
-            if ($view || $revoke) {
-                $branches[] = ['id' => $branch->id, 'name' => $branch->name, 'view' => $view, 'revoke' => $revoke];
+            $authorize = ! $restaurant->withdrawn_at && ! $branch->permanently_closed_at && ($owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AuthorizeTerminals, $branch)));
+            if ($view || $revoke || $authorize) {
+                $branches[] = ['id' => $branch->id, 'name' => $branch->name, 'view' => $view, 'revoke' => $revoke, 'authorize' => $authorize];
             }
         }
 

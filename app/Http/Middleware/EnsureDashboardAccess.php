@@ -6,6 +6,7 @@ use App\Enums\AccessPermission;
 use App\Enums\DashboardDestination;
 use App\Enums\ManagementAction;
 use App\Http\DashboardCookies;
+use App\Models\DashboardSession;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardManagement;
@@ -60,7 +61,7 @@ class EnsureDashboardAccess
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note' => false,
-                'terminals.revoke',
+                'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
                 'role-creation.review', 'role-creation.store', 'delegation.update', 'assignments.assign', 'assignments.remove',
@@ -69,8 +70,9 @@ class EnsureDashboardAccess
             };
             $binding = hash_hmac('sha256', (string) $restaurant->id, $credential);
 
-            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management) use ($request, $next, $write, $binding): Response {
+            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management, DashboardSession $session) use ($request, $next, $write, $binding): Response {
                 $request->setUserResolver(fn () => $actor);
+                $request->attributes->set('dashboardSessionId', $session->id);
                 $owner = $actor->id === $current->owner_id;
                 if ($request->routeIs('products.*')) {
                     $this->authorizeCatalog($request, $management);
@@ -111,7 +113,7 @@ class EnsureDashboardAccess
                 }
 
                 return $response;
-            }, writesAccount: $request->routeIs('termination.store'));
+            }, writesAccount: $request->routeIs('termination.store', 'terminals.confirm'));
         } catch (AuthorizationException) {
             if ($request->routeIs('owner-note')) {
                 return response()->json(['message' => 'Owner note unavailable.'], 403);

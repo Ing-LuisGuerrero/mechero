@@ -9,9 +9,11 @@ use App\Enums\RoleTemplate;
 use App\Models\RoleSnapshot;
 use App\Models\ServiceTerminal;
 use App\Models\User;
+use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\RoleAdministration;
 use App\Services\TerminalEmployees;
+use App\Services\TerminalPairing;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -160,6 +162,26 @@ it('lists only the authorized branch and distinguishes duplicate names without r
         ->missing('auth')->missing('teams')->has('dashboard.terminalBranches', 1)
         ->where('dashboard.terminalBranches.0.name', 'North')->where('dashboard.terminalBranches.0.revoke', false));
     $this->withHeader('X-Dashboard-Context', 'stale')->getJson($this->url)->assertForbidden();
+});
+
+it('allows pairing without list permission and rechecks the administrator’s branch authority at completion', function () {
+    $role = ($this->grant)(AccessPermission::AuthorizeTerminals);
+    $credential = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_dashboard', $credential)->withSession(['_token' => 'csrf'])
+        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $credential)]);
+    $pairing = app(TerminalPairing::class);
+    $browser = hash('sha256', 'terminal');
+    $pairing->start($browser);
+    $request = $pairing->pending($browser);
+    $data = ['code' => $request['code'], 'name' => 'Patio'];
+    $url = str_replace('http:', 'https:', $this->url);
+    $this->getJson($url)->assertForbidden();
+    $this->postJson(str_replace("/{$this->north->id}/terminals", "/{$this->south->id}/terminals", $url).'/pair', $data)->assertForbidden();
+    $revision = $this->postJson($url.'/pair', $data)->assertOk()->json('revision');
+    $this->postJson($url.'/confirm', $data + ['identifier' => $request['identifier'], 'revision' => $revision, 'password' => 'password', 'confirmed' => true])->assertOk();
+    ($this->grant)(AccessPermission::ViewTerminals);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    expect(fn () => $pairing->complete($browser, $data['code'], $revision, fn () => throw new LogicException))->toThrow(HttpException::class);
 });
 
 it('lets a revoke-only administrator confirm one device even after closure and withdrawal', function () {

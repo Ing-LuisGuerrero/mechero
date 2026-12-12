@@ -46,7 +46,7 @@ class DashboardSessions extends PersonalAreaSessions
      * Compare the open page with current authority inside withAccess. An
      * overlapping role or a Service-only change need not discard an open form.
      *
-     * @param  list<array{id: int, name: string, view: bool, revoke: bool}>  $terminals
+     * @param  list<array{id: int, name: string, view: bool, revoke: bool, authorize: bool}>  $terminals
      */
     public function accessRevision(Team $restaurant, User $actor, array $terminals): string
     {
@@ -102,7 +102,7 @@ class DashboardSessions extends PersonalAreaSessions
      *
      * @template T
      *
-     * @param  Closure(User, Team, DashboardManagement): T  $operation
+     * @param  Closure(User, Team, DashboardManagement, DashboardSession): T  $operation
      * @return T
      */
     public function withAccess(Team $restaurant, #[SensitiveParameter] string $credential, bool $writesRestaurant, Closure $operation, bool $writesAccount = false): mixed
@@ -118,18 +118,24 @@ class DashboardSessions extends PersonalAreaSessions
             // Existing role/catalog services can now take the same restaurant
             // lock without upgrading a read lock during a catalog write.
             $session = DashboardSession::query()->sharedLock()->findOrFail($session->id);
-            $this->requireValid($session, $user, $this->clock->now());
-            if ($current === null || ! $this->canEnter($current, $user, $session)) {
-                throw new AuthorizationException('Dashboard access is unavailable.');
-            }
+            $this->requireCurrentAccess($current, $user, $session);
 
-            $result = $operation($user, $current, new DashboardManagement($current, $user, $writesRestaurant));
+            $result = $operation($user, $current, new DashboardManagement($current, $user, $writesRestaurant), $session);
             // An operation can wait on its own product/target locks. Do not
             // return its result or commit its writes after session expiry.
             $this->requireValid($session, $user, $this->clock->now());
 
             return $result;
         });
+    }
+
+    /** Called with the account, restaurant and original session locked, including at pairing completion. */
+    public function requireCurrentAccess(?Team $restaurant, User $actor, DashboardSession $session): void
+    {
+        $this->requireValid($session, $actor, $this->clock->now());
+        if (! $restaurant || $session->user_id !== $actor->id || ! $this->canEnter($restaurant, $actor, $session)) {
+            throw new AuthorizationException('Dashboard access is unavailable.');
+        }
     }
 
     /** @return array<int, int> */

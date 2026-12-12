@@ -70,3 +70,51 @@ test('switching to a terminal clears personal tabs, history and incomplete sign-
     ).toBeVisible();
     await second.close();
 });
+
+async function approve(target: Page, admin: Page, scan: boolean) {
+    const code = await target.locator('dd').first().innerText();
+    const id = await target.locator('dd').last().innerText();
+    await expect(
+        target.getByRole('img', { name: 'Pairing request QR code' }),
+    ).toHaveJSProperty('complete', true);
+    if (scan) {
+        await signIn(admin, `/dashboard#pair=${code}`, 'service@example.test');
+        await admin.getByRole('link', { name: 'Casa Verde' }).click();
+    } else await admin.goto('/casa-verde/terminals');
+    await admin.getByRole('button', { name: 'Centro' }).click();
+    await admin.getByRole('button', { name: 'Pair a terminal' }).click();
+    if (scan) await expect(admin.getByLabel('Request code')).toHaveValue(code);
+    else await admin.getByLabel('Request code').fill(code);
+    await admin.getByLabel('Terminal name').fill('Reception');
+    await admin.getByRole('button', { name: 'Review pairing' }).click();
+    await admin.getByLabel('Terminal ID on the shared screen').fill(id);
+    await admin.getByLabel('Your account password').fill('password');
+    await admin.getByRole('button', { name: 'Confirm pairing' }).click();
+    await expect(admin.getByText('Finish on the terminal')).toBeVisible();
+    await admin.getByRole('button', { name: 'Done', exact: true }).click();
+    await target.getByRole('button', { name: 'Check approval' }).click();
+    await expect(target.getByText('Casa Verde · Centro')).toBeVisible();
+    await expect(target.locator('body')).not.toContainText('@example.test');
+}
+
+test('the QR destination and manual code both require approval and can be cancelled on the original screen', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await page.goto('/terminal');
+    await page.getByRole('button', { name: 'Switch to terminal mode' }).click();
+    for (const scan of [true, false]) {
+        await page.getByRole('button', { name: 'Start pairing' }).click();
+        await approve(page, admin, scan);
+        await page.getByRole('button', { name: 'Cancel pairing' }).click();
+        await expect(
+            page.getByRole('button', { name: 'Start pairing' }),
+        ).toBeVisible();
+        await expect(
+            admin.getByText('No terminals in this branch.'),
+        ).toBeVisible();
+    }
+    await admin.close();
+});

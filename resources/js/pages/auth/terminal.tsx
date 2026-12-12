@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { Monitor, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import PendingActionButton from '@/components/pending-action-button';
+import TerminalSetup from '@/components/terminal-setup';
 import { Button } from '@/components/ui/button';
 import { switchBrowserMode } from '@/lib/browser-mode';
 
@@ -23,6 +24,7 @@ export default function Terminal({ active }: { active: boolean }) {
     return (
         <>
             <Head title="Shared terminal" />
+            {active && <TerminalSetup />}
             <div className="flex items-start gap-3 rounded-lg border bg-muted/50 p-4 text-sm">
                 {active ? (
                     <ShieldCheck className="size-5 shrink-0" />
@@ -51,6 +53,7 @@ export default function Terminal({ active }: { active: boolean }) {
             <div className="grid gap-2">
                 <PendingActionButton
                     type="button"
+                    variant={active ? 'outline' : 'default'}
                     processing={pending}
                     onClick={changeMode}
                     pendingLabel="Switching…"
