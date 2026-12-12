@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectUsersTo(fn () => route('teams.index'));
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
+        $middleware->trimStrings(except: ['service_pin', 'service_pin_confirmation']);
 
         // Run after session/CSRF-token initialization, before default CSRF and
         // any authentication, context resolution or Inertia shared payload.
@@ -37,7 +38,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['code', 'recovery_code']);
+        $exceptions->dontFlash(['code', 'recovery_code', 'service_pin', 'service_pin_confirmation']);
 
         $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
             // Laravel wraps AuthorizationException before render callbacks.

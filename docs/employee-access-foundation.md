@@ -40,6 +40,12 @@ This is an internal criterion for establishment-owned readiness, not an activati
 
 The approved availability rule in MEC-29's C1 permits PIN preparation for pending/suspended branches. This reader therefore does not require `is_active`; the complete establishment lifecycle and authenticated Service entry remain unimplemented. A closed branch is excluded from this preparation check without rewriting its immutable snapshot or denying another still-eligible branch in the same scope. The result is only a grant-based prerequisite for employee-managed PIN setup/replacement, not permission to execute it. Future protected writers must enforce personal-account password confirmation/configured MFA and recheck current eligibility in their transition transaction. This reader changes no PIN, retry state, grant, branch, session or device credential and sends no notification.
 
+## Choosing a Service PIN
+
+`ServicePinSelection::rules()` validates `service_pin` and its matching `service_pin_confirmation` for setup, change and replacement only. Both fields bypass trimming and Laravel’s old-input flash. Six digits may start with zero. Identical digits and straight, non-wrapping sequences are rejected. Repeated blocks and wraparound are allowed.
+
+This rule does not verify a PIN, check reuse, store credentials or expose a setup route. Terminal unlock must not apply selection rules. Eligibility, account confirmation, credential protection and retry state remain separate checks.
+
 ## Service availability requires the requested branch to be active
 
 `EffectivePermissions::hasAvailableServiceAccess` takes an explicit restaurant, user and branch. It reloads the non-personal/non-deleted restaurant under the existing restaurant-first shared lock, rejects withdrawal, resolves the current branch within that restaurant, and requires `is_active` with no permanent closure. The existing grant evaluator then requires current active employment and effective Access Service in that exact branch. Owner Service grants cannot bypass availability or employment. Another branch's Service grant, terminal authority, Dashboard access, staffing readiness and navigation preferences cannot substitute for it.
