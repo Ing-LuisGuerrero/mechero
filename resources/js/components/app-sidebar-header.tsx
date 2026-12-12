@@ -1,6 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import { Breadcrumbs } from '@/components/breadcrumbs';
-import DashboardSignOut from '@/components/dashboard-sign-out';
+import AreaSignOut from '@/components/area-sign-out';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import type { BreadcrumbItem as BreadcrumbItemType } from '@/types';
 
@@ -17,7 +17,7 @@ export function AppSidebarHeader({
                 <Breadcrumbs breadcrumbs={breadcrumbs} />
             </div>
             {dashboardSession && (
-                <DashboardSignOut session={dashboardSession} />
+                <AreaSignOut area="dashboard" session={dashboardSession} />
             )}
         </header>
     );

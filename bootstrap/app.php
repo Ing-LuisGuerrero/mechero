@@ -4,7 +4,7 @@ use App\Exceptions\AreaLoginUnavailable;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
-use App\Http\Middleware\ProtectDashboardLogin;
+use App\Http\Middleware\ProtectAreaLogin;
 use App\Http\Middleware\SetTeamUrlDefaults;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -28,9 +28,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Run after session/CSRF-token initialization, before default CSRF and
         // any authentication, context resolution or Inertia shared payload.
-        $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectDashboardLogin::class);
-        $middleware->appendToPriorityList(ProtectDashboardLogin::class, EnsureDashboardAccess::class);
-        $middleware->web(prepend: [ProtectDashboardLogin::class], append: [
+        $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectAreaLogin::class);
+        $middleware->appendToPriorityList(ProtectAreaLogin::class, EnsureDashboardAccess::class);
+        $middleware->web(prepend: [ProtectAreaLogin::class], append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
@@ -42,7 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
             // Laravel wraps AuthorizationException before render callbacks.
-            if ($request->routeIs('dashboard-login.*') && $exception->getPrevious() instanceof AreaLoginUnavailable) {
+            if ($request->routeIs('dashboard-login.*', 'service-login.*') && $exception->getPrevious() instanceof AreaLoginUnavailable) {
                 return response()->json(['message' => __('This sign-in expired or is no longer current. Start again.')], 409);
             }
         });

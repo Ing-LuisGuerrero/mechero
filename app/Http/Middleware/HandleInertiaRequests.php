@@ -43,7 +43,7 @@ class HandleInertiaRequests extends Middleware
         // originating session and restaurant may consume catalog feedback.
         $source = $request->session()->get('dashboard_redirect');
         $destination = $request->attributes->get('dashboard')['binding'] ?? null;
-        if ($source !== $destination || $request->routeIs('restaurants', 'dashboard-sign-in')) {
+        if ($source !== $destination || $request->routeIs('restaurants', 'dashboard-sign-in', 'service-sign-in', 'service.*')) {
             Inertia::pullFlashed($request);
             $request->session()->forget('errors');
         }
@@ -51,7 +51,7 @@ class HandleInertiaRequests extends Middleware
             return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants'),
                 'dashboardSession' => $request->attributes->get('dashboardSession')];
         }
-        if ($request->routeIs('dashboard-sign-in')) {
+        if ($request->routeIs('dashboard-sign-in', 'service-sign-in', 'service.*')) {
             return ['name' => config('app.name')];
         }
         if ($request->routeIs('dashboard', 'employees', 'roles', 'terminal-management', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {

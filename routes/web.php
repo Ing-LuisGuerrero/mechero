@@ -1,11 +1,11 @@
 <?php
 
-use App\Http\Controllers\DashboardLoginController;
-use App\Http\Controllers\DashboardSessionController;
+use App\Http\Controllers\AreaLoginController;
 use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\EmployeeInvitationController;
 use App\Http\Controllers\EmployeeLifecycleController;
+use App\Http\Controllers\PersonalServiceController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
 use App\Http\Controllers\ReactivationController;
@@ -21,26 +21,32 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::inertia('/', 'welcome')->name('home');
 
-Route::get('dashboard-login', [DashboardLoginController::class, 'show'])
-    ->withoutMiddleware(SetTeamUrlDefaults::class)->name('dashboard-sign-in');
+foreach (['dashboard', 'service'] as $area) {
+    Route::inertia("$area-login", "auth/$area-login")
+        ->withoutMiddleware(SetTeamUrlDefaults::class)->name("$area-sign-in");
 
-Route::prefix('dashboard-auth')->name('dashboard-login.')
-    ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
-    ->controller(DashboardLoginController::class)->group(function () {
-        Route::get('/', 'bootstrap')->name('bootstrap');
-        Route::controller(DashboardSessionController::class)
-            ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class])->group(function () {
-                Route::get('session', 'show')->name('session');
-                Route::post('session', 'activity')->name('activity');
+    Route::prefix("$area-auth")->name("$area-login.")
+        ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
+        ->controller(AreaLoginController::class)->group(function () use ($area) {
+            Route::get('/', 'bootstrap')->name('bootstrap');
+            Route::withoutMiddleware([StartSession::class, ShareErrorsFromSession::class])->group(function () {
+                Route::get('session', 'session')->name('session');
+                Route::post('session', 'session')->name('activity');
                 Route::delete('session', 'destroy')->name('sign-out');
             });
-        Route::post('password', 'password')->middleware('throttle:dashboard-password')->name('password');
-        Route::post('passkey-challenge', 'passkeyChallenge')->middleware('throttle:dashboard-passkeys')->name('passkey-challenge');
-        Route::post('passkey', 'passkey')->middleware('throttle:dashboard-passkeys')->name('passkey');
-        Route::post('complete', 'complete')->middleware('throttle:dashboard-two-factor')->name('complete');
-        Route::delete('pending', 'cancelPending')->middleware('throttle:dashboard-cancel')->name('cancel-pending');
-        Route::delete('passkey-challenge', 'cancelPasskey')->middleware('throttle:dashboard-cancel')->name('cancel-passkey');
-    });
+            Route::post('password', 'password')->middleware("throttle:$area-password")->name('password');
+            Route::post('passkey-challenge', 'passkeyChallenge')->middleware("throttle:$area-passkeys")->name('passkey-challenge');
+            Route::post('passkey', 'passkey')->middleware("throttle:$area-passkeys")->name('passkey');
+            Route::post('complete', 'complete')->middleware("throttle:$area-two-factor")->name('complete');
+            Route::delete('pending', 'cancelPending')->middleware("throttle:$area-cancel")->name('cancel-pending');
+            Route::delete('passkey-challenge', 'cancelPasskey')->middleware("throttle:$area-cancel")->name('cancel-passkey');
+        });
+}
+
+Route::withoutMiddleware(SetTeamUrlDefaults::class)->group(function () {
+    Route::get('service', PersonalServiceController::class)->name('service.index');
+    Route::get('service/{restaurant}/branches/{branch}', PersonalServiceController::class)->whereNumber('branch')->name('service.branch');
+});
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');
 

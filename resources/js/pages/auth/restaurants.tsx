@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 import { ChevronRight, Store } from 'lucide-react';
-import DashboardSignOut from '@/components/dashboard-sign-out';
+import AreaSignOut from '@/components/area-sign-out';
 import { dashboard } from '@/routes';
 
 export default function Restaurants({
@@ -36,7 +36,7 @@ export default function Restaurants({
                     Dashboard access.
                 </p>
             )}
-            <DashboardSignOut session={dashboardSession} />
+            <AreaSignOut area="dashboard" session={dashboardSession} />
         </>
     );
 }

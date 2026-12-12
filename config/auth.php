@@ -50,6 +50,7 @@ return [
         'personal_service' => [
             'driver' => 'personal_service',
             'provider' => 'users',
+            'allow_insecure_cookies' => env('SERVICE_ALLOW_INSECURE_COOKIES', false),
         ],
     ],
 

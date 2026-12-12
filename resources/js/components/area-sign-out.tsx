@@ -1,7 +1,7 @@
 import { LogOut } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { dashboardSignIn } from '@/routes';
+import { dashboardSignIn, serviceSignIn } from '@/routes';
 
 function conceal(hidden: boolean) {
     // Include dialogs rendered outside the React root and block keyboard input.
@@ -9,28 +9,37 @@ function conceal(hidden: boolean) {
     document.body.style.opacity = hidden ? '0' : '';
 }
 
-function leave() {
-    conceal(true);
-    window.location.replace(dashboardSignIn.url());
-}
+type Props = { session: string } & (
+    | { area: 'dashboard'; revision?: never }
+    | { area: 'service'; revision: string }
+);
 
-function send(session: string, method: 'GET' | 'POST' | 'DELETE') {
-    const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
-    return fetch('/dashboard-auth/session', {
-        method,
-        cache: 'no-store',
-        redirect: 'error',
-        keepalive: method !== 'GET',
-        headers: {
-            Accept: 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-Dashboard-Session': session,
-            'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
-        },
-    });
-}
+export default function AreaSignOut({ session, area, revision }: Props) {
+    const label = area === 'service' ? 'Service' : 'Dashboard';
+    function leave() {
+        conceal(true);
+        window.location.replace(
+            area === 'service' ? serviceSignIn.url() : dashboardSignIn.url(),
+        );
+    }
 
-export default function DashboardSignOut({ session }: { session: string }) {
+    function send(method: 'GET' | 'POST' | 'DELETE') {
+        const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
+        return fetch(`/${area}-auth/session`, {
+            method,
+            cache: 'no-store',
+            redirect: 'error',
+            keepalive: method !== 'GET',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                [`X-${label}-Session`]: session,
+                ...(revision ? { 'X-Service-Destinations': revision } : {}),
+                'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
+            },
+        });
+    }
+
     const [pending, setPending] = useState(false);
     const [failed, setFailed] = useState(false);
 
@@ -39,13 +48,21 @@ export default function DashboardSignOut({ session }: { session: string }) {
         let expiry: number;
         let deadline = 0;
         let lastActivity = -Infinity;
-        const channel = new BroadcastChannel('mechero-dashboard');
+        const channel = new BroadcastChannel(`mechero-${area}`);
 
         async function check(activity = false) {
             const current = ++generation;
             const started = Date.now();
             try {
-                const response = await send(session, activity ? 'POST' : 'GET');
+                const response = await send(activity ? 'POST' : 'GET');
+                if (current !== generation || document.hidden) return;
+                if (area === 'service' && response.status === 412) {
+                    hide();
+                    // Reopen only the current GET. The server sends a revoked
+                    // branch back to the chooser and preserves unaffected ones.
+                    window.location.reload();
+                    return;
+                }
                 if (!response.ok) throw new Error();
                 const { remaining_ms } = await response.json();
                 if (current !== generation || document.hidden) return;
@@ -79,7 +96,7 @@ export default function DashboardSignOut({ session }: { session: string }) {
                 document.hidden ||
                 document.body.inert ||
                 (event.target instanceof Element &&
-                    event.target.closest('[data-dashboard-sign-out]'))
+                    event.target.closest('[data-area-sign-out]'))
             )
                 return;
             const now = Date.now();
@@ -125,24 +142,21 @@ export default function DashboardSignOut({ session }: { session: string }) {
                 window.removeEventListener(name, activity, true);
             conceal(false);
         };
-    }, [session]);
+    }, [session, area, revision]);
 
     async function signOut() {
         setPending(true);
         setFailed(false);
         try {
-            await navigator.locks.request(
-                'mechero-dashboard-login',
-                async () => {
-                    const response = await send(session, 'DELETE');
-                    if (![204, 401, 409].includes(response.status))
-                        throw new Error();
-                    const channel = new BroadcastChannel('mechero-dashboard');
-                    channel.postMessage(session);
-                    channel.close();
-                    leave();
-                },
-            );
+            await navigator.locks.request(`mechero-${area}-login`, async () => {
+                const response = await send('DELETE');
+                if (![204, 401, 409].includes(response.status))
+                    throw new Error();
+                const channel = new BroadcastChannel(`mechero-${area}`);
+                channel.postMessage(session);
+                channel.close();
+                leave();
+            });
         } catch {
             setFailed(true);
             setPending(false);
@@ -150,7 +164,7 @@ export default function DashboardSignOut({ session }: { session: string }) {
     }
 
     return (
-        <div className="ml-auto text-right" data-dashboard-sign-out>
+        <div className="ml-auto text-right" data-area-sign-out>
             <Button
                 type="button"
                 variant="outline"
@@ -158,7 +172,7 @@ export default function DashboardSignOut({ session }: { session: string }) {
                 onClick={signOut}
             >
                 <LogOut />
-                {pending ? 'Signing out…' : 'Sign out of Dashboard'}
+                {pending ? 'Signing out…' : `Sign out of ${label}`}
             </Button>
             {failed && (
                 <p role="alert" className="text-sm text-destructive">

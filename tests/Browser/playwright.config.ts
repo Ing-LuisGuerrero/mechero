@@ -23,6 +23,7 @@ export default defineConfig({
             APP_ENV: 'testing',
             APP_URL: baseURL,
             DASHBOARD_ALLOW_INSECURE_COOKIES: 'true',
+            SERVICE_ALLOW_INSECURE_COOKIES: 'true',
             DB_DATABASE: process.env.MECHERO_BROWSER_DATABASE,
             DB_CONNECTION: 'sqlite',
             DB_URL: '',

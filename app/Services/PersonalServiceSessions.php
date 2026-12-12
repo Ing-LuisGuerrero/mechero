@@ -52,6 +52,12 @@ class PersonalServiceSessions extends PersonalAreaSessions
         return $versions;
     }
 
+    /** @param list<array{name: string, slug: string, branches: list<array{id: int, name: string}>}> $destinations */
+    public function destinationRevision(array $destinations): string
+    {
+        return hash('sha256', json_encode($destinations, JSON_THROW_ON_ERROR));
+    }
+
     /** @return list<array{name: string, slug: string, branches: list<array{id: int, name: string}>}> */
     public function destinations(#[SensitiveParameter] string $credential): array
     {

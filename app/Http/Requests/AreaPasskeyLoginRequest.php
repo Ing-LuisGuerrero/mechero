@@ -4,7 +4,7 @@ namespace App\Http\Requests;
 
 use Laravel\Passkeys\Http\Requests\PasskeyVerificationRequest;
 
-class DashboardPasskeyLoginRequest extends PasskeyVerificationRequest
+class AreaPasskeyLoginRequest extends PasskeyVerificationRequest
 {
     public function rules(): array
     {

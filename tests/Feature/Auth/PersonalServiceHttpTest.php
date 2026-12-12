@@ -1,0 +1,63 @@
+<?php
+
+use App\Actions\Teams\CreateTeam;
+use App\Models\PersonalServiceSession;
+use App\Models\User;
+use App\Services\DashboardSessions;
+use App\Services\PersonalServiceSessions;
+use Inertia\Testing\AssertableInertia;
+
+beforeEach(function () {
+    $this->employee = User::factory()->create();
+    $this->restaurant = app(CreateTeam::class)->handle($this->employee, 'Casa Verde');
+    $this->branch = $this->restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
+    $this->withCredentials()->withSession(['_token' => str_repeat('c', 40)])->withHeaders([
+        'Origin' => 'https://localhost', 'X-CSRF-TOKEN' => str_repeat('c', 40), 'Sec-Fetch-Site' => 'same-origin',
+    ]);
+});
+
+it('requires a separate Service sign-in even when the account and Dashboard are open', function () {
+    $dashboard = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->actingAs($this->employee)->withCookie('__Host-mechero_dashboard', $dashboard);
+    $this->get('https://localhost/service')->assertRedirect('/service-login');
+    $this->get('https://localhost/service-login')->assertHeader('Cache-Control', 'no-store, private')
+        ->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-login')->missing('auth')->missing('dashboard')->missing('currentTeam'));
+    $this->get('http://localhost/service')->assertBadRequest();
+    $this->postJson('https://localhost/service-auth/password', [], ['Origin' => 'https://other.test'])->assertForbidden();
+    $this->postJson('https://localhost/service-auth/password', [], ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
+});
+
+it('issues the Service cookie only after configured MFA and rejects reused proof', function () {
+    $this->employee->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['existing-recovery-code'])), ])->save();
+    $pending = $this->postJson('https://localhost/service-auth/password', ['email' => $this->employee->email, 'password' => 'password'])
+        ->assertOk()->assertJsonPath('requires_mfa', true)->assertCookieMissing('__Host-mechero_personal_service');
+    $this->withCookie('__Host-mechero_personal_service_pending', $pending->getCookie('__Host-mechero_personal_service_pending')->getValue());
+    $attempt = ['attempt_id' => $pending->json('attempt_id')];
+    $this->postJson('https://localhost/service-auth/complete', $attempt)->assertUnprocessable();
+    $this->postJson('https://localhost/service-auth/complete', [...$attempt, 'recovery_code' => 'existing-recovery-code'])
+        ->assertNoContent()->assertCookie('__Host-mechero_personal_service')->assertCookieMissing('__Host-mechero_dashboard');
+    $this->postJson('https://localhost/service-auth/complete', $attempt)->assertConflict();
+});
+
+it('limits Service to the selected restaurant and rejects stale activity when a branch closes', function () {
+    $other = app(CreateTeam::class)->handle($this->employee, 'Casa Sur');
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $credential);
+    $picker = $this->get('https://localhost/service')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('auth/service-branches')->has('restaurants', 1)->where('restaurants.0.branches.0.name', 'Centro')->missing('currentTeam')->missing('auth'));
+    $this->withHeaders(['X-Service-Session' => $picker->inertiaProps('session'), 'X-Service-Destinations' => $picker->inertiaProps('revision')]);
+    $url = "https://localhost/service/{$this->restaurant->slug}/branches/{$this->branch->id}";
+    $this->get("https://localhost/service/{$other->slug}/branches/{$this->branch->id}")->assertRedirect('/service');
+    $this->get($url)->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-branch')->where('restaurant', 'Casa Verde')->where('branch', 'Centro'));
+    $this->postJson('https://localhost/service-auth/session')->assertOk();
+    $expiry = PersonalServiceSession::query()->sole()->idle_expires_at;
+    $this->branch->update(['is_active' => false]);
+    $this->getJson('https://localhost/service-auth/session')->assertStatus(412);
+    $this->postJson('https://localhost/service-auth/session')->assertStatus(412);
+    expect(PersonalServiceSession::query()->sole()->idle_expires_at->equalTo($expiry))->toBeTrue();
+    $this->get($url)->assertRedirect('/service');
+    $this->get('https://localhost/service')->assertInertia(fn (AssertableInertia $page) => $page->has('restaurants', 0));
+    $this->deleteJson('https://localhost/service-auth/session', [], ['X-Service-Session' => 'stale'])->assertConflict();
+    $this->deleteJson('https://localhost/service-auth/session')->assertNoContent()->assertCookieExpired('__Host-mechero_personal_service');
+});

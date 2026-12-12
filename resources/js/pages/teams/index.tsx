@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { dashboard } from '@/routes';
 import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
+import { index as service } from '@/routes/service';
 import { departure, edit, index } from '@/routes/teams';
 import type { Team } from '@/types';
 
@@ -144,6 +145,20 @@ export default function TeamsIndex({
                                         )}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
+                                    {team.serviceBranches.length > 0 && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            variant="outline"
+                                        >
+                                            <a href={service.url()}>
+                                                Service
+                                                <span className="sr-only">
+                                                    : {team.name}
+                                                </span>
+                                            </a>
+                                        </Button>
+                                    )}
                                     {team.dashboard && (
                                         <Button asChild size="sm">
                                             <a href={dashboard.url(team.slug)}>

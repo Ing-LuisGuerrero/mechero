@@ -5,29 +5,65 @@ namespace App\Http\Controllers;
 use App\Enums\AreaCookiePurpose;
 use App\Exceptions\AreaLoginUnavailable;
 use App\Http\DashboardCookies;
-use App\Http\Requests\DashboardPasskeyLoginRequest;
+use App\Http\PersonalAreaCookies;
+use App\Http\PersonalServiceCookies;
+use App\Http\Requests\AreaPasskeyLoginRequest;
 use App\Services\DashboardSessions;
+use App\Services\PersonalAreaSessions;
+use App\Services\PersonalServiceSessions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use Inertia\Inertia;
-use Inertia\Response as InertiaResponse;
 use Laravel\Passkeys\Support\WebAuthn;
 use Symfony\Component\HttpFoundation\Response;
 
-class DashboardLoginController extends Controller
+class AreaLoginController extends Controller
 {
-    public function __construct(private DashboardSessions $sessions, private DashboardCookies $cookies) {}
+    private PersonalAreaSessions $sessions;
 
-    public function show(): InertiaResponse
+    private PersonalAreaCookies $cookies;
+
+    public function __construct(Request $request)
     {
-        return Inertia::render('auth/dashboard-login');
+        [$this->sessions, $this->cookies] = $request->routeIs('service-login.*')
+            ? [app(PersonalServiceSessions::class), app(PersonalServiceCookies::class)]
+            : [app(DashboardSessions::class), app(DashboardCookies::class)];
     }
 
     public function bootstrap(Request $request): JsonResponse
     {
         return response()->json(['csrf_token' => $request->session()->token()]);
+    }
+
+    public function session(Request $request): JsonResponse
+    {
+        $credential = $this->credential($request);
+        if ($this->sessions instanceof PersonalServiceSessions) {
+            $revision = $this->sessions->destinationRevision($this->sessions->destinations($credential));
+            abort_unless(hash_equals($revision, (string) $request->header('X-Service-Destinations')), 412);
+        }
+
+        return response()->json(['remaining_ms' => $request->isMethod('POST')
+            ? $this->sessions->recordActivity($credential) : $this->sessions->remainingMilliseconds($credential)]);
+    }
+
+    public function destroy(Request $request): Response
+    {
+        $this->sessions->end($this->credential($request));
+
+        return response()->noContent()->withCookie($this->cookies->forget($request));
+    }
+
+    private function credential(Request $request): string
+    {
+        $credential = $this->cookies->credential($request);
+        abort_if($credential === null, 401);
+        // Never renew or clear a replacement cookie on behalf of an older tab.
+        $header = $this->cookies instanceof PersonalServiceCookies ? 'X-Service-Session' : 'X-Dashboard-Session';
+        abort_unless(hash_equals($this->cookies->sessionBinding($credential), (string) $request->header($header)), 409);
+
+        return $credential;
     }
 
     public function password(Request $request): JsonResponse
@@ -57,7 +93,7 @@ class DashboardLoginController extends Controller
             ->withCookie($this->cookies->forget($request, AreaCookiePurpose::PendingLogin));
     }
 
-    public function passkey(DashboardPasskeyLoginRequest $request): JsonResponse
+    public function passkey(AreaPasskeyLoginRequest $request): JsonResponse
     {
         $pending = $this->sessions->beginPasskeyLogin($request->integer('challenge_id'),
             $this->cookies->credential($request, AreaCookiePurpose::PasskeyChallenge) ?? '', $request->credential(),
@@ -83,7 +119,7 @@ class DashboardLoginController extends Controller
             if ($exception instanceof AreaLoginUnavailable) {
                 throw $exception;
             }
-            throw ValidationException::withMessages(['code' => __('Verify your code or restart Dashboard authentication.')]);
+            throw ValidationException::withMessages(['code' => __('Verify your code or start signing in again.')]);
         }
 
         return response()->noContent()

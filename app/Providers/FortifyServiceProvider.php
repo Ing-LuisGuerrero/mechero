@@ -6,10 +6,12 @@ use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Enums\AreaCookiePurpose;
 use App\Http\DashboardCookies;
+use App\Http\PersonalServiceCookies;
 use App\Http\Responses\PasskeyLoginResponse;
 use App\Http\Responses\RegisterResponse;
 use App\Http\Responses\TwoFactorLoginResponse;
 use App\Models\DashboardLoginAttempt;
+use App\Models\PersonalServiceLoginAttempt;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -112,19 +114,21 @@ class FortifyServiceProvider extends ServiceProvider
 
         // Inherit the starter kit's current budgets, with area-specific keys.
         // Wider abuse tuning is separate from this transport integration.
-        RateLimiter::for('dashboard-password', function (Request $request) {
-            $email = $request->input('email');
+        foreach (['dashboard' => [DashboardCookies::class, DashboardLoginAttempt::class], 'service' => [PersonalServiceCookies::class, PersonalServiceLoginAttempt::class]] as $area => [$cookies, $attempt]) {
+            RateLimiter::for("$area-password", function (Request $request) {
+                $email = $request->input('email');
 
-            return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
-        });
-        RateLimiter::for('dashboard-passkeys', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
-        RateLimiter::for('dashboard-cancel', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
-        RateLimiter::for('dashboard-two-factor', function (Request $request) {
-            $credential = $this->app->make(DashboardCookies::class)->credential($request, AreaCookiePurpose::PendingLogin);
-            $userId = $credential === null ? null : DashboardLoginAttempt::query()
-                ->where('credential_hash', hash('sha256', $credential))->value('user_id');
+                return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
+            });
+            RateLimiter::for("$area-passkeys", fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+            RateLimiter::for("$area-cancel", fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+            RateLimiter::for("$area-two-factor", function (Request $request) use ($cookies, $attempt) {
+                $credential = $this->app->make($cookies)->credential($request, AreaCookiePurpose::PendingLogin);
+                $userId = $credential === null ? null : $attempt::query()
+                    ->where('credential_hash', hash('sha256', $credential))->value('user_id');
 
-            return Limit::perMinute(5)->by($userId === null ? 'unknown|'.$request->ip() : 'actor|'.$userId);
-        });
+                return Limit::perMinute(5)->by($userId === null ? 'unknown|'.$request->ip() : 'actor|'.$userId);
+            });
+        }
     }
 }
