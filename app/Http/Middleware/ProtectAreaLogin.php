@@ -23,7 +23,7 @@ class ProtectAreaLogin extends PreventRequestForgery
     public function handle($request, Closure $next): Response
     {
         $service = $request->routeIs('service-login.*', 'service-sign-in', 'service.*');
-        if (! $service && ! $request->routeIs('terminal.*', 'dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'owner-note', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
+        if (! $service && ! $request->routeIs('terminal.*', 'dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'establishment.*', 'employees', 'owner-note', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
             return $next($request);
         }
 

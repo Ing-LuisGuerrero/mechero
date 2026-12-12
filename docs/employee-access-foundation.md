@@ -14,7 +14,7 @@ Fresh schema creation requires `teams.owner_id`, separate from the unique `(team
 
 `team_members` records employment and its status. Each `role_assignments` row links that employment to one immutable role snapshot in the same restaurant. Employees can hold zero or more roles. Only `teams.owner_id` identifies the owner.
 
-Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. Restaurant rename checks current ownership and active membership. Personal teams are never restaurant destinations.
+Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. Only the active owner can rename a restaurant or manage its branches in the independently authenticated Dashboard. Personal teams are never restaurant destinations.
 
 Account deletion remains blocked while `owner_id` identifies the user, including soft-deleted restaurants. The owner foreign key also restricts deletion. A verified non-owner can review all affected employments and [delete their account](employee-retention.md). This never transfers ownership.
 

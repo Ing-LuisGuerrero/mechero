@@ -30,12 +30,4 @@ class TeamPolicy
     {
         return true;
     }
-
-    /**
-     * Determine whether the user can update the model.
-     */
-    public function update(User $user, Team $team): bool
-    {
-        return $team->owner_id === $user->id && $user->belongsToTeam($team);
-    }
 }

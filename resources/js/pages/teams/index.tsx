@@ -8,7 +8,7 @@ import { show } from '@/routes/offers';
 import { show as review } from '@/routes/reactivation-response';
 import { branches } from '@/routes/service';
 import { edit as managePin } from '@/routes/service-pin';
-import { departure, edit, index } from '@/routes/teams';
+import { departure, index } from '@/routes/teams';
 import type { Team } from '@/types';
 
 export default function TeamsIndex({
@@ -21,7 +21,6 @@ export default function TeamsIndex({
     reactivations: { id: number; name: string }[];
     employmentOffers: { id: number; name: string }[];
     teams: (Team & {
-        canRename: boolean;
         canManagePin: boolean;
         dashboard: boolean;
         serviceBranches: string[];
@@ -182,23 +181,6 @@ export default function TeamsIndex({
                                                 <span className="sr-only">
                                                     {' '}
                                                     at {team.name}
-                                                </span>
-                                            </Link>
-                                        </Button>
-                                    )}
-                                    {team.canRename && (
-                                        <Button
-                                            asChild
-                                            variant="outline"
-                                            size="sm"
-                                        >
-                                            <Link
-                                                href={edit(team.slug)}
-                                                data-test="team-edit-button"
-                                            >
-                                                Edit team
-                                                <span className="sr-only">
-                                                    : {team.name}
                                                 </span>
                                             </Link>
                                         </Button>

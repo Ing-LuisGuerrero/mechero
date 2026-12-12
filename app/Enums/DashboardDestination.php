@@ -6,6 +6,7 @@ namespace App\Enums;
 enum DashboardDestination: string
 {
     case Home = 'dashboard';
+    case Establishment = 'establishment.index';
     case Employees = 'employees';
     case Roles = 'roles';
     case Invitations = 'employee-invitations.index';

@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
@@ -56,7 +57,7 @@ class Team extends Model
 
         static::updated(function (Team $team) {
             if ($team->wasChanged('name')) {
-                $team->branches()->where('uses_restaurant_name', true)->update(['name' => $team->name]);
+                $team->branches()->whereNull('permanently_closed_at')->where('uses_restaurant_name', true)->update(['name' => $team->name]);
             }
             if ($team->wasChanged('withdrawn_at') && $team->withdrawn_at !== null) {
                 EmployeeInvitation::cancelPending($team->id);
@@ -118,12 +119,38 @@ class Team extends Model
 
     public function createPendingBranch(string $slug, ?string $name = null): Branch
     {
+        if ($this->withdrawn_at !== null || $this->is_personal) {
+            throw new LogicException('Only a current restaurant can add a branch.');
+        }
+
         return $this->branches()->create([
             'name' => $name ?? $this->name,
             'slug' => $slug,
             'uses_restaurant_name' => $name === null,
             'is_active' => false,
         ]);
+    }
+
+    public function renameBranch(Branch $branch, ?string $customName): void
+    {
+        $this->requireConfigurableBranch($branch);
+        $branch->update(['name' => $customName ?? $this->name, 'uses_restaurant_name' => $customName === null]);
+    }
+
+    public function changeHeadquarters(Branch $branch, int $version): bool
+    {
+        $this->requireConfigurableBranch($branch);
+
+        return DB::table('restaurant_headquarters')->where('restaurant_id', $this->id)
+            ->where('version', $version)->where('branch_id', '!=', $branch->id)
+            ->increment('version', 1, ['branch_id' => $branch->id]) === 1;
+    }
+
+    private function requireConfigurableBranch(Branch $branch): void
+    {
+        if ($branch->restaurant_id !== $this->id || $branch->permanently_closed_at !== null || $this->withdrawn_at !== null || $this->is_personal) {
+            throw new LogicException('Only a current branch of this restaurant can be configured.');
+        }
     }
 
     /** @return list<int> */

@@ -94,58 +94,15 @@ it('keeps the permanent restaurant slug reserved after archival instead of silen
     $this->assertDatabaseCount('teams', 1);
 });
 
-test('the team edit page can be rendered', function () {
-    $user = User::factory()->create();
-    $team = Team::factory()->create();
-
-    $team->members()->attach($user);
-
-    $response = $this
-        ->actingAs($user)
-        ->get(route('teams.edit', $team));
-
-    $response
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('teams/edit')
-            ->missing('members')->missing('invitations')->missing('availableRoles'),
-        );
-});
-
-test('teams can be updated by owners', function () {
-    $user = User::factory()->create();
-    $team = Team::factory()->create(['owner_id' => $user->id, 'name' => 'Original Name']);
-
-    $team->members()->attach($user);
-
-    $response = $this
-        ->actingAs($user)
-        ->patch(route('teams.update', $team), [
-            'name' => 'Updated Name',
-        ]);
-
-    $response->assertRedirect(route('teams.edit', $team->fresh()));
-
-    $this->assertDatabaseHas('teams', [
-        'id' => $team->id,
-        'name' => 'Updated Name',
-    ]);
-});
-
-test('teams cannot be updated by members', function () {
+it('requires an independent Dashboard sign-in to manage a restaurant even for the account owner', function () {
     $owner = User::factory()->create();
-    $member = User::factory()->create();
-    $team = Team::factory()->create(['owner_id' => $owner->id]);
-
-    $team->members()->attach([$owner->id, $member->id]);
-
-    $response = $this
-        ->actingAs($member)
-        ->patch(route('teams.update', $team), [
-            'name' => 'Updated Name',
-        ]);
-
-    $response->assertForbidden();
+    $team = app(CreateTeam::class)->handle($owner, 'Original Name');
+    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    $this->actingAs($owner)->patch("/settings/teams/$team->slug", ['name' => 'Updated Name'])->assertNotFound();
+    $this->get(route('establishment.index', $team))->assertRedirectToRoute('dashboard-sign-in', [
+        'restaurant' => $team->slug, 'section' => 'establishment.index',
+    ]);
+    expect($team->fresh()->name)->toBe('Original Name');
 });
 
 it('requires a reviewed departure and current password instead of deleting a membership', function () {

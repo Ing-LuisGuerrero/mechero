@@ -8,23 +8,38 @@ use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** Valid only inside DashboardSessions::withAccess, under its account and restaurant locks. */
 final readonly class DashboardManagement
 {
     public function __construct(private Team $restaurant, private User $actor, private bool $writing) {}
 
+    private function authorizedOwner(Action $action): bool
+    {
+        return $this->restaurant->owner_id === $this->actor->id
+            && ($action->isRead() || ($this->writing && $this->restaurant->withdrawn_at === null));
+    }
+
+    /** @return HasMany<Branch, Team> */
+    public function branchesFor(Action $action): HasMany
+    {
+        if ($action->ownerScope() !== PermissionScope::AllBranches || ! $this->authorizedOwner($action)) {
+            throw new AuthorizationException;
+        }
+
+        return $this->restaurant->branches()->whereNull('permanently_closed_at');
+    }
+
     public function allows(Action $action, ?Branch $branch = null): bool
     {
-        if ($this->restaurant->owner_id !== $this->actor->id
-            || (! $action->isRead() && (! $this->writing || $this->restaurant->withdrawn_at !== null))) {
+        if (! $this->authorizedOwner($action)) {
             return false;
         }
 
         return match ($action->ownerScope()) {
             PermissionScope::Restaurant => $branch === null,
-            PermissionScope::AllBranches => $branch !== null && $this->restaurant->branches()->whereKey($branch->id)
-                ->whereNull('permanently_closed_at')->sharedLock()->first(['id']) !== null,
+            PermissionScope::AllBranches => $branch !== null && $this->branchesFor($action)->whereKey($branch->id)->sharedLock()->first(['id']) !== null,
             default => false,
         };
     }

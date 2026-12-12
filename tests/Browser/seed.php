@@ -24,6 +24,7 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
 }
 
 User::factory()->create(['email' => 'idle@example.test']);
+User::factory()->create(['email' => 'founder@example.test']);
 
 $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);
 app(CreateTeam::class)->handle($manager, 'Casa Azul');

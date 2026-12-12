@@ -1,13 +1,31 @@
 import { usePage } from '@inertiajs/react';
-import { Mail, Monitor, ShieldCheck, Users, Utensils } from 'lucide-react';
+import {
+    Mail,
+    Monitor,
+    ShieldCheck,
+    Store,
+    Users,
+    Utensils,
+} from 'lucide-react';
 import { employees, roles, terminalManagement } from '@/routes';
 import { index as invitations } from '@/routes/employee-invitations';
+import { index as establishment } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
 
 export function useDashboardTools() {
     const { dashboard, currentTeam } = usePage().props;
     const tools = [];
     if (!dashboard || !currentTeam) return [];
+    if (dashboard.establishment) {
+        tools.push({
+            title: 'Establishment',
+            href: establishment.url(currentTeam.slug),
+            icon: Store,
+            description: dashboard.readOnly
+                ? 'View restaurant and branch details.'
+                : 'Manage restaurant names, branches and headquarters.',
+        });
+    }
     if (dashboard.catalog) {
         tools.push({
             title: 'Products',

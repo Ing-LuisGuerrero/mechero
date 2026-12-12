@@ -17,10 +17,8 @@ class SaveTeamRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            ...($this->routeIs('teams.store') ? [
-                'restaurant_slug' => [...PermanentSlug::rules(), 'unique:teams,slug'],
-                'branch_slug' => PermanentSlug::rules(),
-            ] : []),
+            'restaurant_slug' => [...PermanentSlug::rules(), 'unique:teams,slug'],
+            'branch_slug' => PermanentSlug::rules(),
         ];
     }
 }

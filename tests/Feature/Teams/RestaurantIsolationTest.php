@@ -41,16 +41,13 @@ test('the dashboard establishes the route restaurant without changing the saved 
     expect(fn () => app(RestaurantContext::class)->restaurant())->toThrow(MissingRestaurantContext::class);
 });
 
-test('a rename from the first tab respects its target and current access after switching in another tab', function (bool $revoked) {
+it('rechecks the original restaurant before renaming it after switching in another tab', function (bool $revoked) {
     $user = User::factory()->create();
     $second = app(CreateTeam::class)->handle($user, 'Second restaurant');
-    $first = Team::factory()->create(['owner_id' => $user->id, 'name' => 'First Restaurant']);
-    $first->members()->attach($user);
-    $user->switchTeam($first);
+    $first = app(CreateTeam::class)->handle($user, 'First Restaurant');
 
-    $settings = $this->actingAs($user)->get(route('teams.edit', $first))->assertOk();
-    expect($settings->inertiaProps('canUpdateTeam'))->toBeTrue();
-    $renameUrl = route('teams.update', ['team' => $settings->inertiaProps('team.slug')]);
+    $settings = $this->actingAs($user)->dashboardAs($user, $first)->get(route('establishment.index', $first))->assertOk();
+    $renameUrl = route('establishment.rename', ['current_team' => $settings->inertiaProps('currentTeam.slug')]);
 
     // Laravel's HTTP test client reuses the application between requests.
     app()->forgetScopedInstances();
@@ -62,7 +59,7 @@ test('a rename from the first tab respects its target and current access after s
     }
 
     app()->forgetScopedInstances();
-    $response = $this->patch($renameUrl, ['name' => 'Renamed First Restaurant']);
+    $response = $this->patch($renameUrl, ['name' => 'Renamed First Restaurant', 'revision' => $settings->inertiaProps('revision')]);
 
     if ($revoked) {
         $response->assertForbidden();
@@ -76,25 +73,26 @@ test('a rename from the first tab respects its target and current access after s
         ->and($user->fresh()->current_team_id)->toBe($second->id);
 })->with(['access retained' => false, 'access revoked before submission' => true]);
 
-test('a stale rename form still targets its restaurant after another takes its former display name', function () {
+it('rejects a stale rename after another restaurant takes its former display name', function () {
     $owner = User::factory()->create();
     $this->actingAs($owner)->post(route('teams.store'), ['name' => 'Mesa', 'restaurant_slug' => 'mesa', 'branch_slug' => 'main'])->assertRedirect();
     $first = $owner->fresh()->currentTeam;
-    $settings = $this->get(route('teams.edit', $first))->assertOk();
-    $originalSlug = $settings->inertiaProps('team.slug');
-    $formTarget = route('teams.update', ['team' => $originalSlug]);
+    $settings = $this->dashboardAs($owner, $first)->get(route('establishment.index', $first))->assertOk();
+    $originalSlug = $settings->inertiaProps('currentTeam.slug');
+    $formTarget = route('establishment.rename', ['current_team' => $originalSlug]);
+    $review = ['revision' => $settings->inertiaProps('revision')];
 
     app()->forgetScopedInstances();
-    $this->patch($formTarget, ['name' => 'Casa Norte'])->assertRedirect();
+    $this->patch($formTarget, $review + ['name' => 'Casa Norte'])->assertRedirect()->assertSessionHasNoErrors();
     app()->forgetScopedInstances();
     $this->post(route('teams.store'), ['name' => 'Mesa', 'restaurant_slug' => 'mesa-2', 'branch_slug' => 'main'])->assertRedirect();
     $second = $owner->fresh()->currentTeam;
 
     app()->forgetScopedInstances();
-    $this->patch($formTarget, ['name' => 'Mesa Central'])->assertRedirect();
+    $this->patch($formTarget, $review + ['name' => 'Mesa Central'])->assertSessionHasErrors('revision');
 
     expect($second->fresh()->name)->toBe('Mesa')
-        ->and($first->fresh()->name)->toBe('Mesa Central')
+        ->and($first->fresh()->name)->toBe('Casa Norte')
         ->and($first->fresh()->slug)->toBe($originalSlug)
         ->and($second->slug)->not->toBe($originalSlug);
 });
@@ -104,7 +102,7 @@ test('a saved team does not grant access or establish a context', function () {
     $restaurant = Team::factory()->create();
     $user->update(['current_team_id' => $restaurant->id]);
 
-    $this->actingAs($user)->get(route('teams.edit', $restaurant))->assertForbidden();
+    $this->actingAs($user)->post(route('teams.switch', $restaurant))->assertForbidden();
     expect(fn () => app(RestaurantContext::class)->restaurant())->toThrow(MissingRestaurantContext::class);
 });
 
@@ -143,10 +141,10 @@ it('keeps employee records and invitations out of account settings even for owne
     $employee = User::factory()->create();
     $restaurant->members()->attach($employee);
 
-    $url = route('teams.edit', $restaurant);
-    $this->actingAs($owner)->get($url)->assertInertia(fn (Assert $page) => $page
+    $url = "/settings/teams/$restaurant->slug";
+    $this->actingAs($owner)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page
         ->missing('members')->missing('invitations')->missing('availableRoles'))->assertDontSee($employee->email);
-    $this->delete($url, ['name' => $restaurant->name])->assertStatus(405);
+    $this->delete($url, ['name' => $restaurant->name])->assertNotFound();
     $this->patch("$url/members/$employee->id", ['role' => 'admin'])->assertNotFound();
     $this->delete("$url/members/$employee->id")->assertNotFound();
     $this->post("$url/invitations")->assertNotFound();

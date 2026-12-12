@@ -60,7 +60,8 @@ class EnsureDashboardAccess
             abort_if($restaurant === null, 404);
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
-                'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note' => false,
+                'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note', 'establishment.index' => false,
+                'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',
@@ -76,6 +77,10 @@ class EnsureDashboardAccess
                 $owner = $actor->id === $current->owner_id;
                 if ($request->routeIs('products.*')) {
                     $this->authorizeCatalog($request, $management);
+                }
+                if ($request->routeIs('establishment.*')) {
+                    $management->require(ManagementAction::ViewRestaurantConfiguration);
+                    $request->attributes->set('dashboardManagement', $management);
                 }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
@@ -100,6 +105,7 @@ class EnsureDashboardAccess
                 $this->context->establish($current);
                 $request->attributes->set('dashboard', [
                     'revision' => $this->sessions->accessRevision($current, $actor, $terminals),
+                    'establishment' => $management->allows(ManagementAction::ViewRestaurantConfiguration),
                     'terminalBranches' => $request->routeIs('terminal-management') ? $terminals : [], 'terminals' => $terminals !== [],
                     'catalog' => $management->allows(ManagementAction::ViewSharedCatalog), 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
                     'readOnly' => $current->withdrawn_at !== null, 'binding' => $binding,

@@ -5,6 +5,7 @@ use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\EmployeeInvitationController;
 use App\Http\Controllers\EmployeeLifecycleController;
+use App\Http\Controllers\EstablishmentController;
 use App\Http\Controllers\PersonalServiceController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PublicMenuController;
@@ -78,6 +79,13 @@ Route::prefix('{current_team}')
     ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
+        Route::prefix('establishment')->name('establishment.')->scopeBindings()->controller(EstablishmentController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('branches', 'store')->name('store');
+            Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');
+            Route::patch('branches/{branch:slug}', 'renameBranch')->name('renameBranch');
+            Route::patch('/', 'rename')->name('rename');
+        });
         Route::inertia('terminals', 'terminals')->name('terminal-management');
         Route::prefix('branches/{branch}/terminals')->whereNumber('branch')->name('terminals.')
             ->controller(TerminalController::class)->withoutMiddleware(HandleInertiaRequests::class)->group(function () {

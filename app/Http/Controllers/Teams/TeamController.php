@@ -13,7 +13,6 @@ use App\Services\EffectivePermissions;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -47,7 +46,6 @@ class TeamController extends Controller
                 ->orderBy('offers.expires_at')->get(['offers.id', 'teams.name']),
             'teams' => $user->teams()->get()->map(fn (Team $team) => [
                 ...get_object_vars($user->toUserTeam($team)),
-                'canRename' => Gate::allows('update', $team),
                 'dashboard' => $permissions->has($team, $user, AccessPermission::AccessDashboard),
                 'canManagePin' => $permissions->hasServiceAccessForPinPreparation($team, $user),
                 'serviceBranches' => array_column($permissions->availableServiceBranches($team, $user), 'name'),
@@ -74,43 +72,6 @@ class TeamController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Restaurant created. Your first branch is pending setup.']);
 
         return to_route('teams.index');
-    }
-
-    /**
-     * Show the team edit page.
-     */
-    public function edit(Team $team): Response
-    {
-        Gate::authorize('view', $team);
-
-        return Inertia::render('teams/edit', [
-            'team' => [
-                'id' => $team->id,
-                'name' => $team->name,
-                'slug' => $team->slug,
-                'isPersonal' => $team->is_personal,
-            ],
-            'canUpdateTeam' => Gate::allows('update', $team),
-        ]);
-    }
-
-    /**
-     * Update the specified team.
-     */
-    public function update(SaveTeamRequest $request, Team $team): RedirectResponse
-    {
-        $team = DB::transaction(function () use ($request, $team) {
-            $team = Team::whereKey($team->id)->lockForUpdate()->firstOrFail();
-            Gate::authorize('update', $team);
-
-            $team->update(['name' => $request->validated('name')]);
-
-            return $team;
-        });
-
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Team updated.')]);
-
-        return to_route('teams.edit', ['team' => $team->slug]);
     }
 
     /**

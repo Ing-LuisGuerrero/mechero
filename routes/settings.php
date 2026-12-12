@@ -43,11 +43,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('settings/reactivations/{id}', [ReactivationResponseController::class, 'show'])->whereNumber('id')->name('reactivation-response.show');
     Route::post('settings/reactivations/{id}', [ReactivationResponseController::class, 'respond'])->whereNumber('id')->name('reactivation-response.respond');
 
-    Route::middleware(EnsureTeamMembership::class)->group(function () {
-        Route::get('settings/teams/{team}', [TeamController::class, 'edit'])->name('teams.edit');
-        Route::patch('settings/teams/{team}', [TeamController::class, 'update'])->name('teams.update');
-        Route::post('settings/teams/{team}/switch', [TeamController::class, 'switch'])->name('teams.switch');
-    });
+    Route::post('settings/teams/{team}/switch', [TeamController::class, 'switch'])->middleware(EnsureTeamMembership::class)->name('teams.switch');
 });
 
 Route::get('.well-known/passkey-endpoints', function () {
