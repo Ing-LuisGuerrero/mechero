@@ -12,6 +12,7 @@ use App\Services\TerminalPairing;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /** EnsureDashboardAccess holds the restaurant lock and verifies current Dashboard entry. */
 class TerminalController extends Controller
@@ -66,6 +67,7 @@ class TerminalController extends Controller
         $device->credential_hash = null;
         $device->browser_hash = null;
         $device->save();
+        DB::table('terminal_employee_sessions')->where('terminal_id', $device->id)->delete();
 
         return response()->json($this->details($device, $target, $now));
     }

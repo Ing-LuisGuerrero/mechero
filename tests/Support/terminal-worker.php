@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\Team;
 use App\Services\TerminalPairing;
+use App\Services\TerminalSessions;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -17,7 +19,20 @@ DB::purge();
 DB::statement("SET lock_timeout = '10s'");
 echo DB::scalar('SELECT pg_backend_pid()').PHP_EOL;
 try {
-    app(TerminalPairing::class)->complete(...$args);
+    if ($action === 'renew') {
+        app(TerminalPairing::class)->complete(...$args);
+    } else {
+        [$restaurant, $proof, $selection, $pin, $key] = $args;
+        config(['auth.service_pin_keys' => $key]);
+        $sessions = app(TerminalSessions::class);
+        if ($action === 'unlock') {
+            if (! $sessions->unlock(Team::findOrFail($restaurant), $proof, $selection, $pin)) {
+                exit('rejected');
+            }
+        } else {
+            $sessions->screen(Team::findOrFail($restaurant), $proof, $selection);
+        }
+    }
     echo 'completed';
 } catch (HttpException $error) {
     if ($error->getStatusCode() !== 409) {

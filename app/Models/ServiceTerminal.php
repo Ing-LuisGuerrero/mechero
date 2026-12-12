@@ -15,8 +15,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $credential_hash
  * @property string|null $browser_hash
  * @property string|null $generation
+ * @property string|null $screen_version
  */
-#[Hidden(['credential_hash', 'browser_hash', 'generation'])]
+#[Hidden(['credential_hash', 'browser_hash', 'generation', 'screen_version'])]
 class ServiceTerminal extends Model
 {
     public $timestamps = false;

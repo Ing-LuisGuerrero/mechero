@@ -1,0 +1,103 @@
+<?php
+
+use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\EmploymentStatus;
+use App\Enums\PermissionScope;
+use App\Enums\RoleTemplate;
+use App\Models\ServiceTerminal;
+use App\Models\User;
+use App\Services\DatabaseClock;
+use App\Services\RoleAdministration;
+use App\Services\ServicePinStore;
+use App\Services\TerminalSessions;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+beforeEach(function () {
+    config(['auth.service_pin_keys' => base64_encode(random_bytes(32))]);
+    $this->time = CarbonImmutable::parse('2026-12-31 23:59:00.123456', 'UTC');
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturnUsing(fn () => $this->time);
+    $this->app->instance(DatabaseClock::class, $clock);
+    $this->owner = User::factory()->create(['name' => 'Sonia']);
+    $this->user = User::factory()->create(['name' => 'Luis']);
+    $this->team = app(CreateTeam::class)->handle($this->owner, 'Casa');
+    $this->branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $this->pins = app(ServicePinStore::class);
+    $this->pins->replace($this->team->memberships()->sole(), '731905');
+    $this->member = $this->team->memberships()->create(['user_id' => $this->user->id]);
+    $this->pins->replace($this->member, '047293');
+    $this->roles = app(RoleAdministration::class);
+    $definition = new RoleDefinition($this->team->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+    $this->role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->assign = fn () => $this->roles->assign($this->team, $this->owner, $this->user, $this->role);
+    ($this->assign)();
+    foreach (['first', 'second'] as $key) {
+        ServiceTerminal::forceCreate(['branch_id' => $this->branch->id, 'name' => $key, 'authorized_at' => $this->time, 'credential_hash' => hash('sha256', $key)]);
+    }
+    $this->sessions = app(TerminalSessions::class);
+    $this->screen = fn ($key = 'first', $version = null) => $this->sessions->screen($this->team, $key, $version);
+    $this->unlock = function ($key = 'first', $name = 'Luis', $pin = '047293') {
+        $names = array_column(($this->screen)($key)['names'], 'selection', 'name');
+
+        return $this->sessions->unlock($this->team, $key, $names[$name], $pin);
+    };
+});
+
+it('requires the selected employee’s own PIN and shares a pause without affecting coworkers or other screens', function () {
+    foreach (['first', 'second', 'first', 'second', 'first'] as $key) {
+        expect(($this->unlock)($key, 'Luis', '731905'))->toBeFalse();
+    }
+    expect(($this->unlock)('second'))->toBeFalse()->and(($this->unlock)('first', 'Sonia', '731905'))->toBeTrue();
+    $old = ($this->screen)()['actor'];
+    expect($old['name'])->toBe('Sonia');
+    $this->sessions->lock($this->team, 'first', $old['screen']);
+    expect(($this->unlock)())->toBeFalse();
+    $this->time = $this->time->addMinutes(5);
+    expect(($this->unlock)())->toBeTrue()->and(($this->unlock)('second'))->toBeTrue();
+    expect(fn () => $this->sessions->lock($this->team, 'first', $old['screen']))->toThrow(HttpException::class)
+        ->and(fn () => ($this->screen)('first', $old['screen']))->toThrow(HttpException::class);
+    $this->sessions->lock($this->team, 'first', ($this->screen)()['actor']['screen']);
+    expect(($this->screen)()['actor'])->toBeNull()->and(($this->screen)('second')['actor']['name'])->toBe('Luis');
+});
+
+it('ends at exactly two idle minutes, even with polling, and never reuses a previous selection', function () {
+    $stale = ($this->screen)()['names'][0]['selection'];
+    expect(($this->unlock)())->toBeTrue();
+    $actor = ($this->screen)()['actor'];
+    expect($actor['remaining'])->toBe(120000);
+    $this->time = $this->time->addSeconds(119);
+    expect(($this->screen)()['actor']['remaining'])->toBe(1000);
+    $this->time = $this->time->addSecond();
+    expect(($this->screen)('first', $actor['screen'])['actor'])->toBeNull()
+        ->and($this->sessions->unlock($this->team, 'first', $stale, '047293'))->toBeFalse()
+        ->and(($this->unlock)())->toBeTrue();
+});
+
+it('caps visible activity at twelve hours from verification even when the idle deadline is later', function () {
+    ($this->unlock)();
+    $screen = ($this->screen)()['actor']['screen'];
+    $this->time = $this->time->addSeconds(91);
+    expect(($this->screen)('first', $screen)['actor']['remaining'])->toBe(120000);
+    $this->time = $this->time->subSeconds(91)->addHours(12)->subSecond();
+    DB::table('terminal_employee_sessions')->update(['idle_expires_at' => $this->time->addMinute()]);
+    expect(($this->screen)('first', $screen)['actor']['remaining'])->toBe(1000);
+    $this->time = $this->time->addSecond();
+    expect(($this->screen)('first', $screen)['actor'])->toBeNull();
+});
+
+it('requires fresh entry even if access returns before the next request after :dataset', function (string $event) {
+    expect(($this->unlock)())->toBeTrue();
+    match ($event) {
+        'a branch suspension' => [DB::table('branches')->update(['is_active' => false]), DB::table('branches')->update(['is_active' => true])],
+        'employment deactivation' => [$this->member->update(['status' => EmploymentStatus::Inactive]), $this->member->update(['status' => EmploymentStatus::Active])],
+        'Service removal' => [$this->roles->remove($this->team, $this->owner, $this->user, $this->role), ($this->assign)()],
+        'PIN replacement' => $this->pins->replace($this->member, '834092'),
+        'a password change' => $this->user->increment('employee_session_version'),
+        'missing PIN state' => DB::table('service_pins')->where('membership_id', $this->member->id)->delete(),
+    };
+    expect(($this->screen)()['actor'])->toBeNull()->and(($this->unlock)('first', 'Sonia', '731905'))->toBeTrue();
+})->with(['a branch suspension', 'employment deactivation', 'Service removal', 'PIN replacement', 'a password change', 'missing PIN state']);

@@ -30,7 +30,7 @@ class TerminalEmployees
             $names = $current->memberships()->where('status', EmploymentStatus::Active)
                 ->where(fn ($query) => $query->where('user_id', $current->owner_id)->orWhereIn('id', $assigned))
                 ->with('user:id,name')->orderBy('id')->get()->map(fn (Membership $member) => [
-                    'name' => $member->user->name, 'selection' => $this->selection($member, $device, $versions->get($member->id)),
+                    'name' => $member->user->name, 'selection' => $this->selection($member, $device, $branch, $versions->get($member->id)),
                 ])->sortBy('name')->all();
             abort_unless($device->status($this->clock->now()) === 'authorized', 403);
 
@@ -41,7 +41,7 @@ class TerminalEmployees
     /**
      * The verifier checks only this employee's restaurant PIN. This does not issue a session.
      *
-     * @param  Closure(Team, User): bool  $verify
+     * @param  Closure(Team, User, Membership): bool  $verify
      */
     public function verifySelection(Team $restaurant, #[SensitiveParameter] string $credential, string $selection, Closure $verify): ?User
     {
@@ -49,15 +49,15 @@ class TerminalEmployees
             [$current, $device, $branch] = $this->context($restaurant, $credential);
             $versions = DB::table('service_entry_versions')->where('branch_id', $branch->id)->pluck('version', 'membership_id');
             $member = $current->memberships()->where('status', EmploymentStatus::Active)
-                ->get()->first(fn (Membership $member) => hash_equals($this->selection($member, $device, $versions->get($member->id)), $selection));
+                ->get()->first(fn (Membership $member) => hash_equals($this->selection($member, $device, $branch, $versions->get($member->id)), $selection));
             if (! $member) {
                 return null;
             }
             $employee = $member->user;
-            $valid = $this->retries->attempt($current, $branch, $employee, function () use ($device, $verify, $current, $employee) {
+            $valid = $this->retries->attempt($current, $branch, $employee, function () use ($device, $verify, $current, $employee, $member) {
                 abort_unless($device->status($this->clock->now()) === 'authorized', 403);
 
-                return $verify($current, $employee);
+                return $verify($current, $employee, $member);
             });
 
             return $valid && $device->status($this->clock->now()) === 'authorized' ? $employee : null;
@@ -65,12 +65,12 @@ class TerminalEmployees
     }
 
     /** @return array{Team, ServiceTerminal, Branch} */
-    private function context(Team $restaurant, #[SensitiveParameter] string $credential): array
+    public function context(Team $restaurant, #[SensitiveParameter] string $credential, bool $write = false): array
     {
         $current = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->sharedLock()->find($restaurant->id);
         abort_unless($current && $credential !== '', 403);
         $device = ServiceTerminal::query()->where('credential_hash', hash('sha256', $credential))
-            ->whereIn('branch_id', $current->branches()->select('id'))->sharedLock()->first();
+            ->whereIn('branch_id', $current->branches()->select('id'))->lock($write)->first();
         abort_unless($device && $device->status($this->clock->now()) === 'authorized', 403);
         $branch = $current->branches()->where('is_active', true)->whereNull('permanently_closed_at')->sharedLock()->find($device->branch_id);
         abort_unless($branch !== null, 403);
@@ -78,10 +78,10 @@ class TerminalEmployees
         return [$current, $device, $branch];
     }
 
-    private function selection(Membership $member, ServiceTerminal $device, ?string $version): string
+    private function selection(Membership $member, ServiceTerminal $device, Branch $branch, ?string $version): string
     {
         return hash_hmac('sha256', json_encode([
-            $device->id, $device->credential_hash, $device->branch_id,
+            $device->id, $device->credential_hash, $device->branch_id, $device->screen_version, $branch->terminal_version,
             $member->id, $member->service_employment_version, $version,
         ], JSON_THROW_ON_ERROR), config('app.key'));
     }

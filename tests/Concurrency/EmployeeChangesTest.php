@@ -6,6 +6,7 @@ use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\EmployeeReactivation;
+use App\Models\Membership;
 use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
@@ -13,7 +14,9 @@ use App\Services\DashboardSessions;
 use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
+use App\Services\ServicePinStore;
 use App\Services\TerminalPairing;
+use App\Services\TerminalSessions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
@@ -56,14 +59,14 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
     $worker = new Process([PHP_BINARY, base_path('tests/Support/respond-to-offer.php')]);
     $worker->setInput(json_encode([DB::scalar('SELECT current_schema()'), $recipient->id, $path, $revision], JSON_THROW_ON_ERROR));
 
-    return afterRestaurantLock($restaurant, $worker, $first);
+    return afterLockedChange($restaurant, $worker, $first);
 }
 
-function afterRestaurantLock(Team $restaurant, Process $worker, Closure $first): string
+function afterLockedChange(Team|Membership $record, Process $worker, Closure $first): string
 {
     try {
-        DB::transaction(function () use ($restaurant, $worker, $first) {
-            Team::query()->lockForUpdate()->findOrFail($restaurant->id);
+        DB::transaction(function () use ($record, $worker, $first) {
+            $record->newQuery()->lockForUpdate()->findOrFail($record->id);
             $worker->start();
             $deadline = hrtime(true) + 8_000_000_000;
             while ($worker->isRunning() && hrtime(true) < $deadline) {
@@ -75,7 +78,7 @@ function afterRestaurantLock(Team $restaurant, Process $worker, Closure $first):
                 }
                 usleep(10000);
             }
-            throw new RuntimeException('The response never waited for the restaurant lock. '.$worker->getErrorOutput());
+            throw new RuntimeException('The response never waited for the row lock. '.$worker->getErrorOutput());
         });
         expect($worker->wait())->toBe(0, $worker->getErrorOutput());
 
@@ -84,6 +87,55 @@ function afterRestaurantLock(Team $restaurant, Process $worker, Closure $first):
         $worker->stop();
     }
 }
+
+it('never applies a waiting :dataset to a different employee session', function (string $action) {
+    $key = base64_encode(random_bytes(32));
+    config(['auth.service_pin_keys' => $key]);
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    ServiceTerminal::forceCreate(['name' => 'Desk', 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', 'proof')]);
+    $pins = app(ServicePinStore::class);
+    $pins->replace($this->team->memberships()->sole(), '047293');
+    $pins->replace($this->team->memberships()->create(['user_id' => $this->employee->id]), '731905');
+    $this->roles->assign($this->team, $this->owner, $this->employee, $this->service);
+    $sessions = app(TerminalSessions::class);
+    $names = fn () => array_column($sessions->screen($this->team, 'proof')['names'], 'selection', 'name');
+    $selection = $names()[$this->employee->name];
+    if ($action === 'activity') {
+        expect($sessions->unlock($this->team, 'proof', $selection, '731905'))->toBeTrue();
+        $selection = $sessions->screen($this->team, 'proof')['actor']['screen'];
+    }
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, $action, [$this->team->id, 'proof', $selection, '731905', $key]], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange($this->team, $worker, function () use ($sessions, $action, $selection, $names) {
+        if ($action === 'activity') {
+            $sessions->lock($this->team, 'proof', $selection);
+        }
+        expect($sessions->unlock($this->team, 'proof', $names()[$this->owner->name], '047293'))->toBeTrue();
+    });
+    expect($result)->toBe('denied')->and($sessions->screen($this->team, 'proof')['actor']['name'])->toBe($this->owner->name);
+})->with(['unlock', 'activity']);
+
+it('rejects a correct PIN on a second terminal when the fifth failure commits first', function () {
+    $key = base64_encode(random_bytes(32));
+    config(['auth.service_pin_keys' => $key]);
+    $member = $this->team->memberships()->sole();
+    app(ServicePinStore::class)->replace($member, '047293');
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $sessions = app(TerminalSessions::class);
+    foreach (['one', 'two'] as $proof) {
+        ServiceTerminal::forceCreate(['name' => $proof, 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', $proof)]);
+        $selection[$proof] = $sessions->screen($this->team, $proof)['names'][0]['selection'];
+    }
+    $fail = fn () => expect($sessions->unlock($this->team, 'one', $selection['one'], '718293'))->toBeFalse();
+    for ($i = 0; $i < 4; $i++) {
+        $fail();
+    }
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, 'unlock', [$this->team->id, 'two', $selection['two'], '047293', $key]], JSON_THROW_ON_ERROR));
+    expect(afterLockedChange($member, $worker, $fail))->toBe('rejected');
+    $this->assertDatabaseEmpty('terminal_employee_sessions');
+    $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 5]);
+});
 
 it('rejects a competing renewal after :dataset commits first', function (string $change) {
     $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north']);
@@ -104,7 +156,7 @@ it('rejects a competing renewal after :dataset commits first', function (string 
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
     $args = [$browser, $stage['code'], $revision, $stage['proof']];
     $worker->setInput(json_encode([$this->schema, 'renew', $args], JSON_THROW_ON_ERROR));
-    $result = afterRestaurantLock($this->team, $worker, function () use ($pairing, $args, $device, $change) {
+    $result = afterLockedChange($this->team, $worker, function () use ($pairing, $args, $device, $change) {
         if ($change === 'renewal') {
             $pairing->complete(...$args);
         } else {
