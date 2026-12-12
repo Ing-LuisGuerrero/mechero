@@ -1,6 +1,6 @@
 <?php
 
-use App\Exceptions\DashboardLoginUnavailable;
+use App\Exceptions\AreaLoginUnavailable;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -42,7 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
             // Laravel wraps AuthorizationException before render callbacks.
-            if ($request->routeIs('dashboard-login.*') && $exception->getPrevious() instanceof DashboardLoginUnavailable) {
+            if ($request->routeIs('dashboard-login.*') && $exception->getPrevious() instanceof AreaLoginUnavailable) {
                 return response()->json(['message' => __('This sign-in expired or is no longer current. Start again.')], 409);
             }
         });

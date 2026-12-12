@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Enums\AccessPermission;
 use App\Models\Branch;
+use App\Models\PersonalServiceLoginAttempt;
+use App\Models\PersonalServicePasskeyChallenge;
 use App\Models\PersonalServiceSession;
 use App\Models\Team;
 use App\Models\User;
@@ -16,6 +18,10 @@ use SensitiveParameter;
 class PersonalServiceSessions extends PersonalAreaSessions
 {
     protected const string MODEL = PersonalServiceSession::class;
+
+    protected const string ATTEMPT = PersonalServiceLoginAttempt::class;
+
+    protected const string CHALLENGE = PersonalServicePasskeyChallenge::class;
 
     /** @return Collection<int, Team> */
     private function restaurants(User $user): Collection

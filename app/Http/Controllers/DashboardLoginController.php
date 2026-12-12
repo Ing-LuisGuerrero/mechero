@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\DashboardCookie;
-use App\Exceptions\DashboardLoginUnavailable;
+use App\Exceptions\AreaLoginUnavailable;
 use App\Http\DashboardCookies;
 use App\Http\Requests\DashboardPasskeyLoginRequest;
 use App\Services\DashboardSessions;
@@ -80,7 +80,7 @@ class DashboardLoginController extends Controller
                 $this->cookies->credential($request, DashboardCookie::PendingLogin) ?? '',
                 $input['code'] ?? null, $input['recovery_code'] ?? null, $this->cookies->credential($request));
         } catch (AuthorizationException $exception) {
-            if ($exception instanceof DashboardLoginUnavailable) {
+            if ($exception instanceof AreaLoginUnavailable) {
                 throw $exception;
             }
             throw ValidationException::withMessages(['code' => __('Verify your code or restart Dashboard authentication.')]);

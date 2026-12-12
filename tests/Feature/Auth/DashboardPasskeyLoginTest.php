@@ -6,6 +6,7 @@ use App\Models\DashboardSession;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
+use App\Services\PersonalServiceSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,25 @@ beforeEach(function () {
     $this->employee = User::factory()->make();
     $this->employee->save();
     $this->authenticator = new PasskeyAuthenticator($this->employee);
+});
+
+it('keeps Service passkey challenges and pending MFA unusable in Dashboard', function () {
+    $this->employee->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['once']))])->save();
+    $service = app(PersonalServiceSessions::class);
+    $challenge = $service->challengePasskeyLogin();
+    $assertion = $this->authenticator->assertion($challenge['options']);
+    expect(fn () => $this->sessions->beginPasskeyLogin($challenge['challenge_id'], $challenge['credential'], $assertion))
+        ->toThrow(AuthorizationException::class);
+    $proof = $service->beginPasskeyLogin($challenge['challenge_id'], $challenge['credential'], $assertion);
+    expect($proof['requires_mfa'])->toBeTrue();
+    expect(fn () => $this->sessions->completeLogin($proof['attempt_id'], $proof['credential'], recoveryCode: 'once'))
+        ->toThrow(AuthorizationException::class);
+    expect(fn () => $service->completeLogin($proof['attempt_id'], $proof['credential']))->toThrow(AuthorizationException::class);
+    $credential = $service->completeLogin($proof['attempt_id'], $proof['credential'], recoveryCode: 'once');
+    expect($service->authenticatedUser($credential)->id)->toBe($this->employee->id);
+    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertGuest();
 });
 
 it('verifies a signed passkey assertion without authenticating the account or Dashboard before completion', function () {

@@ -6,6 +6,7 @@ use App\Models\DashboardSession;
 use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
+use App\Services\PersonalServiceSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,19 @@ beforeEach(function () {
         'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['existing-recovery-code'])),
     ])->save();
+});
+
+it('isolates Service cancellation and refuses completion exactly five minutes after password proof', function () {
+    $service = app(PersonalServiceSessions::class);
+    $dashboard = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $proof = $service->beginPasswordLogin($this->employee->email, 'password', $dashboard['credential']);
+    expect(fn () => $service->cancelLogin($dashboard['attempt_id'], $dashboard['credential']))->toThrow(AuthorizationException::class);
+    $this->sessions->cancelLogin($dashboard['attempt_id'], $dashboard['credential']);
+    $this->time = $this->time->addMinutes(5);
+    expect(fn () => $service->completeLogin($proof['attempt_id'], $proof['credential'], recoveryCode: 'existing-recovery-code'))
+        ->toThrow(AuthorizationException::class);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
+    expect($this->employee->fresh()->recoveryCodes())->toBe(['existing-recovery-code']);
 });
 
 it('keeps verified primary proof separate from an authenticated Dashboard or account session', function () {
