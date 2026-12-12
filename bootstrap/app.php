@@ -5,12 +5,14 @@ use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ProtectAreaLogin;
+use App\Http\Middleware\SelectBrowserMode;
 use App\Http\Middleware\SetTeamUrlDefaults;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -28,9 +30,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Run after session/CSRF-token initialization, before default CSRF and
         // any authentication, context resolution or Inertia shared payload.
+        $middleware->prependToPriorityList(StartSession::class, SelectBrowserMode::class);
         $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectAreaLogin::class);
         $middleware->appendToPriorityList(ProtectAreaLogin::class, EnsureDashboardAccess::class);
-        $middleware->web(prepend: [ProtectAreaLogin::class], append: [
+        $middleware->web(prepend: [SelectBrowserMode::class, ProtectAreaLogin::class], append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,

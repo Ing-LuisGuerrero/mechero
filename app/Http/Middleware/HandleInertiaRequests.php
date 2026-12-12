@@ -39,6 +39,15 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        if ($request->isSecure()) {
+            Inertia::encryptHistory();
+        }
+        if ($request->routeIs('terminal.*')) {
+            Inertia::pullFlashed($request);
+
+            return ['name' => config('app.name')];
+        }
+
         // Laravel's redirect flash is shared by both browser lanes. Only the
         // originating session and restaurant may consume catalog feedback.
         $source = $request->session()->get('dashboard_redirect');

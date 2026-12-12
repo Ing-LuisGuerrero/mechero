@@ -12,6 +12,7 @@ use App\Http\Controllers\ReactivationController;
 use App\Http\Controllers\RoleAssignmentController;
 use App\Http\Controllers\RoleCreationController;
 use App\Http\Controllers\TerminalController;
+use App\Http\Controllers\TerminalModeController;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetTeamUrlDefaults;
@@ -20,6 +21,13 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::inertia('/', 'welcome')->name('home');
+
+Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaults::class)
+    ->controller(TerminalModeController::class)->group(function () {
+        Route::get('/', 'show')->name('show');
+        Route::post('enter', 'switchMode')->name('enter');
+        Route::post('leave', 'switchMode')->name('leave');
+    });
 
 foreach (['dashboard', 'service'] as $area) {
     Route::get("$area-login", [AreaLoginController::class, 'show'])

@@ -178,7 +178,7 @@ abstract class PersonalAreaSessions
         return ['attempt_id' => $attempt->id, 'credential' => $credential, 'requires_mfa' => $user->hasEnabledTwoFactorAuthentication()];
     }
 
-    private function cancelReplacedProofs(#[SensitiveParameter] ?string $login, #[SensitiveParameter] ?string $challenge): void
+    public function cancelReplacedProofs(#[SensitiveParameter] ?string $login, #[SensitiveParameter] ?string $challenge): void
     {
         // After the account, always challenge before pending proof. Passkey
         // verification holds its challenge before cancelling the old pending

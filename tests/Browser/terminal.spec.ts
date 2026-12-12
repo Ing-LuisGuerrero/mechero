@@ -1,0 +1,72 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function signIn(page: Page, path: string, email: string) {
+    await page.goto(path);
+    await page.getByLabel('Email address').fill(email);
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    await expect(page.getByLabel('Email address')).toHaveCount(0);
+}
+
+test('switching to a terminal clears personal tabs, history and incomplete sign-ins only in this browser', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+}) => {
+    const second = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await signIn(second, '/dashboard-login', 'directory@example.test');
+    const account = await context.newPage();
+    const dashboard = await context.newPage();
+    const service = await context.newPage();
+    await signIn(account, '/login', 'leaving@example.test');
+    await signIn(dashboard, '/dashboard-login', 'directory@example.test');
+    await signIn(service, '/service-login', 'service@example.test');
+    await page.goto('/service-login');
+    await page.getByRole('link', { name: 'Set up a shared terminal' }).click();
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await expect(page).toHaveURL(/\/service-login$/);
+    for (const tab of [account, dashboard, service]) {
+        await tab.reload();
+        await expect(tab).not.toHaveURL(/login$/);
+    }
+    const pending = await context.newPage();
+    await signIn(pending, '/dashboard-login', 'stale@example.test');
+    await expect(pending.getByLabel('Authenticator code')).toBeVisible();
+    await page.goto('/terminal');
+    await page.getByRole('button', { name: 'Switch to terminal mode' }).click();
+    for (const tab of [page, account, dashboard, service, pending]) {
+        await expect(
+            tab.getByText('This browser is in terminal mode'),
+        ).toBeVisible();
+        await expect(tab.locator('body')).not.toContainText(
+            /Alma Reyes|Casa Norte|Casa Verde|@example.test/,
+        );
+    }
+    const cookies = (await context.cookies()).map((c) => c.name);
+    expect(cookies).toContain('__Host-mechero_terminal_mode');
+    expect(
+        cookies.filter((name) =>
+            /mechero_(dashboard|personal_service)/.test(name),
+        ),
+    ).toEqual([]);
+    await page.goBack();
+    await expect(
+        page.getByText('This browser is in terminal mode'),
+    ).toBeVisible();
+    await page.goto('/settings/profile');
+    await expect(page).toHaveURL(/\/terminal$/);
+    await page.getByRole('button', { name: 'Leave terminal mode' }).click();
+    await expect(
+        page.getByRole('link', { name: 'Sign in', exact: true }),
+    ).toBeVisible();
+    for (const path of ['/settings/profile', '/dashboard', '/service']) {
+        await page.goto(path);
+        await expect(page).toHaveURL(/login$/);
+    }
+    await second.reload();
+    await expect(
+        second.getByRole('link', { name: 'Casa Norte' }),
+    ).toBeVisible();
+    await second.close();
+});

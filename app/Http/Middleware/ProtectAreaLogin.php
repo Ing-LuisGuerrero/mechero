@@ -23,11 +23,11 @@ class ProtectAreaLogin extends PreventRequestForgery
     public function handle($request, Closure $next): Response
     {
         $service = $request->routeIs('service-login.*', 'service-sign-in', 'service.*');
-        if (! $service && ! $request->routeIs('dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'owner-note', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
+        if (! $service && ! $request->routeIs('terminal.*', 'dashboard-login.*', 'dashboard-sign-in', 'restaurants', 'dashboard', 'employees', 'owner-note', 'roles', 'role-creation.*', 'terminal-management', 'terminals.*', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
             return $next($request);
         }
 
-        if ($request->routeIs('dashboard-login.*', 'service-login.*', 'role-creation.*', 'terminals.*', 'owner-note')) {
+        if ($request->routeIs('dashboard-login.*', 'service-login.*', 'role-creation.*', 'terminals.*', 'owner-note') || ($request->routeIs('terminal.*') && ! $request->routeIs('terminal.show'))) {
             $request->headers->set('Accept', 'application/json');
         }
         if ($request->routeIs('dashboard-login.session', 'dashboard-login.activity', 'dashboard-login.sign-out', 'service-login.session', 'service-login.activity', 'service-login.sign-out')) {
