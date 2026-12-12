@@ -1,6 +1,6 @@
 # Employee access foundation
 
-Dashboard handles employee administration, roles, delegation, offers, lifecycle changes and terminal revocation. Account settings handle the employee’s own decisions. Personal Service authentication is internal and has no live entry route. Shared terminals cannot yet pair or unlock.
+Dashboard handles employee administration, roles, delegation, offers, lifecycle changes and terminal revocation. Account settings handle the employee’s own decisions. Personal Service has its own sign-in and branch selection. Shared terminals cannot yet pair or unlock.
 
 ## Approved contracts and local implementation choices are separate
 
@@ -24,9 +24,9 @@ The account-delete request refuses deletion while `owner_id` identifies the user
 
 The middleware reloads the non-personal restaurant and current employment inside a transaction. Reads take the existing shared restaurant lock after locking the account; catalog writes take its exclusive lock before any product lock and hold it through authorization and controller execution. This orders these requests with writers following the same protocol, rather than trusting ownership or employment observed before the write. Withdrawal preserves authorized saved-catalog reads and denies these business-configuration writes. Existing cross-restaurant bindings, input validation and reviewed-draft publication checks still apply. No personal-team fixture is converted or accepted as a restaurant.
 
-The product tests and demo/browser seeder create a fresh restaurant and active owner employment through `CreateTeam`. The seeder enables normal model events so restaurant slug creation still runs.
+`User::factory()->create()` creates only an account, just like registration. The demo and browser seeders use `CreateTeam` to create a restaurant and its active owner employment explicitly.
 
-The selector, Dashboard and catalog use independent Dashboard authentication. Account team settings and invitation responses remain separate. See [Dashboard sessions](dashboard-sessions.md) for current admission, stale-form protection and remaining lifecycle work. No Service/PIN/terminal entry is exposed.
+The selector, Dashboard and catalog use independent Dashboard authentication. Account team settings and invitation responses remain separate. See [Dashboard sessions](dashboard-sessions.md) for current admission, stale-form protection and remaining lifecycle work.
 
 ## The owner can satisfy administrative staffing without a second employee
 

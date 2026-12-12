@@ -2,7 +2,7 @@
 
 Independent Dashboard sign-in now supports password or passkey followed by configured MFA, protected cookies, server-side cancellation and live-tab request ordering. Fortify's `web` guard remains separate. Successful sign-in opens the restaurant selector. Dashboard and catalog routes require independent Dashboard entry. Visible activity and local sign-out use the Dashboard session across tabs.
 
-[MEC-24](https://linear.app/mechero/issue/MEC-24), [MEC-28](https://linear.app/mechero/issue/MEC-28) and [MEC-5](https://linear.app/mechero/issue/MEC-5) supply the approved policy. The tables, APIs, cookie names and lock protocol here are engineering choices within that policy. No Service/PIN/device entry, notification transport, retention cleanup or legacy-data conversion accompanies this work.
+[MEC-24](https://linear.app/mechero/issue/MEC-24), [MEC-28](https://linear.app/mechero/issue/MEC-28) and [MEC-5](https://linear.app/mechero/issue/MEC-5) supply the approved policy. The tables, APIs, cookie names and lock protocol here are engineering choices within that policy.
 
 ## A Dashboard credential cannot authenticate the account guard
 
@@ -40,7 +40,7 @@ Cancellation conditionally consumes only the matching ID and secret while the pr
 
 Starting a password or passkey ceremony transactionally consumes both old proof types presented in the browser cookies before issuing replacement proof, and expires the other-purpose cookie. Invalid password authentication preserves earlier proof; failed issuance rolls replacement back. This affects only presented secrets, not another browser or account's pending attempts. Proofs abandoned by navigation without confirmed cancellation still expire on their original deadlines; no cleanup policy is introduced.
 
-## The browser signs in without entering legacy management routes
+## Dashboard sign-in stays separate from account sign-in
 
 GET `/dashboard-login` renders a separate starter-kit layout and controls, with no account identity, restaurant shared props or preferred-team resolution. The page is HTTPS/no-store protected like the JSON endpoints. It uses the installed WebAuthn browser primitive directly, preserving the public challenge ID instead of calling the starter kit's account-login controller. Configured TOTP/recovery follows primary proof; MFA-free users complete automatically. Secrets stay in HttpOnly cookies or transient form input, never browser storage or remembered Inertia state.
 
@@ -86,7 +86,7 @@ Use database wall time after waiting for locks. PostgreSQL uses `clock_timestamp
 
 `withAccess` takes an explicit restaurant, credential and read/write mode. It locks the account shared, the non-personal restaurant in the correct mode upfront, and the session shared. It then checks authoritative deadlines/version/verified email, active employment and effective Dashboard entry. The callback enforces action authority, scope, target and withdrawal rules and materializes the protected result while locks are held. Expiry is checked again after callback work before returning/committing. Do not stream or defer protected model/permission reads beyond this transaction.
 
-Catalog writes take the restaurant's exclusive lock before any product lock, avoiding a shared-to-exclusive upgrade. Existing role writers retain their restaurant-first protocol when called internally; Dashboard-protected calls hold the account lock before entering them. Fresh authentication takes the account exclusive lock, then shared locks on that account's existing non-personal restaurants in ascending ID order before capturing employment versions and creating the session. Account-security invalidation takes the account exclusive lock. Local ending takes only the session exclusive lock. No method may call a higher-order lock acquisition while holding a lower-order lock. Password/security operations belong to the account lane, not a Dashboard callback. Future lifecycle/invitation writers must respect this order, including account foreign-key locks; legacy paths do not yet implement it.
+Catalog writes take the restaurant's exclusive lock before any product lock, avoiding a shared-to-exclusive upgrade. Existing role writers retain their restaurant-first protocol when called internally; Dashboard-protected calls hold the account lock before entering them. Fresh authentication takes the account exclusive lock, then shared locks on that account's existing non-personal restaurants in ascending ID order before capturing employment versions and creating the session. Account-security invalidation takes the account exclusive lock. Local ending takes only the session exclusive lock. No method may call a higher-order lock acquisition while holding a lower-order lock. Password/security operations belong to the account lane, not a Dashboard callback. Lifecycle and invitation writers must respect this order, including account foreign-key locks.
 
 Staged completion takes the account exclusive lock, sorted restaurant shared locks, pending-attempt exclusive lock, a shared passkey lock when applicable, then the old area session's exclusive lock when replacing it. It acquires no higher-order locks after that old-session lock, and samples final time after all waits. Passkey primary verification resolves a candidate without locking, then locks the account, challenge and passkey in that order. Signature-counter/last-used updates, challenge consumption and pending-proof creation commit together. Failed/expired work rolls back. Security/passkey writers must follow this ordering before exposing concurrent account and employee-area paths; synchronous credential events are not authorization or safe notification-delivery boundaries.
 
@@ -98,7 +98,7 @@ Authentication captures versions even for existing employments without Dashboard
 
 ## Employee management requires Dashboard authority
 
-Account settings no longer expose the legacy membership or team invitation endpoints. The verified account can respond to employment offers and leave independently of Dashboard. Reset still needs PIN invalidation once the credential boundary is implemented. Global deletion and establishment writers need further coordination before exposure.
+The verified account can respond to employment offers and leave independently of Dashboard. Reset still needs PIN invalidation once the credential boundary is implemented. Global deletion and establishment writers need further coordination before exposure.
 
 Browser activity and logout notices span this area's tabs only; hide protected work on expiry, wake and history restoration until validity is rechecked. The server remains authoritative when a tab is asleep or unreachable. Terminal-mode admission must eventually prohibit account/Dashboard use and explicitly end this profile's personal lanes without affecting other devices.
 

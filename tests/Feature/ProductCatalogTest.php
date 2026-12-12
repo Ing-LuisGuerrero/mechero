@@ -100,7 +100,8 @@ it('denies catalog access to a former owner who remains an active employee', fun
 
 it('rejects a personal-team fixture as a restaurant without changing it', function () {
     $owner = User::factory()->create();
-    $personal = $owner->currentTeam;
+    $personal = Team::factory()->personal()->create(['owner_id' => $owner->id]);
+    $personal->members()->attach($owner);
     $this->dashboardAs($owner, $personal)->get("/$personal->slug/products")->assertNotFound();
     $this->post("/$personal->slug/products", ['name' => 'Unauthorized taco'])->assertNotFound();
 

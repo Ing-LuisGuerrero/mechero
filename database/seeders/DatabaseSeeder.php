@@ -13,11 +13,10 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        $owner = User::factory()->make([
+        $owner = User::factory()->create([
             'name' => 'Test User',
             'email' => 'test@example.com',
         ]);
-        $owner->save();
         app(CreateTeam::class)->handle($owner, 'Test restaurant');
     }
 }

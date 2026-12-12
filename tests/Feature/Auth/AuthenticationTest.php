@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ test('login screen can be rendered', function () {
 
 test('signed-in users visiting login reach the restaurant selector after their preferred membership is revoked', function () {
     $user = User::factory()->create();
-    $accessible = $user->currentTeam;
+    $accessible = app(CreateTeam::class)->handle($user, 'Accessible restaurant');
     $revoked = Team::factory()->create();
     $revoked->members()->attach($user);
     $user->switchTeam($revoked);

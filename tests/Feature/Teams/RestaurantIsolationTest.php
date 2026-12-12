@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Teams\CreateTeam;
 use App\Http\Middleware\EnsureDashboardAccess;
 use App\Http\Middleware\EnsureTeamMembership;
 use App\Models\Team;
@@ -24,7 +25,7 @@ test('only the read-only public menu bypasses restaurant membership', function (
 
 test('the dashboard establishes the route restaurant without changing the saved team', function () {
     $user = User::factory()->create();
-    $saved = $user->currentTeam;
+    $saved = app(CreateTeam::class)->handle($user, 'Saved restaurant');
     $restaurant = Team::factory()->create(['owner_id' => $user->id]);
     $restaurant->members()->attach($user);
 
@@ -42,7 +43,7 @@ test('the dashboard establishes the route restaurant without changing the saved 
 
 test('a rename from the first tab respects its target and current access after switching in another tab', function (bool $revoked) {
     $user = User::factory()->create();
-    $second = $user->currentTeam;
+    $second = app(CreateTeam::class)->handle($user, 'Second restaurant');
     $first = Team::factory()->create(['owner_id' => $user->id, 'name' => 'First Restaurant']);
     $first->members()->attach($user);
     $user->switchTeam($first);
@@ -109,7 +110,7 @@ test('a saved team does not grant access or establish a context', function () {
 
 test('the account page only exposes a preferred restaurant while membership is active', function (bool $revoked) {
     $user = User::factory()->create();
-    $personal = $user->currentTeam;
+    $owned = app(CreateTeam::class)->handle($user, 'Owned restaurant');
     $preferred = Team::factory()->create();
     $preferred->members()->attach($user);
     $user->switchTeam($preferred);
@@ -125,7 +126,7 @@ test('the account page only exposes a preferred restaurant while membership is a
         ->missing('auth.user.current_team_id'));
 
     $teams = collect($page->inertiaProps('teams'))->keyBy('id');
-    expect($teams->has($personal->id))->toBeTrue()
+    expect($teams->has($owned->id))->toBeTrue()
         ->and($teams->has($preferred->id))->toBe(! $revoked);
 
     if ($revoked) {

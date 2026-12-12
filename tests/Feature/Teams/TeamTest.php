@@ -6,14 +6,14 @@ use App\Models\User;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Testing\AssertableInertia as Assert;
 
-test('the teams index page can be rendered', function () {
+it('shows no restaurant or preferred team for an account without employment', function () {
     $user = User::factory()->create();
 
     $response = $this
         ->actingAs($user)
         ->get(route('teams.index'));
 
-    $response->assertOk();
+    $response->assertOk()->assertInertia(fn (Assert $page) => $page->has('teams', 0)->where('currentTeam', null));
 });
 
 test('teams can be created', function () {
@@ -173,7 +173,8 @@ test('leaving current team switches to alphabetically first remaining team', fun
 
 test('personal teams cannot be left', function () {
     $user = User::factory()->create();
-    $personalTeam = $user->personalTeam();
+    $personalTeam = Team::factory()->personal()->create(['owner_id' => $user->id]);
+    $personalTeam->members()->attach($user);
 
     $response = $this
         ->actingAs($user)

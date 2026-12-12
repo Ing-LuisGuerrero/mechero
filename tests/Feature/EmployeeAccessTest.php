@@ -1188,12 +1188,10 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-test('a personal starter-kit fixture cannot be used as a verified restaurant', function () {
-    $fixture = $this->owner->personalTeam();
+it('denies restaurant Dashboard access for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
-    expect($fixture)->toBeNull()
-        ->and($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
+    expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {

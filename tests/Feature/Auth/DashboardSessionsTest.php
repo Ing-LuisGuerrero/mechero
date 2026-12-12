@@ -209,11 +209,12 @@ it('invalidates every old employee-session version while preserving a coworker a
 it('uses the explicit restaurant and credential actor instead of the account guard or preferred restaurant', function () {
     $credential = $this->sessions->authenticateWithPassword($this->owner->email, 'password');
     $other = User::factory()->create();
+    $foreign = app(CreateTeam::class)->handle($other, 'Other restaurant');
     $this->actingAs($other);
-    $this->owner->forceFill(['current_team_id' => $other->current_team_id])->save();
+    $this->owner->forceFill(['current_team_id' => $foreign->id])->save();
 
     expect(($this->useDashboard)($credential))->toBe([$this->owner->id, $this->restaurant->id]);
-    expect(fn () => $this->sessions->withAccess($other->currentTeam, $credential, false, fn () => 'unauthorized'))
+    expect(fn () => $this->sessions->withAccess($foreign, $credential, false, fn () => 'unauthorized'))
         ->toThrow(AuthorizationException::class);
 });
 
