@@ -4,13 +4,11 @@ namespace App\Concerns;
 
 use App\Data\UserTeam;
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Models\Membership;
 use App\Models\Team;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\URL;
 
@@ -25,25 +23,17 @@ trait HasTeams
     {
         return $this->belongsToMany(Team::class, 'team_members', 'user_id', 'team_id')
             ->wherePivot('status', EmploymentStatus::Active->value)
-            ->withPivot(['role'])
             ->withTimestamps();
     }
 
     /**
      * Get all of the teams the user owns.
      *
-     * @return HasManyThrough<Team, Membership, $this>
+     * @return HasMany<Team, $this>
      */
-    public function ownedTeams(): HasManyThrough
+    public function ownedTeams(): HasMany
     {
-        return $this->hasManyThrough(
-            Team::class,
-            Membership::class,
-            'user_id',
-            'id',
-            'id',
-            'team_id',
-        )->where('team_members.role', TeamRole::Owner->value);
+        return $this->hasMany(Team::class, 'owner_id');
     }
 
     /**
@@ -119,19 +109,7 @@ trait HasTeams
      */
     public function ownsTeam(Team $team): bool
     {
-        return $this->teamRole($team) === TeamRole::Owner;
-    }
-
-    /**
-     * Get the user's role on the given team.
-     */
-    public function teamRole(Team $team): ?TeamRole
-    {
-        return $this->teamMemberships()
-            ->where('team_id', $team->id)
-            ->where('status', EmploymentStatus::Active)
-            ->first()
-            ?->role;
+        return $this->ownedTeams()->whereKey($team->id)->exists();
     }
 
     /**
@@ -153,15 +131,11 @@ trait HasTeams
      */
     public function toUserTeam(Team $team, ?Team $currentTeam = null): UserTeam
     {
-        $role = $this->teamRole($team);
-
         return new UserTeam(
             id: $team->id,
             name: $team->name,
             slug: $team->slug,
             isPersonal: $team->is_personal,
-            role: $role?->value,
-            roleLabel: $role?->label(),
             isCurrent: $currentTeam?->is($team) ?? $this->isCurrentTeam($team),
         );
     }

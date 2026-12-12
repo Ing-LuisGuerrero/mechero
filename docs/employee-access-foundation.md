@@ -12,7 +12,7 @@ Local choices in this slice use Laravel/Eloquent, immutable JSON permission defi
 
 Fresh schema creation requires `teams.owner_id`, separate from the unique `(team_id, user_id)` employment relationship. Restaurant creation records ownership and active owner employment in one transaction. Registration creates only the global personal account and sends it to the restaurant selector. Account authentication/verification can also return an account with no restaurant to that selector.
 
-Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. They no longer expose other employees’ emails or allow starter-kit invitations, membership edits, removals or restaurant deletion. The legacy role label remains for account navigation. Restaurant rename checks current ownership and active membership. Personal teams are never restaurant destinations.
+Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. They no longer expose other employees’ emails or allow starter-kit invitations, membership edits, removals or restaurant deletion. Only `teams.owner_id` identifies the owner. Starter-kit labels remain stored but do not determine ownership, access or who can leave. Restaurant rename checks current ownership and active membership. Personal teams are never restaurant destinations.
 
 The account-delete request refuses deletion while `owner_id` identifies the user, including soft-deleted records. The owner foreign key also restricts deletion. This implements the bounded A2 guard; it does not implement non-owner de-identification, history retention, or ownership transfer.
 

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
 use App\Models\Membership;
@@ -97,7 +96,7 @@ class EmployeeLifecycleController extends Controller
     private function ownEmployment(Team $restaurant, User $actor): Membership
     {
         abort_if($restaurant->is_personal || $restaurant->owner_id === $actor->id, 403);
-        $member = $restaurant->memberships()->where('user_id', $actor->id)->where('role', '!=', TeamRole::Owner)->first();
+        $member = $restaurant->memberships()->where('user_id', $actor->id)->first();
         abort_if($member === null, 403);
 
         return $member;

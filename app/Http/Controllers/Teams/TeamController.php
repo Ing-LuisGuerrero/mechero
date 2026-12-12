@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Teams;
 use App\Actions\Teams\CreateTeam;
 use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
-use App\Enums\TeamRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Teams\SaveTeamRequest;
 use App\Models\Team;
@@ -31,7 +30,7 @@ class TeamController extends Controller
         return Inertia::render('teams/index', [
             'departures' => Team::query()->join('team_members', 'team_members.team_id', '=', 'teams.id')
                 ->where('teams.is_personal', false)->where('teams.owner_id', '!=', $user->id)
-                ->where('team_members.user_id', $user->id)->where('team_members.role', '!=', TeamRole::Owner)
+                ->where('team_members.user_id', $user->id)
                 ->whereIn('team_members.status', [EmploymentStatus::Active, EmploymentStatus::Inactive])
                 ->orderBy('teams.name')->toBase()->get(['teams.slug', 'teams.name', 'team_members.status']),
             'reactivations' => Team::query()->join('employee_reactivations as requests', 'requests.restaurant_id', '=', 'teams.id')

@@ -198,7 +198,7 @@ it('deactivates a personnel administrator once without affecting other restauran
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
         ->and($membership->dashboard_entry_version)->toBe(1)
         ->and($this->employee->belongsToTeam($this->restaurant))->toBeFalse()
-        ->and($this->employee->teamRole($this->restaurant))->toBeNull()
+        ->and($this->permissions->activeEmployment($this->restaurant, $this->employee))->toBeNull()
         ->and($sessions->availableRestaurants($credential))->toBe([$other->only('name', 'slug')]);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $membership->id, 'role_snapshot_id' => $role->id]);
     $event = DB::table('employment_changes')->sole();

@@ -36,6 +36,6 @@ class TeamPolicy
      */
     public function update(User $user, Team $team): bool
     {
-        return $team->is_personal ? $user->ownsTeam($team) : $team->owner_id === $user->id && $user->belongsToTeam($team);
+        return $team->owner_id === $user->id && $user->belongsToTeam($team);
     }
 }

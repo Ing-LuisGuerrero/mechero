@@ -9,8 +9,6 @@ readonly class UserTeam
         public string $name,
         public string $slug,
         public bool $isPersonal,
-        public ?string $role,
-        public ?string $roleLabel,
         public ?bool $isCurrent = null,
     ) {
         //

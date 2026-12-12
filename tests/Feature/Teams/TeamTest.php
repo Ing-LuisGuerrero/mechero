@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\EmploymentStatus;
 use App\Enums\TeamRole;
 use App\Models\Team;
 use App\Models\User;
@@ -187,20 +188,39 @@ test('personal teams cannot be left', function () {
     expect($user->fresh()->belongsToTeam($personalTeam))->toBeTrue();
 });
 
-test('team owners cannot leave their team', function () {
+it('protects the current owner from departure even with a Member label', function () {
     $owner = User::factory()->create();
-    $team = Team::factory()->create();
+    $team = Team::factory()->create(['owner_id' => $owner->id]);
+    $team->members()->attach($owner, ['role' => TeamRole::Member]);
 
-    $team->members()->attach($owner, ['role' => TeamRole::Owner->value]);
-
-    $response = $this
-        ->actingAs($owner)
-        ->delete(route('teams.leave', $team));
-
-    $response->assertForbidden();
-
+    expect($owner->ownsTeam($team))->toBeTrue()
+        ->and($owner->ownedTeams->contains($team))->toBeTrue()
+        ->and($team->owner->is($owner))->toBeTrue();
+    $this->actingAs($owner)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->has('departures', 0));
+    $this->get(route('teams.departure', $team))->assertForbidden();
+    $this->delete(route('teams.leave', $team))->assertForbidden();
     expect($owner->fresh()->belongsToTeam($team))->toBeTrue();
 });
+
+it('lets a non-owner with an Owner label leave an :dataset employment after confirmation', function (EmploymentStatus $status) {
+    $owner = User::factory()->create();
+    $employee = User::factory()->create();
+    $team = Team::factory()->create(['owner_id' => $owner->id]);
+    $team->members()->attach($owner, ['role' => TeamRole::Member]);
+    $team->members()->attach($employee, ['role' => TeamRole::Owner, 'status' => $status]);
+
+    expect($employee->ownsTeam($team))->toBeFalse()
+        ->and($employee->ownedTeams->contains($team))->toBeFalse()
+        ->and($employee->can('update', $team))->toBeFalse();
+    $this->actingAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page
+        ->has('departures', 1)->where('departures.0.slug', $team->slug)->where('departures.0.status', $status->value));
+    $review = $this->get(route('teams.departure', $team))->assertOk()->inertiaProps('employee');
+    $this->withCookie(config('session.cookie'), session()->getId())
+        ->delete(route('teams.leave', $team), $review + ['password' => 'password', 'confirmed' => true])
+        ->assertRedirectToRoute('teams.index')->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('team_members', ['id' => $review['membership'], 'user_id' => $employee->id, 'status' => 'terminated']);
+    expect($team->fresh()->owner_id)->toBe($owner->id);
+})->with(['active' => EmploymentStatus::Active, 'inactive' => EmploymentStatus::Inactive]);
 
 test('users cannot leave teams they dont belong to', function () {
     $user = User::factory()->create();

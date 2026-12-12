@@ -156,6 +156,6 @@ it('keeps employee records and invitations out of account settings even for owne
     $this->actingAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->missing('pendingInvitations'));
     $this->post("/invitations/$invitation->code/accept")->assertNotFound();
     $this->delete("/invitations/$invitation->code")->assertNotFound();
-    expect($employee->teamRole($restaurant))->toBe(TeamRole::Member);
+    expect($employee->teamMemberships()->where('team_id', $restaurant->id)->sole()->role)->toBe(TeamRole::Member);
     $this->assertModelExists($invitation);
 });
