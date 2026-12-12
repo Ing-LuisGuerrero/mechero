@@ -39,18 +39,30 @@ export type Template = {
     }[];
 };
 
-function scopeLabel({ scope, branches }: Grant) {
+function scopeLabel({ scope, branches }: Grant, closed?: ReadonlySet<number>) {
     switch (scope) {
         case 'restaurant':
             return 'Restaurant';
         case 'all_branches':
             return 'All branches. Includes current and future branches.';
         case 'named_branches':
-            return branches.map((branch) => branch.name).join(', ');
+            return branches
+                .map((branch) =>
+                    closed?.has(branch.id)
+                        ? `${branch.name} (permanently closed)`
+                        : branch.name,
+                )
+                .join(', ');
     }
 }
 
-export function RoleDetails({ role }: { role: Role | Template }) {
+export function RoleDetails({
+    role,
+    closed,
+}: {
+    role: Role | Template;
+    closed?: ReadonlySet<number>;
+}) {
     const template = templateNames[role.template];
     return (
         <details className="group text-sm wrap-anywhere">
@@ -66,21 +78,23 @@ export function RoleDetails({ role }: { role: Role | Template }) {
                     template
                 )}
             </summary>
-            <PermissionList role={role} />
+            <PermissionList role={role} closed={closed} />
         </details>
     );
 }
 
 export function PermissionList({
     role,
+    closed,
 }: {
     role: Pick<Role, 'grants'> | Template;
+    closed?: ReadonlySet<number>;
 }) {
     const rows =
         'grants' in role
             ? Object.entries(role.grants).map(([permission, grant]) => ({
                   permission,
-                  scope: scopeLabel(grant),
+                  scope: scopeLabel(grant, closed),
               }))
             : role.permissions.map(({ permission, branch_scoped }) => ({
                   permission,

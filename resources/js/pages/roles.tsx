@@ -8,14 +8,17 @@ import {
 
 export default function Roles({
     roles,
+    closedBranchIds,
     templates,
     creationBranches,
 }: {
     roles: Role[];
+    closedBranchIds: number[];
     templates: Template[];
     creationBranches: { id: number; name: string }[] | null;
 }) {
     const { currentTeam, dashboard } = usePage().props;
+    const closed = new Set(closedBranchIds);
     return (
         <main className="w-full max-w-4xl space-y-8 p-6 md:p-10">
             <Head title="Roles" />
@@ -40,7 +43,11 @@ export default function Roles({
                 <h2 className="text-lg font-semibold">Restaurant roles</h2>
                 <div className="divide-y rounded-xl border bg-card px-5">
                     {roles.map((role) => (
-                        <RoleDetails key={role.id} role={role} />
+                        <RoleDetails
+                            key={role.id}
+                            role={role}
+                            closed={closed}
+                        />
                     ))}
                     {!roles.length && (
                         <p className="py-5 text-sm text-muted-foreground">

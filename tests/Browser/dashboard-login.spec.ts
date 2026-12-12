@@ -255,6 +255,25 @@ test('an owner can delegate a specific role, reject a stale edit and clear the l
     await expect(page.getByText('No roles selected')).toBeVisible();
 });
 
+test('the directory and catalog identify the closed branch without hiding the rest of a role', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Café Sur' }).click();
+    for (const name of ['Employees', 'Roles']) {
+        await page.getByRole('link', { name, exact: true }).click();
+        const role = page
+            .locator('details')
+            .filter({ hasText: 'Outdoor team' });
+        await role.locator('summary').click();
+        await expect(
+            role.getByText('Terrace (permanently closed), Garden', {
+                exact: true,
+            }),
+        ).toBeVisible();
+    }
+});
+
 test('an owner can distinguish historical assignments and inspect same-name roles with different branch coverage', async ({
     page,
 }) => {

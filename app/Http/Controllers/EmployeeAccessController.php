@@ -39,6 +39,7 @@ class EmployeeAccessController extends Controller
         }
 
         return Inertia::render('employees', [
+            'closedBranchIds' => $current_team->closedBranchIds(),
             'ownerMembership' => $owner ? $ownerId : null,
             'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
         ]);
@@ -50,6 +51,7 @@ class EmployeeAccessController extends Controller
 
         return Inertia::render('roles', [
             ...$this->directory->catalog($current_team, $actor),
+            'closedBranchIds' => $current_team->closedBranchIds(),
             'creationBranches' => $current_team->owner_id === $actor->id && $current_team->withdrawn_at === null
                 ? $current_team->branches()->whereNull('permanently_closed_at')->orderBy('id')->get(['id', 'name'])
                 : null,

@@ -86,16 +86,19 @@ function OwnerNote({ employee }: { employee: Employee }) {
 
 export default function Employees({
     employees,
+    closedBranchIds,
     assignmentTargets,
     delegationTargets,
     ownerMembership,
 }: {
     ownerMembership: number | null;
     employees: Employee[];
+    closedBranchIds: number[];
     assignmentTargets: number[];
     delegationTargets: number[];
 }) {
     const { currentTeam, dashboard, errors } = usePage().props;
+    const closed = new Set(closedBranchIds);
     return (
         <main className="w-full max-w-4xl space-y-6 p-6 md:p-10">
             <Head title="Employees" />
@@ -241,6 +244,7 @@ export default function Employees({
                                         <RoleDetails
                                             key={role.id}
                                             role={role}
+                                            closed={closed}
                                         />
                                     ))}
                                 </>
