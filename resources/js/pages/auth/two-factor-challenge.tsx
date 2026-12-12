@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
 import { store } from '@/routes/two-factor/login';
 
-export default function TwoFactorChallenge() {
+export default function TwoFactorChallenge({ attempt }: { attempt: string }) {
     const [recovery, setRecovery] = useState(false);
     const [code, setCode] = useState('');
     const field = recovery ? 'recovery_code' : 'code';
@@ -29,6 +29,7 @@ export default function TwoFactorChallenge() {
             >
                 {({ errors, processing, clearErrors }) => (
                     <>
+                        <input type="hidden" name="attempt" value={attempt} />
                         <div className="grid gap-2">
                             <Label htmlFor={field}>
                                 {recovery

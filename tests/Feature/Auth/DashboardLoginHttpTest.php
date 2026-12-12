@@ -339,6 +339,33 @@ it('rotates only the presented Dashboard session on successful completion and pr
     $this->assertAuthenticatedAs($account, 'web');
 });
 
+it('keeps account passkey sign-in independent of Dashboard :dataset', function (bool $mfa) {
+    if ($mfa) {
+        $this->employee->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+            'two_factor_recovery_codes' => encrypt(json_encode(['unused']))])->save();
+    }
+    $authenticator = new PasskeyAuthenticator($this->employee);
+    $response = $this->getJson('https://localhost/passkeys/login/options')->assertOk();
+    $options = WebAuthn::fromJson(json_encode($response->json('options')), PublicKeyCredentialRequestOptions::class);
+    $assertion = dashboardBrowserCredential($authenticator->assertion($options, origin: 'https://localhost', rpId: 'localhost'));
+    $response = $this->postJson('https://localhost/passkeys/login', ['credential' => $assertion, 'remember' => true])->assertOk();
+    $this->assertDatabaseEmpty('dashboard_sessions');
+    if (! $mfa) {
+        $this->assertAuthenticatedAs($this->employee);
+        $this->assertDatabaseEmpty('account_login_attempts');
+
+        return;
+    }
+    $response->assertCookieMissing(auth()->guard('web')->getRecallerName());
+    $this->assertGuest();
+    $attempt = session('login.attempt');
+    $this->assertDatabaseHas('account_login_attempts', ['id' => $attempt, 'passkey_id' => $authenticator->passkey->id]);
+    $authenticator->passkey->delete();
+    $this->post('https://localhost/two-factor-challenge', ['attempt' => $attempt, 'recovery_code' => 'unused'])->assertRedirectToRoute('login');
+    $this->assertGuest();
+    expect($this->employee->fresh()->recoveryCodes())->toBe(['unused']);
+})->with(['without MFA' => false, 'when the passkey is removed before MFA' => true]);
+
 it('verifies browser-format passkey assertions through the pinned parser without logging into the account guard', function () {
     $authenticator = new PasskeyAuthenticator($this->employee);
     $response = $this->postJson('https://localhost/dashboard-auth/passkey-challenge')->assertOk()

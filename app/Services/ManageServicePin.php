@@ -80,7 +80,7 @@ final class ManageServicePin
     private function reviewedState(Team $restaurant, User $actor, Membership $member, #[SensitiveParameter] string $session, string $attempt): array
     {
         $pin = DB::table('service_pins')->where('membership_id', $member->id)->first(['version', 'invalidated']);
-        $state = ['service-pin', $actor->id, $actor->employee_session_version, $actor->email, $actor->two_factor_confirmed_at,
+        $state = ['service-pin', $actor->id, $actor->loginFingerprint(),
             $session, $attempt, $restaurant->id, $restaurant->name, $member->id, $member->service_employment_version, $pin];
 
         return ['attempt' => $attempt, 'revision' => hash_hmac('sha256', json_encode($state, JSON_THROW_ON_ERROR), config('app.key')),

@@ -170,7 +170,7 @@ abstract class PersonalAreaSessions
             'user_id' => $user->id,
             'passkey_id' => $passkeyId,
             'credential_hash' => hash('sha256', $credential),
-            'security_fingerprint' => $this->securityFingerprint($user),
+            'security_fingerprint' => $user->loginFingerprint(),
             'primary_verified_at' => $now,
             'expires_at' => $now->addMinutes(self::PENDING_MFA_MINUTES),
         ]);
@@ -216,21 +216,9 @@ abstract class PersonalAreaSessions
     {
         if ($attempt->completed_at !== null || $now->greaterThanOrEqualTo($attempt->expires_at)
             || $attempt->user_id !== $user->id || ! $user->hasVerifiedEmail()
-            || ! hash_equals($attempt->security_fingerprint, $this->securityFingerprint($user))) {
+            || ! hash_equals($attempt->security_fingerprint, $user->loginFingerprint())) {
             throw new AreaLoginUnavailable('Restart area authentication.');
         }
-    }
-
-    private function securityFingerprint(User $user): string
-    {
-        // Pending primary proof cannot survive a password, identity, MFA
-        // configuration or account-wide session-revocation change. Recovery
-        // codes themselves are checked live, not frozen into the proof.
-        return hash('sha256', json_encode([
-            $user->password, $user->email, $user->email_verified_at?->toISOString(),
-            $user->two_factor_secret, $user->two_factor_confirmed_at?->toISOString(),
-            $user->employee_session_version,
-        ], JSON_THROW_ON_ERROR));
     }
 
     /**

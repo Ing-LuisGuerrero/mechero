@@ -42,6 +42,16 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasTeams, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
 
+    /** Recovery codes are checked live, not frozen into pending primary proof. */
+    public function loginFingerprint(): string
+    {
+        return hash('sha256', json_encode([
+            $this->password, $this->email, $this->email_verified_at?->toISOString(),
+            $this->two_factor_secret, $this->two_factor_confirmed_at?->toISOString(),
+            $this->employee_session_version,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     /**
      * Get the attributes that should be cast.
      *

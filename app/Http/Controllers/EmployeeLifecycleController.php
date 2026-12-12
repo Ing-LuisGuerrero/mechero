@@ -54,7 +54,7 @@ class EmployeeLifecycleController extends Controller
         }
 
         return Inertia::render('employment-change', [
-            'employee' => $this->preview($current_team, $target, $request->attributes->get('dashboard')['binding'], (string) Str::uuid(), $terminate),
+            'employee' => $this->preview($current_team, $target, $request->user(), $request->attributes->get('dashboard')['binding'], (string) Str::uuid(), $terminate),
             'terminate' => $terminate,
             'requiresMfa' => $terminate && $request->user()->hasEnabledTwoFactorAuthentication(),
         ]);
@@ -69,7 +69,8 @@ class EmployeeLifecycleController extends Controller
 
     public function reviewDeparture(Request $request, Team $restaurant): Response|RedirectResponse
     {
-        $target = $this->ownEmployment($restaurant, $request->user());
+        $actor = User::query()->findOrFail($request->user()->id);
+        $target = $this->ownEmployment($restaurant, $actor);
         if ($target->status === EmploymentStatus::Terminated) {
             return to_route('teams.index');
         }
@@ -77,8 +78,8 @@ class EmployeeLifecycleController extends Controller
 
         return Inertia::render('settings/departure', [
             'restaurant' => $restaurant->only('name', 'slug'),
-            'employee' => $this->preview($restaurant, $target, 'departure:'.$request->session()->getId(), (string) Str::uuid(), true),
-            'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
+            'employee' => $this->preview($restaurant, $target, $actor, 'departure:'.$request->session()->getId(), (string) Str::uuid(), true),
+            'requiresMfa' => $actor->hasEnabledTwoFactorAuthentication(),
         ]);
     }
 
@@ -129,7 +130,7 @@ class EmployeeLifecycleController extends Controller
 
             return $redirect;
         }
-        $preview = $this->preview($current_team, $target, $binding, $data['attempt'], $terminate);
+        $preview = $this->preview($current_team, $target, $actor, $binding, $data['attempt'], $terminate);
         if (! $this->eligible($target, $terminate) || ! hash_equals($preview['revision'], $data['revision'])) {
             return $redirect->withErrors(['employment' => $departure ? 'Your employment or pending requests changed. Review your departure again.' : 'The employee or pending requests changed. Review the employee again.']);
         }
@@ -205,7 +206,7 @@ class EmployeeLifecycleController extends Controller
     }
 
     /** @return array{membership: int, name: string, status: string, pending: int, reactivation: bool, attempt: string, revision: string} */
-    private function preview(Team $restaurant, Membership $target, string $binding, string $attempt, bool $terminate): array
+    private function preview(Team $restaurant, Membership $target, User $actor, string $binding, string $attempt, bool $terminate): array
     {
         $offers = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->where('authorizer_id', $target->user_id)
             ->where('status', 'pending')->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))
@@ -213,6 +214,7 @@ class EmployeeLifecycleController extends Controller
         $reactivation = $terminate ? EmployeeReactivation::query()->where('membership_id', $target->id)->where('status', 'pending')
             ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))->first(['id', 'revision']) : null;
         $state = [$terminate ? 'terminate' : 'deactivate', $binding, $attempt, $restaurant->id, $restaurant->name, $restaurant->owner_id,
+            $actor->id, $terminate ? $actor->loginFingerprint() : null,
             $target->id, $target->user_id, $target->user->name, $target->status, $target->dashboard_entry_version, $offers, $reactivation];
 
         return ['membership' => $target->id, 'name' => $target->user->name, 'status' => $target->status->value, 'pending' => $offers->count(),

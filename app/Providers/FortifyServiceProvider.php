@@ -6,14 +6,17 @@ use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Enums\AreaCookiePurpose;
 use App\Http\DashboardCookies;
+use App\Http\Middleware\CoordinateAccountSecurity;
 use App\Http\PersonalServiceCookies;
 use App\Http\Responses\PasskeyLoginResponse;
 use App\Http\Responses\RegisterResponse;
 use App\Http\Responses\TwoFactorLoginResponse;
 use App\Models\DashboardLoginAttempt;
 use App\Models\PersonalServiceLoginAttempt;
+use App\Models\User;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -22,9 +25,14 @@ use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Laravel\Fortify\Contracts\RegisterResponse as RegisterResponseContract;
 use Laravel\Fortify\Contracts\TwoFactorLoginResponse as TwoFactorLoginResponseContract;
+use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
+use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
 use Laravel\Passkeys\Contracts\PasskeyLoginResponse as PasskeyLoginResponseContract;
+use Laravel\Passkeys\Contracts\PasskeyUser;
+use Laravel\Passkeys\Passkey;
+use Laravel\Passkeys\Passkeys;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -48,6 +56,23 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
 
         Event::listen(Login::class, static fn () => Inertia::flash('signedIn', true));
+        Event::listen(TwoFactorAuthenticationChallenged::class, [CoordinateAccountSecurity::class, 'challenged']);
+        Event::listen(ValidTwoFactorAuthenticationCodeProvided::class, [CoordinateAccountSecurity::class, 'consumeLogin']);
+        Passkeys::authorizeLoginUsing(static function (Request $request, PasskeyUser $user, Passkey $passkey): bool {
+            if (! $user instanceof User) {
+                return false;
+            }
+            if (! $user->hasEnabledTwoFactorAuthentication()) {
+                return true;
+            }
+
+            // Stop before the package logs in or issues a remember cookie.
+            $request->session()->put(['login.id' => $user->id, 'login.remember' => $request->boolean('remember'), 'login.passkey' => $passkey->id]);
+            TwoFactorAuthenticationChallenged::dispatch($user);
+            throw new HttpResponseException($request->wantsJson()
+                ? response()->json(['redirect' => route('two-factor.login')])
+                : to_route('two-factor.login'));
+        });
     }
 
     /**
@@ -84,7 +109,9 @@ class FortifyServiceProvider extends ServiceProvider
 
         Fortify::registerView(fn () => Inertia::render('auth/register'));
 
-        Fortify::twoFactorChallengeView(fn () => Inertia::render('auth/two-factor-challenge'));
+        Fortify::twoFactorChallengeView(fn (Request $request) => Inertia::render('auth/two-factor-challenge', [
+            'attempt' => $request->session()->get('login.attempt'),
+        ]));
 
         Fortify::confirmPasswordView(fn () => Inertia::render('auth/confirm-password'));
     }

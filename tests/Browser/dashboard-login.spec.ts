@@ -935,6 +935,20 @@ test('the browser signs a real WebAuthn assertion and still requires configured 
         ),
     );
     await cdp.send('WebAuthn.addCredential', { authenticatorId, credential });
+    await page.goto('/login');
+    await page
+        .getByRole('button', { name: 'Sign in with a passkey', exact: true })
+        .click();
+    await expect(page).toHaveURL(/\/two-factor-challenge$/);
+    const settings = await context.request.get('/settings/teams', {
+        maxRedirects: 0,
+    });
+    expect(settings.status()).toBe(302);
+    await page.getByLabel('Authenticator code').fill(authenticatorCode());
+    await page
+        .getByRole('button', { name: 'Verify code', exact: true })
+        .click();
+    await expect(page).toHaveURL(/\/settings\/teams$/);
     await page.goto('/dashboard-login');
     await page
         .getByRole('button', { name: 'Sign in with a passkey', exact: true })
