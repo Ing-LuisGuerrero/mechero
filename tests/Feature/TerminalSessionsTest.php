@@ -13,6 +13,8 @@ use App\Services\ServicePinStore;
 use App\Services\TerminalSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -46,6 +48,39 @@ beforeEach(function () {
         return $this->sessions->unlock($this->team, $key, $names[$name], $pin);
     };
 });
+
+it('conceals terminal data and preserves retries when :dataset is unavailable', function (string $outage) {
+    config(['app.debug' => true]);
+    $browser = bin2hex(random_bytes(32));
+    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+    $this->withCredentials()->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf'])
+        ->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+    $selection = ($this->screen)()['names'][0]['selection'];
+    DB::table('service_pin_retries')->insert(['membership_id' => $this->member->id, 'failures' => 4]);
+    if ($outage === 'database time') {
+        $clock = Mockery::mock(DatabaseClock::class);
+        $clock->allows('now')->andThrow(new LogicException('Untrusted diagnostic '.$this->user->email));
+        $this->app->instance(DatabaseClock::class, $clock);
+    } elseif ($outage === 'the PIN key') {
+        config(['auth.service_pin_keys' => '']);
+    } else {
+        Schema::rename($outage, 'unavailable_table');
+        if ($outage === 'service_terminals') {
+            // This lookup precedes the application transaction. Isolate the failed statement on PostgreSQL.
+            DB::beginTransaction();
+        }
+    }
+    Log::spy();
+    $this->postJson('https://localhost/terminal/unlock', ['selection' => $selection, 'service_pin' => '047293'])
+        ->assertServiceUnavailable()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertExactJson(['message' => 'Terminal service is unavailable.']);
+    if ($outage === 'service_terminals') {
+        DB::rollBack();
+    }
+    Log::shouldHaveReceived('error')->once()->with('Terminal request failed.', Mockery::on(fn ($details) => array_keys($details) === ['operation', 'failure'] && $details['operation'] === 'terminal.unlock' && class_exists($details['failure'])));
+    $this->assertDatabaseEmpty('terminal_employee_sessions');
+    $this->assertDatabaseHas($outage === 'service_pin_retries' ? 'unavailable_table' : 'service_pin_retries', ['failures' => 4]);
+})->with(['database time', 'service_terminals', 'service_pin_retries', 'the PIN key']);
 
 it('only returns names to the bound terminal and requires same-origin actions for its current screen', function () {
     $url = 'https://localhost/terminal';

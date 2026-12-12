@@ -10,12 +10,15 @@ use App\Http\Middleware\SetTeamUrlDefaults;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -42,6 +45,25 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['code', 'recovery_code', 'service_pin', 'service_pin_confirmation']);
+
+        // Database errors can include bound pairing or PIN data. Never log the query or request.
+        $exceptions->report(function (Throwable $exception) {
+            if (app()->bound('request') && request()->routeIs('terminal.*', 'terminals.*')) {
+                Log::error('Terminal request failed.', ['operation' => request()->route()->getName(), 'failure' => $exception::class]);
+
+                return false;
+            }
+        });
+        $exceptions->render(function (Throwable $exception, Request $request) {
+            if (! $request->routeIs('terminal.*', 'terminals.*') || $exception instanceof ValidationException || $exception instanceof HttpResponseException) {
+                return null;
+            }
+            if ($exception instanceof HttpExceptionInterface) {
+                return response()->json(['message' => 'Terminal request denied.'], $exception->getStatusCode(), ['Cache-Control' => 'no-store, private'] + $exception->getHeaders());
+            }
+
+            return response()->json(['message' => 'Terminal service is unavailable.'], 503, ['Cache-Control' => 'no-store, private']);
+        });
 
         $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
             // Laravel wraps AuthorizationException before render callbacks.

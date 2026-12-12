@@ -18,6 +18,12 @@ class DatabaseClock
             default => throw new LogicException('The authoritative session clock requires PostgreSQL or SQLite.'),
         };
 
-        return CarbonImmutable::parse(DB::scalar("select {$expression}"), 'UTC');
+        $timestamp = DB::scalar("select {$expression}");
+        // Carbon treats a null or empty timestamp as the application server's current time.
+        if (! is_string($timestamp) || trim($timestamp) === '') {
+            throw new LogicException('The authoritative session clock is unavailable.');
+        }
+
+        return CarbonImmutable::parse($timestamp, 'UTC');
     }
 }
