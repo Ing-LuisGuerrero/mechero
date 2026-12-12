@@ -34,6 +34,7 @@ class RoleAssignmentController extends Controller
             ->whereIn('id', [...$assigned->modelKeys(), ...$choices['assignable']])->orderBy('id')->get();
 
         return Inertia::render('assignments', [
+            'closedBranchIds' => $current_team->closedBranchIds(),
             'employee' => ['name' => $employee->name, 'membership_id' => $membership],
             'revision' => $this->revision($employment, $assigned->modelKeys()),
             'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $current_team, $actor, $employee) {

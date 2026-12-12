@@ -255,6 +255,24 @@ test('an owner can delegate a specific role, reject a stale edit and clear the l
     await expect(page.getByText('No roles selected')).toBeVisible();
 });
 
+test('removal does not promise Service access when roles overlap only at a closed branch', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Café Sur' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await page.getByRole('link', { name: /Manage roles for Eva Luna/ }).click();
+    await expect(
+        page.getByText('Terrace (permanently closed), Garden'),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove role' })).toHaveCount(
+        2,
+    );
+    await expect(
+        page.getByText(/still have access through another role/),
+    ).toHaveCount(0);
+});
+
 test('the directory and catalog identify the closed branch without hiding the rest of a role', async ({
     page,
 }) => {

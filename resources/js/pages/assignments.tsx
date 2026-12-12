@@ -18,10 +18,12 @@ type Assignment = Role & {
 
 export default function Assignments({
     employee,
+    closedBranchIds,
     roles,
     revision,
 }: {
     employee: { name: string; membership_id: number };
+    closedBranchIds: number[];
     roles: Assignment[];
     revision: string;
 }) {
@@ -31,6 +33,7 @@ export default function Assignments({
     } = usePage();
     const [pending, setPending] = useState<number | null>(null);
     const id = employee.membership_id;
+    const closed = new Set(closedBranchIds);
     const slug = currentTeam!.slug;
 
     function change(role: Assignment) {
@@ -108,7 +111,10 @@ export default function Assignments({
                                             {templateNames[role.template]}
                                         </p>
                                     </div>
-                                    <PermissionList role={role} />
+                                    <PermissionList
+                                        role={role}
+                                        closed={closed}
+                                    />
                                     {role.retainsAccess && (
                                         <p className="text-sm">
                                             This employee will still have access

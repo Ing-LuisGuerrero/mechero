@@ -271,6 +271,7 @@ class RoleAdministration
                 throw new DomainException('This role is no longer assigned to the employee.');
             }
 
+            $closed = null;
             foreach ($assigned as $other) {
                 if ($other->is($role)) {
                     continue;
@@ -280,10 +281,21 @@ class RoleAdministration
                     if ($retained === null) {
                         continue;
                     }
-                    if (! AccessPermission::from($permission)->isBranchScoped()
-                        || $removed['scope'] === PermissionScope::AllBranches->value
-                        || $retained['scope'] === PermissionScope::AllBranches->value
-                        || array_intersect($removed['branch_ids'], $retained['branch_ids']) !== []) {
+                    $removedAll = $removed['scope'] === PermissionScope::AllBranches->value;
+                    $retainedAll = $retained['scope'] === PermissionScope::AllBranches->value;
+                    if (! AccessPermission::from($permission)->isBranchScoped() || ($removedAll && $retainedAll)) {
+                        return true;
+                    }
+                    $overlap = match (true) {
+                        $removedAll => $retained['branch_ids'],
+                        $retainedAll => $removed['branch_ids'],
+                        default => array_intersect($removed['branch_ids'], $retained['branch_ids']),
+                    };
+                    // Closed branches still support terminal administration, but never Service entry.
+                    if ($permission === AccessPermission::AccessService->value && $overlap !== []) {
+                        $overlap = array_diff($overlap, $closed ??= $restaurant->closedBranchIds());
+                    }
+                    if ($overlap !== []) {
                         return true;
                     }
                 }

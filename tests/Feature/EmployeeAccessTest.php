@@ -1342,6 +1342,25 @@ test('removal preview compares the same permission in overlapping scope rather t
     'both cover current and future branches' => [Scope::AllBranches, [], Template::ServiceAccess, Scope::AllBranches, [], true],
 ]);
 
+it('does not promise retained Service access when only a permanently closed branch overlaps', function (bool $allBranches) {
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $other = $allBranches
+        ? ($this->createRole)(Template::ServiceAccess, Scope::AllBranches)
+        : ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
+    foreach ([$north, $other] as $role) {
+        $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    }
+    $this->north->update(['is_active' => false]);
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $other))->toBeTrue();
+    $this->north->forceFill(['permanently_closed_at' => now()])->save();
+    foreach ([$north, $other] as $role) {
+        expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $role))->toBeFalse();
+    }
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
+    expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $other))->toBeTrue();
+})->with(['all branches' => true, 'named branches' => false]);
+
 test('restaurant-level Dashboard overlap counts even when terminal branch scopes are disjoint', function () {
     $north = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->north->id]);
     $south = ($this->createRole)(Template::TerminalAdministrator, Scope::NamedBranches, [$this->south->id]);

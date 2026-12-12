@@ -80,6 +80,7 @@ $garden = $cafe->branches()->create(['name' => 'Garden', 'slug' => 'garden', 'is
 $definition = new RoleDefinition($cafe->id, 'Outdoor team', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$terrace->id, $garden->id]);
 $outdoorRole = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
 $roles->assign($cafe, $owner, $outdoor, $outdoorRole);
+$roles->assign($cafe, $owner, $outdoor, $terraceRole);
 $terrace->forceFill(['permanently_closed_at' => now()])->save();
 $returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
 $cafe->members()->attach($returning, ['status' => 'inactive']);
