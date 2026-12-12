@@ -19,6 +19,49 @@ beforeEach(function () {
     $this->review = fn () => ['revision' => $this->get($this->url)->assertOk()->inertiaProps('revision')];
 });
 
+it('accepts unpriced drafts but requires a confirmed currency even for zero', function () {
+    $draft = ['name' => 'Water', 'currency' => 'MXN'];
+    $this->post('/parrilla/products', $draft + ['price' => '0'])->assertSessionHasErrors('price');
+    $this->post('/parrilla/products', $draft + ['price' => null])->assertSessionHasNoErrors();
+    $product = $this->restaurant->products()->sole();
+    expect($product->currency)->toBeNull();
+    $this->put("/parrilla/products/$product->id", $draft + ['price' => 0])->assertSessionHasErrors('price');
+    $this->put("$this->url/region", ($this->review)() + ['country' => null, 'currency' => 'MXN'])->assertSessionHasNoErrors();
+    $this->put("/parrilla/products/$product->id", $draft + ['price' => 0])->assertSessionHasNoErrors();
+    expect($product->fresh()->price)->toBe('0.00');
+    $this->put("$this->url/region", ($this->review)() + ['country' => null, 'currency' => 'USD'])->assertSessionHasErrors('currency');
+    expect($this->restaurant->fresh()->currency)->toBe('MXN');
+});
+
+it('preserves the precision of :dataset through publication and protects the live currency after clearing the draft price', function (string $currency, string $input, string $expected, string $invalid) {
+    $this->first->update(['is_active' => true]);
+    $review = ($this->review)();
+    $region = ['country' => 'MX', 'currency' => $currency, 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'];
+    $this->put("$this->url/region", $review + $region)->assertSessionHasNoErrors();
+    $this->patch($this->url, $review + ['name' => 'Stale'])->assertSessionHasErrors('revision');
+    $this->get($this->url)->assertInertia(fn ($page) => $page->where('region', $region));
+    $draft = ['name' => 'Soup', 'currency' => $currency, 'category_id' => $this->restaurant->categories()->create(['name' => 'Lunch'])->id];
+    $this->post('/parrilla/products', $draft + ['price' => $invalid])->assertSessionHasErrors('price');
+    $this->post('/parrilla/products', $draft + ['price' => $input])->assertSessionHasNoErrors();
+    $product = $this->restaurant->products()->sole();
+    expect($product->price)->toBe($expected);
+    $url = "/parrilla/products/$product->id";
+    $this->post("$url/publish", ['reviewed_draft' => $product->draftRevision()])->assertSessionHasNoErrors();
+    $this->put($url, $draft + ['price' => null])->assertSessionHasNoErrors();
+    $this->put("$this->url/region", ($this->review)() + ['country' => null, 'currency' => null])->assertSessionHasErrors('currency');
+    $this->get('/parrilla/menu/centro')->assertSee("$currency $expected");
+    $this->delete("$url/publication")->assertSessionHasNoErrors();
+    $this->put("$this->url/region", ($this->review)() + ['country' => null, 'currency' => 'EUR'])->assertSessionHasNoErrors();
+    $this->put($url, $draft + ['price' => '1'])->assertSessionHasErrors('price');
+    expect($product->fresh()->price)->toBeNull();
+})->with(['Japanese yen' => ['JPY', '100', '100', '100.1'], 'Mexican pesos' => ['MXN', '15.4', '15.40', '15.401'], 'Kuwaiti dinars' => ['KWD', '9999999999.999', '9999999999.999', '1.0001']]);
+
+it('rejects unknown regional settings without partially changing the restaurant', function () {
+    $this->put("$this->url/region", ($this->review)() + ['country' => 'ZZ', 'currency' => 'XYZ', 'clock' => '18', 'date_format' => 'custom', 'language' => 'zz'])
+        ->assertSessionHasErrors(['country', 'currency', 'clock', 'date_format', 'language']);
+    expect($this->restaurant->fresh()->country)->toBeNull();
+});
+
 it('lets the owner prepare a second branch without enabling Service or changing headquarters', function () {
     $this->first->update(['is_active' => true]);
     $other = app(CreateTeam::class)->handle($this->owner, 'Other', headquartersSlug: 'plaza');
@@ -142,6 +185,7 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     }
 
     $this->post("$this->url/branches", $review + ['branch_slug' => 'west'])->assertForbidden();
+    $this->put("$this->url/region", $review + ['country' => null, 'currency' => 'USD'])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();
     $this->patch($this->url, $review + ['name' => 'Changed'])->assertForbidden();

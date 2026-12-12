@@ -43,7 +43,7 @@ class PublicMenuController extends Controller
             $categories = $restaurant->categories()->orderBy('name')->pluck('name')
                 ->mapWithKeys(fn (string $name) => [$name => $published->get($name, [])]);
 
-            return $identity + ['categories' => $categories, 'empty' => $categories->filter(fn ($items) => count($items) > 0)->isEmpty()];
+            return $identity + ['currency' => $restaurant->currency, 'categories' => $categories, 'empty' => $categories->filter(fn ($items) => count($items) > 0)->isEmpty()];
         });
 
         return response()->view('menu', $menu)->header('Cache-Control', 'no-store');

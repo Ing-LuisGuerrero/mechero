@@ -41,7 +41,7 @@
                                         <p class="mt-1 whitespace-pre-line text-sm text-muted-foreground">{{ $product['description'] }}</p>
                                     @endisset
                                 </div>
-                                <span class="font-medium tabular-nums">${{ $product['price'] }}</span>
+                                <span class="font-medium whitespace-nowrap tabular-nums">{{ $currency }} {{ $product['price'] }}</span>
                             </li>
                         @empty
                             <li class="text-muted-foreground">No products in this category.</li>

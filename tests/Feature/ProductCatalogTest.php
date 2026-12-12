@@ -11,10 +11,18 @@ use App\Services\RoleAdministration;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 
+function restaurantWithCatalogCurrency(User $owner, string $name = 'Catalog restaurant'): Team
+{
+    $restaurant = app(CreateTeam::class)->handle($owner, $name);
+    $restaurant->forceFill(['currency' => 'MXN'])->save();
+
+    return $restaurant;
+}
+
 it('denies catalog management to a non-owner even with every access template', function (string $method, string $path) {
     $owner = User::factory()->make();
     $owner->save();
-    $restaurant = app(CreateTeam::class)->handle($owner, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($owner);
     $employee = User::factory()->make();
     $employee->save();
     $restaurant->memberships()->create(['user_id' => $employee->id]);
@@ -27,7 +35,7 @@ it('denies catalog management to a non-owner even with every access template', f
         $roles->assign($restaurant, $owner, $employee, $role);
     }
     $category = $restaurant->categories()->create(['name' => 'Tacos']);
-    $product = $restaurant->products()->create(['name' => 'Street taco', 'price' => '25.50', 'category_id' => $category->id]);
+    $product = $restaurant->products()->create(['name' => 'Street taco', 'price' => '25.50', 'currency' => 'MXN', 'category_id' => $category->id]);
     $product->publish($product->draftRevision());
     $before = $product->fresh()->getAttributes();
 
@@ -131,7 +139,7 @@ it('allows authorized catalog reads but blocks business-configuration writes aft
 });
 
 it('shows the requested branch without menu data when :dataset', function (string $state, string $message) {
-    $restaurant = app(CreateTeam::class)->handle(User::factory()->create(), 'Casa Verde');
+    $restaurant = restaurantWithCatalogCurrency(User::factory()->create(), 'Casa Verde');
     $branch = $restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
     $restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     $restaurant->branches()->create(['name' => 'Not ready', 'slug' => 'other']);
@@ -139,10 +147,10 @@ it('shows the requested branch without menu data when :dataset', function (strin
     $other = Team::factory()->create();
     $other->branches()->create(['name' => 'Elsewhere', 'slug' => 'north', 'is_active' => true]);
     $category = $restaurant->categories()->create(['name' => 'Drinks']);
-    $product = $restaurant->products()->create(['name' => 'Coffee', 'price' => '2.50', 'category_id' => $category->id]);
+    $product = $restaurant->products()->create(['name' => 'Coffee', 'price' => '2.50', 'currency' => 'MXN', 'category_id' => $category->id]);
     $product->publish($product->draftRevision());
     $url = route('menu.show', [$restaurant, 'north']);
-    $this->get($url)->assertOk()->assertSee('Coffee')->assertSee('$2.50');
+    $this->get($url)->assertOk()->assertSee('Coffee')->assertSee('MXN 2.50');
 
     if ($state === 'pending' || $state === 'suspended') {
         $branch->update(['is_active' => false]);
@@ -158,7 +166,7 @@ it('shows the requested branch without menu data when :dataset', function (strin
     }
 
     $response = $this->get($url)->assertOk()->assertSee('Casa Verde')->assertSee('North')->assertSee($message)
-        ->assertDontSee('Coffee')->assertDontSee('$2.50')->assertDontSee('Drinks')->assertDontSee('Not ready')
+        ->assertDontSee('Coffee')->assertDontSee('MXN 2.50')->assertDontSee('Drinks')->assertDontSee('Not ready')
         ->assertDontSee('Former site')->assertDontSee('Elsewhere')->assertDontSee($restaurant->owner->email);
     if ($state === 'closed') {
         $response->assertSee('South')->assertSee(route('menu.show', [$restaurant, 'south']));
@@ -179,7 +187,7 @@ it('shows the requested branch without menu data when :dataset', function (strin
 test('both branch menus change only on explicit publication', function () {
     $user = User::factory()->make();
     $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($user);
     $base = "/{$restaurant->slug}/products";
     $menus = [];
     foreach (['centro', 'norte'] as $slug) {
@@ -196,7 +204,7 @@ test('both branch menus change only on explicit publication', function () {
     $this->post("$url/publish", $review())->assertSessionHasErrors(['category_id', 'price']);
     $this->post("$base/categories", ['category' => 'Tacos'])->assertSessionHasNoErrors();
     $category = $restaurant->categories()->sole();
-    $this->put($url, ['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50'])->assertSessionHasNoErrors();
+    $this->put($url, ['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50', 'currency' => 'MXN'])->assertSessionHasNoErrors();
     foreach ($menus as $menu) {
         $this->get($menu)->assertOk()->assertDontSee('Street taco');
     }
@@ -204,7 +212,7 @@ test('both branch menus change only on explicit publication', function () {
     $previousReview = $review();
     $this->post("$url/publish", $previousReview)->assertSessionHasNoErrors();
     expect($status())->toBe('Published');
-    $saved = ['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50'];
+    $saved = ['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50', 'currency' => 'MXN'];
     foreach (['price' => '0', 'description' => 'With onion', 'name' => 'Sampler', 'category_id' => null] as $field => $value) {
         $this->put($url, array_replace($saved, [$field => $value]))->assertSessionHasNoErrors();
         expect($status())->toBe('Unpublished changes');
@@ -212,16 +220,16 @@ test('both branch menus change only on explicit publication', function () {
         expect($status())->toBe('Published');
     }
     $other = $restaurant->categories()->create(['name' => 'Specials']);
-    $this->put($url, ['name' => 'Taco sampler', 'category_id' => $other->id, 'price' => '0'])->assertSessionHasNoErrors();
+    $this->put($url, ['name' => 'Taco sampler', 'category_id' => $other->id, 'price' => '0', 'currency' => 'MXN'])->assertSessionHasNoErrors();
     $this->get($url)->assertInertia(fn (Assert $page) => $page->where('product.price', '0.00'));
     $this->post("$url/publish", $previousReview)->assertSessionHasErrors('publication');
     foreach ($menus as $menu) {
-        $this->get($menu)->assertSeeInOrder(['Specials', 'No products in this category.', 'Tacos', 'Street taco', '$25.50'])->assertDontSee('Taco sampler');
+        $this->get($menu)->assertSeeInOrder(['Specials', 'No products in this category.', 'Tacos', 'Street taco', 'MXN 25.50'])->assertDontSee('Taco sampler');
     }
     $this->post("$url/publish", $review())->assertSessionHasNoErrors();
     expect($status())->toBe('Published');
     foreach ($menus as $menu) {
-        $this->get($menu)->assertSeeInOrder(['Specials', 'Taco sampler', '$0.00'])->assertDontSee('Street taco');
+        $this->get($menu)->assertSeeInOrder(['Specials', 'Taco sampler', 'MXN 0.00'])->assertDontSee('Street taco');
     }
     $this->delete("$url/publication")->assertRedirect();
     expect($status())->toBe('Unpublished');
@@ -231,17 +239,17 @@ test('both branch menus change only on explicit publication', function () {
     $this->post("$url/publish", $review())->assertSessionHasNoErrors();
     auth()->logout();
     foreach ($menus as $menu) {
-        $this->get($menu)->assertOk()->assertSeeInOrder(['Specials', 'Taco sampler', '$0.00']);
+        $this->get($menu)->assertOk()->assertSeeInOrder(['Specials', 'Taco sampler', 'MXN 0.00']);
     }
 });
 
 test('changing only the :dataset invalidates a reviewed draft', function (string $field) {
     $user = User::factory()->make();
     $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($user);
     $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
     $tacos = $restaurant->categories()->create(['name' => 'Tacos']);
-    $draft = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50'];
+    $draft = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50', 'currency' => 'MXN'];
     $product = $restaurant->products()->create($draft);
     $url = "/$restaurant->slug/products/$product->id";
     $menu = "/$restaurant->slug/menu/centro";
@@ -252,7 +260,7 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
     $draft[$field] = $field === 'name' ? $newLabel : $restaurant->categories()->create(['name' => $newLabel])->id;
     $this->put($url, $draft)->assertSessionHasNoErrors();
     $this->post("$url/publish", $review)->assertSessionHasErrors('publication');
-    $menuBefore = $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', '$25.50']);
+    $menuBefore = $this->get($menu)->assertSeeInOrder(['Tacos', 'Street taco', 'MXN 25.50']);
     if ($field === 'name') {
         $menuBefore->assertDontSee($newLabel);
     } else {
@@ -260,20 +268,20 @@ test('changing only the :dataset invalidates a reviewed draft', function (string
     }
 
     $this->post("$url/publish", ['reviewed_draft' => $this->get($url)->inertiaProps('draftRevision')])->assertSessionHasNoErrors();
-    $this->get($menu)->assertSeeInOrder([$newLabel, '$25.50']);
+    $this->get($menu)->assertSeeInOrder([$newLabel, 'MXN 25.50']);
 })->with(['name' => 'name', 'category' => 'category_id']);
 
 test('description edits and removals reach both branch menus only after publishing the reviewed draft', function () {
     $user = User::factory()->make();
     $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($user);
     $menus = [];
     foreach (['centro', 'norte'] as $slug) {
         $restaurant->branches()->create(['name' => ucfirst($slug), 'slug' => $slug, 'is_active' => true]);
         $menus[] = "/$restaurant->slug/menu/$slug";
     }
     $base = "/$restaurant->slug/products";
-    $draft = ['name' => 'Taco al pastor', 'price' => '25', 'category_id' => $restaurant->categories()->create(['name' => 'Tacos'])->id];
+    $draft = ['name' => 'Taco al pastor', 'price' => '25', 'currency' => 'MXN', 'category_id' => $restaurant->categories()->create(['name' => 'Tacos'])->id];
     $original = 'Pork and pineapple';
     $edited = 'Pork, pineapple, and onion';
     $this->dashboardAs($user, $restaurant)->post($base, $draft + ['description' => $original])->assertSessionHasNoErrors();
@@ -324,11 +332,11 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
 test('save and publish rejects a review after only the :dataset changes without overwriting either version', function (string $field) {
     $user = User::factory()->make();
     $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($user);
     $restaurant->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
     $tacos = $restaurant->categories()->create(['name' => 'Tacos']);
     $specials = $restaurant->categories()->create(['name' => 'Specials']);
-    $original = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50', 'description' => 'Pork and pineapple'];
+    $original = ['name' => 'Street taco', 'category_id' => $tacos->id, 'price' => '25.50', 'currency' => 'MXN', 'description' => 'Pork and pineapple'];
     $product = $restaurant->products()->create($original);
     $base = "/$restaurant->slug/products";
     $url = "$base/$product->id";
@@ -348,23 +356,23 @@ test('save and publish rejects a review after only the :dataset changes without 
         'description' => 'With onion',
     }]);
     $this->put($url, $concurrent)->assertSessionHasNoErrors();
-    $candidate = ['name' => 'House taco', 'category_id' => $specials->id, 'price' => '31.25', 'description' => 'Grilled pork'];
+    $candidate = ['name' => 'House taco', 'category_id' => $specials->id, 'price' => '31.25', 'currency' => 'MXN', 'description' => 'Grilled pork'];
     $request = $candidate + ['save_and_publish' => true, 'reviewed_draft' => $reviewed, 'return_to' => 'catalog'];
     $this->put($url, $request)->assertRedirect($base)->assertSessionHasErrors('publication');
     expect($product->fresh()->only(array_keys($original)))->toBe($concurrent);
-    $this->get($menu)->assertSee('Street taco')->assertSee('$25.50')->assertDontSee('House taco');
+    $this->get($menu)->assertSee('Street taco')->assertSee('MXN 25.50')->assertDontSee('House taco');
 
     $request['reviewed_draft'] = $this->get($base)->inertiaProps('products.0.draftRevision');
     $this->put($url, $request)->assertRedirect($base)->assertSessionHasNoErrors();
-    $this->get($menu)->assertSeeInOrder(['Specials', 'House taco', 'Grilled pork', '$31.25'])->assertDontSee('Street taco');
+    $this->get($menu)->assertSeeInOrder(['Specials', 'House taco', 'Grilled pork', 'MXN 31.25'])->assertDontSee('Street taco');
 })->with(['name' => 'name', 'category' => 'category_id', 'price' => 'price', 'description' => 'description']);
 
 test('an incomplete combined save keeps its draft and leaves the published version intact', function () {
     $user = User::factory()->make();
     $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Catalog restaurant');
+    $restaurant = restaurantWithCatalogCurrency($user);
     $category = $restaurant->categories()->create(['name' => 'Tacos']);
-    $product = $restaurant->products()->create(['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50']);
+    $product = $restaurant->products()->create(['name' => 'Street taco', 'category_id' => $category->id, 'price' => '25.50', 'currency' => 'MXN']);
     $url = "/$restaurant->slug/products/$product->id";
     $this->dashboardAs($user, $restaurant)->post("$url/publish", ['reviewed_draft' => $product->draftRevision()]);
     $this->put($url, ['name' => 'Incomplete brief', 'save_and_publish' => true])->assertSessionHasErrors('reviewed_draft');

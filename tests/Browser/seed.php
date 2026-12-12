@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\ServiceTerminal;
+use App\Models\Team;
 use App\Models\User;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
@@ -23,7 +24,9 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
     throw new RuntimeException('Browser fixtures require the runner-owned disposable SQLite database.');
 }
 
+Team::query()->where('name', 'Test restaurant')->sole()->forceFill(['currency' => 'MXN'])->save();
 User::factory()->create(['email' => 'idle@example.test']);
+app(CreateTeam::class)->handle(User::factory()->create(['email' => 'profile@example.test']), 'Casa Lima', 'casa-lima', 'centro');
 User::factory()->create(['email' => 'founder@example.test']);
 
 $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);

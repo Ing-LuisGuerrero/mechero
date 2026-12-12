@@ -3,16 +3,46 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
+use Symfony\Component\Intl\Currencies;
 
 /**
  * @property string|null $price
+ * @property string|null $currency
  * @property array{name: string, description?: string|null, category: string, price: string}|null $published
  */
-#[Fillable(['name', 'description', 'category_id', 'price'])]
+#[Fillable(['name', 'description', 'category_id', 'price', 'currency'])]
 class Product extends Model
 {
+    protected static function booted(): void
+    {
+        static::saving(function (Product $product) {
+            $price = $product->getAttributes()['price'] ?? null;
+            if ($price === null && $product->published === null) {
+                $product->currency = null;
+            } elseif ($product->currency === null || ($product->isDirty('price') && $price !== null && ! self::validPrice((string) $price, $product->currency))) {
+                throw new LogicException('A price must use the confirmed restaurant currency and its precision.');
+            }
+        });
+    }
+
+    public static function validPrice(string $price, string $currency): bool
+    {
+        $digits = Currencies::getFractionDigits($currency);
+        $fraction = $digits === 0 ? '' : '(?:\.\d{1,'.$digits.'})?';
+
+        return preg_match('/^\d{1,10}'.$fraction.'$/D', $price) === 1;
+    }
+
+    /** @return Attribute<string|null, never> */
+    protected function price(): Attribute
+    {
+        return Attribute::get(fn ($value) => $value === null ? null : $this->asDecimal($value, Currencies::getFractionDigits($this->currency)));
+    }
+
     /** @return BelongsTo<Category, $this> */
     public function category(): BelongsTo
     {
@@ -21,12 +51,12 @@ class Product extends Model
 
     protected function casts(): array
     {
-        return ['price' => 'decimal:2', 'published' => 'array'];
+        return ['published' => 'array'];
     }
 
     public function draftRevision(): string
     {
-        return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->price], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->currency, $this->price], JSON_THROW_ON_ERROR));
     }
 
     public function publicationStatus(): string

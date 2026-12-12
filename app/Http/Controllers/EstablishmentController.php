@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\Intl\Countries;
+use Symfony\Component\Intl\Currencies;
 
 class EstablishmentController extends Controller
 {
@@ -20,7 +22,37 @@ class EstablishmentController extends Controller
     {
         $configuration = $this->configuration($current_team, $request->attributes->get('dashboardManagement'));
 
-        return Inertia::render('establishment', ['branches' => $configuration['branches'], 'revision' => $configuration['revision']]);
+        unset($configuration['version']);
+
+        return Inertia::render('establishment', $configuration + [
+            'countries' => Countries::getNames('en'),
+            'currencies' => $this->currencies(),
+            'currencyLocked' => $current_team->hasCatalogPrices(),
+        ]);
+    }
+
+    /** @return array<string, string> */
+    private function currencies(): array
+    {
+        return array_filter(Currencies::getNames('en'), Currencies::isValidInAnyCountry(...), ARRAY_FILTER_USE_KEY);
+    }
+
+    public function region(Request $request, Team $current_team): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::EditRestaurantConfiguration);
+        $data = $request->validate([
+            'country' => ['present', 'nullable', 'string', Rule::in(array_keys(Countries::getNames('en')))],
+            'currency' => ['present', 'nullable', 'string', Rule::in(array_keys($this->currencies()))],
+            'language' => ['required_with:country', 'nullable', 'string', 'in:en,es'],
+            'date_format' => ['required_with:country', 'nullable', 'string', 'in:DD/MM/YYYY,MM/DD/YYYY,YYYY-MM-DD'],
+            'clock' => ['required_with:country', 'nullable', 'string', 'in:12,24'],
+        ]);
+        if ($data['currency'] !== $current_team->currency && $current_team->hasCatalogPrices()) {
+            return back()->withErrors(['currency' => 'The currency cannot change while there are saved or published prices.']);
+        }
+        $current_team->forceFill($data)->save();
+
+        return $this->saved($current_team, 'Regional settings saved for all branches.');
     }
 
     public function store(Request $request, Team $current_team): RedirectResponse
@@ -75,7 +107,7 @@ class EstablishmentController extends Controller
         return $current['version'];
     }
 
-    /** @return array{branches: list<array<string, mixed>>, revision: string, version: int} */
+    /** @return array{branches: list<array<string, mixed>>, region: array<string, mixed>, revision: string, version: int} */
     private function configuration(Team $restaurant, DashboardManagement $management): array
     {
         $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id)->sole();
@@ -85,9 +117,10 @@ class EstablishmentController extends Controller
                 'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
             ])->all());
         $version = $headquarters->version;
-        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $version, $branches], JSON_THROW_ON_ERROR));
+        $region = $restaurant->only(['country', 'currency', 'language', 'date_format', 'clock']);
+        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $version, $branches], JSON_THROW_ON_ERROR));
 
-        return compact('branches', 'revision', 'version');
+        return compact('branches', 'region', 'revision', 'version');
     }
 
     private function saved(Team $restaurant, string $message): RedirectResponse

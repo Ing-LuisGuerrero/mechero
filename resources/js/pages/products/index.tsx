@@ -23,11 +23,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { show } from '@/routes/menu';
 import { create } from '@/routes/products';
+import type { Currency } from './price-field';
 import ProductFlyout from './product-flyout';
 import ProductStatus from './product-status';
 import type { CatalogProduct, Category } from './types';
 
 type Props = {
+    currency: Currency;
     products: CatalogProduct[];
     categories: Category[];
     branches: { name: string; slug: string }[];
@@ -39,7 +41,12 @@ const statuses: CatalogProduct['status'][] = [
     'Published',
 ];
 
-export default function Products({ products, categories, branches }: Props) {
+export default function Products({
+    products,
+    categories,
+    branches,
+    currency,
+}: Props) {
     const restaurant = usePage().props.currentTeam!.slug;
     const readOnly = usePage().props.dashboard!.readOnly;
     const [query, setQuery] = useState('');
@@ -411,13 +418,13 @@ export default function Products({ products, categories, branches }: Props) {
                                                 />
                                             </span>
                                         </td>
-                                        <td className="px-3 py-3 text-right tabular-nums sm:px-5">
+                                        <td className="px-3 py-3 text-right wrap-anywhere tabular-nums sm:px-5">
                                             {item.price === null ? (
                                                 <span className="text-muted-foreground">
                                                     Not set
                                                 </span>
                                             ) : (
-                                                `$${item.price}`
+                                                `${currency?.code} ${item.price}`
                                             )}
                                         </td>
                                         <td className="hidden px-5 py-3 md:table-cell">
@@ -484,6 +491,7 @@ export default function Products({ products, categories, branches }: Props) {
                     key={selected.key}
                     rememberKey={selected.key}
                     product={product}
+                    currency={currency}
                     categories={categories}
                     restaurant={restaurant}
                     onClose={() => setSelected(null)}

@@ -62,6 +62,7 @@ class EnsureDashboardAccess
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note', 'establishment.index' => false,
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
+                'establishment.region',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',

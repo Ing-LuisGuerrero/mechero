@@ -9,8 +9,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { index, publish, store, unpublish, update } from '@/routes/products';
 import { store as storeCategory } from '@/routes/products/categories';
+import PriceField, { type Currency } from './price-field';
 
 type Props = {
+    currency: Currency;
     status: 'Unpublished' | 'Published' | 'Unpublished changes' | null;
     draftRevision: string | null;
     product: {
@@ -24,6 +26,7 @@ type Props = {
 };
 
 export default function ProductForm({
+    currency,
     product,
     status,
     categories,
@@ -38,6 +41,7 @@ export default function ProductForm({
         description: product?.description ?? '',
         category_id: String(product?.category_id ?? ''),
         price: product?.price ?? '',
+        currency: currency?.code ?? null,
     });
     const category = useForm({ category: '' });
     const [adding, setAdding] = useState(false);
@@ -74,7 +78,11 @@ export default function ProductForm({
                 </h1>
                 <p>This restaurant is read-only.</p>
                 {product && <p>{product.description}</p>}
-                {product?.price && <p>${product.price}</p>}
+                {product?.price && (
+                    <p>
+                        {currency?.code} {product.price}
+                    </p>
+                )}
             </main>
         );
     }
@@ -199,20 +207,23 @@ export default function ProductForm({
                         <InputError message={category.errors.category} />
                     </div>
                 )}
-                <div className="grid gap-2">
-                    <Label htmlFor="price">Restaurant price ($)</Label>
-                    <Input
-                        id="price"
-                        readOnly={form.processing}
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Not set"
-                        value={form.data.price}
-                        onChange={(e) => change('price', e.target.value)}
-                    />
-                    <InputError message={form.errors.price} />
-                </div>
+                <PriceField
+                    label="Restaurant price"
+                    restaurant={restaurant}
+                    currency={currency}
+                    busy={form.processing}
+                    price={form.data.price}
+                    enteredCurrency={form.data.currency}
+                    error={form.errors.price}
+                    onChange={(price) => {
+                        form.setData({
+                            ...form.data,
+                            price,
+                            currency: currency?.code ?? null,
+                        });
+                        form.clearErrors('price');
+                    }}
+                />
                 <SaveButton
                     data-test="product-save-button"
                     processing={action === 'save'}

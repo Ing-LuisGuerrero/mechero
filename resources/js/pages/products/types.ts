@@ -5,6 +5,7 @@ export type ProductValues = {
     description: string;
     category_id: string;
     price: string;
+    currency: string | null;
 };
 
 export type CatalogProduct = {

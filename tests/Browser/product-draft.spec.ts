@@ -12,7 +12,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
     await page.getByRole('link', { name: 'Products', exact: true }).click();
     await page.getByRole('link', { name: 'New product' }).click();
     const name = page.getByLabel('Product name');
-    const price = page.getByLabel('Restaurant price ($)');
+    const price = page.getByLabel('Restaurant price (MXN)');
     const category = page.getByLabel('Category', { exact: true });
     const save = page.getByRole('button', { name: 'Save', exact: true });
     await name.fill('Taco al pastor');
@@ -28,7 +28,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
 
     const olderTab = await context.newPage();
     await olderTab.goto(page.url());
-    await expect(olderTab.getByLabel('Restaurant price ($)')).toHaveValue(
+    await expect(olderTab.getByLabel('Restaurant price (MXN)')).toHaveValue(
         '40.00',
     );
 
@@ -67,7 +67,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
     await expect(olderTab.getByRole('alert')).toContainText(
         'Review the latest values',
     );
-    await expect(olderTab.getByLabel('Restaurant price ($)')).toHaveValue(
+    await expect(olderTab.getByLabel('Restaurant price (MXN)')).toHaveValue(
         '45.00',
     );
     await publish.click();
@@ -109,7 +109,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
                 .getByLabel('Category', { exact: true })
                 .locator('option:checked'),
         ).toHaveText(category);
-        await page.getByLabel('Restaurant price ($)').fill(price);
+        await page.getByLabel('Restaurant price (MXN)').fill(price);
         await page.getByLabel('Description (optional)').fill(description);
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         await expect(
@@ -198,7 +198,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
 
     await page.getByRole('button', { name: 'Brief taco', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'Brief taco', exact: true });
-    const price = sheet.getByLabel('Saved price ($)');
+    const price = sheet.getByLabel('Saved price (MXN)');
     for (const viewport of [
         { width: 1280, height: 600 },
         { width: 320, height: 568 },
@@ -241,7 +241,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
     await expect(sheet).toBeVisible();
     await expect(price).toHaveValue('44.50');
     await sheet.getByRole('button', { name: 'Published · read only' }).click();
-    await expect(sheet.getByText('$40.00', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('MXN 40.00', { exact: true })).toBeVisible();
     await expect(
         sheet.getByRole('button', { name: 'Publish', exact: true }),
     ).toBeDisabled();
@@ -295,7 +295,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
         sheet.getByRole('button', { name: 'Save', exact: true }),
     ).toBeDisabled();
     await sheet.getByRole('button', { name: 'Published · read only' }).click();
-    await expect(sheet.getByText('$40.00', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('MXN 40.00', { exact: true })).toBeVisible();
     await sheet
         .getByRole('button', { name: 'Quick edit', exact: true })
         .click();
@@ -362,7 +362,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await sheet.getByRole('button', { name: 'Published · read only' }).click();
-    await expect(sheet.getByText('$47.25', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('MXN 47.25', { exact: true })).toBeVisible();
     await sheet
         .getByRole('button', { name: 'Quick edit', exact: true })
         .click();
@@ -372,9 +372,11 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
     await page.getByRole('menuitemradio', { name: /^Save & publish/ }).click();
     const other = await context.newPage();
     await other.goto(editorURL);
-    await other.getByLabel('Restaurant price ($)').fill('65');
+    await other.getByLabel('Restaurant price (MXN)').fill('65');
     await other.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(other.getByLabel('Restaurant price ($)')).toHaveValue('65.00');
+    await expect(other.getByLabel('Restaurant price (MXN)')).toHaveValue(
+        '65.00',
+    );
     await sheet
         .getByRole('button', { name: 'Save & publish', exact: true })
         .click();
@@ -396,9 +398,9 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
         .click();
     await expect(price).toHaveValue('65.00');
     await sheet.getByRole('button', { name: 'Published · read only' }).click();
-    await expect(sheet.getByText('$47.25', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('MXN 47.25', { exact: true })).toBeVisible();
     await sheet.getByRole('button', { name: 'Publish', exact: true }).click();
-    await expect(sheet.getByText('$65.00', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('MXN 65.00', { exact: true })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await sheet
         .getByRole('button', { name: 'Quick edit', exact: true })
@@ -409,7 +411,9 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
         .getByRole('button', { name: 'Save & open', exact: true })
         .click();
     await expect(page).toHaveURL(editorURL);
-    await expect(page.getByLabel('Restaurant price ($)')).toHaveValue('70.00');
+    await expect(page.getByLabel('Restaurant price (MXN)')).toHaveValue(
+        '70.00',
+    );
     await page.goto(catalogURL);
     await page.getByRole('button', { name: 'Brief taco', exact: true }).click();
     await price.fill('80');

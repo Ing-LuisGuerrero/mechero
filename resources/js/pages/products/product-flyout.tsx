@@ -30,14 +30,16 @@ import {
     SheetTitle,
 } from '@/components/ui/sheet';
 import { edit, publish, update } from '@/routes/products';
+import PriceField, { type Currency } from './price-field';
 import ProductStatus from './product-status';
 import type { CatalogProduct, Category, ProductValues } from './types';
 
-function values(product: CatalogProduct): ProductValues {
+function values(product: CatalogProduct, currency: Currency): ProductValues {
     return {
         name: product.name,
         category_id: String(product.category_id ?? ''),
         price: product.price ?? '',
+        currency: currency?.code ?? null,
         description: product.description ?? '',
     };
 }
@@ -45,6 +47,7 @@ function values(product: CatalogProduct): ProductValues {
 export default function ProductFlyout({
     rememberKey,
     product,
+    currency,
     categories,
     restaurant,
     onClose,
@@ -52,13 +55,14 @@ export default function ProductFlyout({
 }: {
     rememberKey: string;
     product: CatalogProduct;
+    currency: Currency;
     categories: Category[];
     restaurant: string;
     onClose: () => void;
     onCloseAutoFocus: (event: Event) => void;
 }) {
     const binding = usePage().props.dashboard!.binding;
-    const form = useForm(rememberKey, values(product));
+    const form = useForm(rememberKey, values(product, currency));
     const [baselineRevision, setBaselineRevision] = useRemember(
         product.draftRevision,
         `${rememberKey}:revision`,
@@ -86,7 +90,7 @@ export default function ProductFlyout({
             !publicationError &&
             product.draftRevision !== baselineRevision
         ) {
-            const saved = values(product);
+            const saved = values(product, currency);
             form.setData(saved);
             form.setDefaults(saved);
             setBaselineRevision(product.draftRevision);
@@ -97,7 +101,7 @@ export default function ProductFlyout({
                 );
             }
         }
-    }, [product, baselineRevision, busy, publicationError, form]);
+    }, [product, currency, baselineRevision, busy, publicationError, form]);
 
     useEffect(() => {
         if (!form.isDirty) return;
@@ -334,7 +338,10 @@ export default function ProductFlyout({
                                         variant="outline"
                                         className="h-auto min-h-11 whitespace-normal"
                                         onClick={() => {
-                                            const saved = values(product);
+                                            const saved = values(
+                                                product,
+                                                currency,
+                                            );
                                             form.setData(saved);
                                             form.setDefaults(saved);
                                             form.clearErrors();
@@ -429,37 +436,25 @@ export default function ProductFlyout({
                                                 }
                                             />
                                         </div>
-                                        <div className="grid content-start gap-2">
-                                            <Label htmlFor="brief-price">
-                                                Saved price ($)
-                                            </Label>
-                                            <Input
-                                                id="brief-price"
-                                                aria-invalid={Boolean(
-                                                    form.errors.price,
-                                                )}
-                                                aria-describedby="brief-price-error"
-                                                type="number"
-                                                inputMode="decimal"
-                                                min="0"
-                                                max="9999999999.99"
-                                                step="0.01"
-                                                placeholder="Not set"
-                                                value={form.data.price}
-                                                readOnly={busy}
-                                                onChange={(event) =>
-                                                    change(
-                                                        'price',
-                                                        event.target.value,
-                                                    )
-                                                }
-                                                className="min-h-11"
-                                            />
-                                            <InputError
-                                                id="brief-price-error"
-                                                message={form.errors.price}
-                                            />
-                                        </div>
+                                        <PriceField
+                                            label="Saved price"
+                                            restaurant={restaurant}
+                                            currency={currency}
+                                            busy={busy}
+                                            price={form.data.price}
+                                            enteredCurrency={form.data.currency}
+                                            error={form.errors.price}
+                                            onChange={(price) => {
+                                                form.setData({
+                                                    ...form.data,
+                                                    price,
+                                                    currency:
+                                                        currency?.code ?? null,
+                                                });
+                                                form.clearErrors('price');
+                                                setMessage('');
+                                            }}
+                                        />
                                     </div>
                                     <div className="grid gap-2">
                                         <Label htmlFor="brief-description">
@@ -522,7 +517,8 @@ export default function ProductFlyout({
                                                     'No description'}
                                             </p>
                                             <p className="text-3xl font-medium tabular-nums">
-                                                ${product.published.price}
+                                                {currency?.code}{' '}
+                                                {product.published.price}
                                             </p>
                                             <p className="border-t pt-4 text-xs text-muted-foreground">
                                                 This is what customers see on

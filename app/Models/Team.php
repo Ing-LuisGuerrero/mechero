@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Concerns\GeneratesUniqueTeamSlugs;
 use Database\Factories\TeamFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use LogicException;
+use Symfony\Component\Intl\Currencies;
 
 /**
  * @property int $id
@@ -22,6 +24,8 @@ use LogicException;
  * @property string $name
  * @property string $slug
  * @property bool $is_personal
+ * @property string|null $currency
+ * @property string|null $country
  * @property Carbon|null $withdrawn_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -31,6 +35,7 @@ use LogicException;
  * @property-read Collection<int, User> $members
  */
 #[Fillable(['owner_id', 'name', 'slug', 'is_personal', 'withdrawn_at'])]
+#[Hidden(['country', 'currency', 'language', 'clock', 'date_format'])]
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */
@@ -103,6 +108,17 @@ class Team extends Model
     public function products(): HasMany
     {
         return $this->hasMany(Product::class, 'restaurant_id');
+    }
+
+    public function hasCatalogPrices(): bool
+    {
+        return $this->products()->whereNotNull('currency')->exists();
+    }
+
+    /** @return array{code: string, digits: int}|null */
+    public function catalogCurrency(): ?array
+    {
+        return $this->currency === null ? null : ['code' => $this->currency, 'digits' => Currencies::getFractionDigits($this->currency)];
     }
 
     /** @return HasMany<Category, $this> */

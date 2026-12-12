@@ -1,5 +1,13 @@
 import { Head, useForm, usePage } from '@inertiajs/react';
-import { ArrowUpRight, Building2, MapPin, Pencil, Plus } from 'lucide-react';
+import {
+    ArrowUpRight,
+    Building2,
+    ChevronRight,
+    Globe2,
+    MapPin,
+    Pencil,
+    Plus,
+} from 'lucide-react';
 import { useState } from 'react';
 import InputError from '@/components/input-error';
 import PendingActionButton from '@/components/pending-action-button';
@@ -23,6 +31,7 @@ import {
     store,
 } from '@/routes/establishment';
 import { show } from '@/routes/menu';
+import RegionDialog, { type Region } from './establishment/region-dialog';
 
 type Branch = {
     name: string;
@@ -45,12 +54,21 @@ const states = {
 export default function Establishment({
     branches,
     revision,
+    region,
+    countries,
+    currencies,
+    currencyLocked,
 }: {
     branches: Branch[];
     revision: string;
+    region: Region;
+    countries: Record<string, string>;
+    currencies: Record<string, string>;
+    currencyLocked: boolean;
 }) {
     const { currentTeam, dashboard, errors } = usePage().props;
     const [edit, setEdit] = useState<Edit>();
+    const [profile, setProfile] = useState<'region'>();
     const restaurant = currentTeam!;
     const writable = !dashboard!.readOnly;
     const current = branches.find((branch) => branch.headquarters)!;
@@ -90,6 +108,42 @@ export default function Establishment({
                 >
                     {errors.revision}
                 </p>
+            )}
+            <section
+                aria-label="Restaurant settings"
+                className="divide-y overflow-hidden rounded-xl border bg-card"
+            >
+                <button
+                    type="button"
+                    className="flex w-full items-center gap-3 p-4 text-left hover:bg-muted/50 focus-visible:outline-offset-[-3px] sm:p-5"
+                    onClick={() => setProfile('region')}
+                >
+                    <Globe2 className="size-5 shrink-0 text-muted-foreground" />
+                    <span className="flex-1 space-y-1">
+                        <span className="block font-semibold">
+                            Regional settings
+                        </span>
+                        <span className="block text-sm text-muted-foreground">
+                            {region.country
+                                ? countries[region.country]
+                                : 'Country not set'}{' '}
+                            ·{' '}
+                            {region.currency ??
+                                'Confirm a currency to add prices'}
+                        </span>
+                    </span>
+                    <ChevronRight className="size-4 text-muted-foreground" />
+                </button>
+            </section>
+            {profile === 'region' && (
+                <RegionDialog
+                    settings={region}
+                    countries={countries}
+                    currencies={currencies}
+                    currencyLocked={currencyLocked}
+                    revision={revision}
+                    close={() => setProfile(undefined)}
+                />
             )}
             <section aria-label="Branches" className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">

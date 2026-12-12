@@ -15,6 +15,7 @@ class ProductController extends Controller
     public function index(Team $current_team): Response
     {
         return Inertia::render('products/index', [
+            'currency' => $current_team->catalogCurrency(),
             'products' => $current_team->products()->with('category:id,name')->orderBy('name')->get()
                 ->map(fn (Product $product) => [
                     'id' => $product->id,
@@ -45,6 +46,7 @@ class ProductController extends Controller
     private function form(Team $restaurant, ?Product $product): Response
     {
         return Inertia::render('products/form', [
+            'currency' => $restaurant->catalogCurrency(),
             'product' => $product,
             'status' => $product?->publicationStatus(),
             'draftRevision' => $product?->draftRevision(),

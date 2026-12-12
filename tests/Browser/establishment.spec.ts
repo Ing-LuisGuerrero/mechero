@@ -1,5 +1,51 @@
 import { expect, test } from '@playwright/test';
 
+test('an owner must re-enter a price when another tab changes the currency', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/casa-lima/establishment');
+    await page.getByLabel('Email address').fill('profile@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const region = page.getByRole('button', { name: /Regional settings/ });
+    await expect(region).toBeVisible();
+    const editor = await context.newPage();
+    await editor.goto('/casa-lima/products/new');
+    await expect(editor.getByLabel('Restaurant price')).toBeDisabled();
+    await region.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Country').selectOption('MX');
+    await expect(dialog.getByLabel('Default language')).toHaveValue('es');
+    await expect(dialog.getByLabel('Currency')).toHaveValue('');
+    await dialog.getByLabel('Currency').selectOption('MXN');
+    await dialog.getByLabel('Clock').selectOption('24');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(region).toContainText('Mexico · MXN');
+    await editor.reload();
+    await editor.getByLabel('Product name').fill('Soda');
+    await editor.getByLabel('Restaurant price (MXN)').fill('25');
+    await region.click();
+    await dialog.getByLabel('Currency').selectOption('KWD');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(region).toContainText('Mexico · KWD');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editor.getByText(/restaurant now uses KWD/)).toBeVisible();
+    const price = editor.getByLabel('Restaurant price (KWD)');
+    await expect(price).toHaveValue('');
+    await price.fill('1.125');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(
+        editor.getByRole('heading', { name: 'Edit product' }),
+    ).toBeVisible();
+    await expect(price).toHaveValue('1.125');
+    await page.reload();
+    await region.click();
+    await expect(dialog.getByLabel('Currency')).toBeDisabled();
+    await expect(dialog.getByLabel('Clock')).toHaveValue('24');
+});
+
 test('an owner creates pending branches and an older confirmation cannot replace the new headquarters', async ({
     page,
     context,
