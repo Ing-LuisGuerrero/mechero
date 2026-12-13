@@ -24,6 +24,27 @@ it('does not end personal access on the warning page or without explicit same-or
     $this->assertAuthenticatedAs($this->account);
 });
 
+it('keeps local HTTP terminal mode and pairing cookies separate from HTTPS', function () {
+    $this->app['env'] = 'local';
+    $this->withHeader('Origin', 'http://localhost');
+    $url = 'http://localhost/terminal';
+    $this->get($url)->assertOk();
+    $mode = $this->postJson("$url/enter", ['confirmed' => true])->assertNoContent()
+        ->assertCookieMissing(SelectBrowserMode::COOKIE)->getCookie('mechero_terminal_mode_local');
+    expect($mode->isSecure())->toBeFalse()->and($mode->isHttpOnly())->toBeTrue();
+    $this->withCookie('mechero_terminal_mode_local', $mode->getValue());
+    $this->get('http://localhost/dashboard')->assertRedirect($url);
+    $this->get($this->url)->assertInertia(fn ($page) => $page->where('active', false));
+    $this->withSession(['_token' => 'csrf']);
+    $pairing = $this->postJson("$url/pairing")->assertOk();
+    $code = $pairing->json('pairing.code');
+    $device = $pairing->assertCookieMissing('__Host-mechero_device_'.$code)->getCookie('mechero_device_local_'.$code);
+    expect($device->isSecure())->toBeFalse()->and($device->isHttpOnly())->toBeTrue();
+    $this->withCookie('mechero_device_local_'.$code, $device->getValue())->postJson("$url/pairing/cancel", compact('code'))
+        ->assertOk()->assertCookieExpired('mechero_device_local_'.$code);
+    $this->postJson("$url/leave", ['confirmed' => true])->assertNoContent()->assertCookieExpired('mechero_terminal_mode_local');
+});
+
 it('ends only this profile’s sessions and incomplete sign-ins even with different people in each area', function () {
     $other = [];
     foreach (['dashboard' => app(DashboardSessions::class), 'personal_service' => app(PersonalServiceSessions::class)] as $name => $area) {

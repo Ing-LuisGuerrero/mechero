@@ -4,6 +4,8 @@ The QR opens the Dashboard chooser. Its fragment contains only the same request 
 
 The target already holds a provisional random 256-bit proof **before** the final confirmation. Only the winning start sets that generation’s encrypted Secure, HttpOnly, host-only cookie. Its 31-day storage lifetime covers the five-minute handoff plus the 30-day authorization. Only the database decides validity. The one-way verifier on a pending request cannot authorize use.
 
+Terminal mode and pairing require HTTPS except in [local development](dashboard-sessions.md). Local HTTP uses separate encrypted HttpOnly cookies for browser mode and pairing. Switching from HTTP to HTTPS does not carry over the terminal authorization.
+
 - Lost start response or missing cookie: cancel and start again. Concurrent starts use one pending request without extending it. Cancelling or abandoning renewal leaves the existing verifier and deadline alone.
 - On the original screen, check approval and explicitly complete pairing. In Dashboard lock order, recheck the administrator’s session and grants, restaurant, branch, reviewed details, target, both deadlines, provisional proof and source generation. Promote the verifier, replace any previous generation and consume the request in a single transaction. No response must deliver a credential after commit.
 - Lost final response: reload. A successful commit is already usable; a retry cannot create another terminal or extend time. If uncommitted, review again or cancel. A distinct cookie name per generation keeps a delayed response from overwriting a renewal. Unused cookies are cleared on the next pairing check.

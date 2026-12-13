@@ -11,20 +11,24 @@ use Symfony\Component\HttpFoundation\Cookie;
 
 final class TerminalCookies
 {
-    private const string PREFIX = '__Host-mechero_device_';
-
     public function __construct(private DatabaseClock $clock) {}
+
+    private function prefix(Request $request): string
+    {
+        return $request->isSecure() ? '__Host-mechero_device_' : 'mechero_device_local_';
+    }
 
     public function proof(Request $request, string $generation): string
     {
-        $proof = $request->cookie(self::PREFIX.$generation);
+        $proof = $request->cookie($this->prefix($request).$generation);
 
         return is_string($proof) ? $proof : '';
     }
 
-    public function stage(JsonResponse $response, string $generation, #[SensitiveParameter] string $proof): void
+    public function stage(Request $request, JsonResponse $response, string $generation, #[SensitiveParameter] string $proof): void
     {
-        $response->withCookie(Cookie::create(self::PREFIX.$generation, $proof, expire: now()->addDays(31), secure: true, httpOnly: true, sameSite: 'lax'));
+        $response->withCookie(Cookie::create($this->prefix($request).$generation, $proof, expire: now()->addDays(31),
+            secure: $request->isSecure(), httpOnly: true, sameSite: 'lax'));
     }
 
     public function current(Request $request): ?ServiceTerminal
@@ -40,9 +44,10 @@ final class TerminalCookies
 
     public function discardUnused(Request $request, JsonResponse $response, ?string $current, ?string $pending): void
     {
+        $prefix = $this->prefix($request);
         foreach ($request->cookies->keys() as $name) {
-            if (str_starts_with($name, self::PREFIX) && ! in_array($name, [self::PREFIX.$current, self::PREFIX.$pending], true)) {
-                $response->withCookie(Cookie::create($name, '', expire: 1, secure: true, httpOnly: true, sameSite: 'lax'));
+            if (str_starts_with($name, $prefix) && ! in_array($name, [$prefix.$current, $prefix.$pending], true)) {
+                $response->withCookie(Cookie::create($name, '', expire: 1, secure: $request->isSecure(), httpOnly: true, sameSite: 'lax'));
             }
         }
     }

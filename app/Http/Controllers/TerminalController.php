@@ -21,7 +21,7 @@ class TerminalController extends Controller
 
     public function pair(Request $request, Team $current_team, int $branch, TerminalPairing $pairing): JsonResponse
     {
-        abort_unless($request->isSecure(), 400);
+        abort_unless($request->isSecure() || app()->isLocal(), 400);
         $data = $request->validate(['code' => 'required|string|size:12|alpha_num:ascii', 'name' => 'required|string|max:80']);
         $confirmation = $request->routeIs('terminals.confirm') ? $request->validate([
             'revision' => 'required|string|size:64', 'identifier' => 'required|string|digits:6',

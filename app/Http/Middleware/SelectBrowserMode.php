@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Responses\AreaRequestError;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -11,13 +12,18 @@ final class SelectBrowserMode
 {
     public const string COOKIE = '__Host-mechero_terminal_mode';
 
+    public static function cookieName(Request $request): string
+    {
+        return app()->isLocal() && ! $request->isSecure() ? 'mechero_terminal_mode_local' : self::COOKIE;
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
-        $mode = $request->cookie(self::COOKIE);
+        $mode = $request->cookie(self::cookieName($request));
         $active = is_string($mode) && preg_match('/\A[a-f0-9]{64}\z/', $mode);
         if ($request->routeIs('terminal.*')) {
-            if (! $request->isSecure()) {
-                return response('Terminal mode requires HTTPS.', 400, ['Cache-Control' => 'no-store, private']);
+            if (! $request->isSecure() && ! app()->isLocal()) {
+                return AreaRequestError::HttpsRequired->toResponse($request);
             }
             if ($active) {
                 $request->attributes->set('terminalBrowser', hash('sha256', $mode));

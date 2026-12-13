@@ -54,7 +54,7 @@ abstract class PersonalAreaCookies
 
     public function allowsTransport(Request $request): bool
     {
-        return $request->isSecure() || (app()->environment(['local', 'testing'])
-            && config('auth.guards.'.static::AREA.'.allow_insecure_cookies') === true);
+        return $request->isSecure() || app()->isLocal()
+            || (app()->environment('testing') && config('auth.guards.'.static::AREA.'.allow_insecure_cookies') === true);
     }
 }

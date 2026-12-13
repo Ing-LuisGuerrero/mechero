@@ -53,7 +53,7 @@ final class TerminalModeController extends Controller
         $device = $cookies->current($request);
         $response = response()->json(['pairing' => $pending, 'device' => $device ? ['name' => $device->name, 'id' => $device->id, 'expires' => $device->expiresAt()] : null]);
         if ($stage) {
-            $cookies->stage($response, $stage['code'], $stage['proof']);
+            $cookies->stage($request, $response, $stage['code'], $stage['proof']);
         }
         $cookies->discardUnused($request, $response, $device?->generation, $pending['code'] ?? null);
 
@@ -91,7 +91,7 @@ final class TerminalModeController extends Controller
             $request->session()->invalidate();
         });
 
-        return $response->withCookie(Cookie::create(SelectBrowserMode::COOKIE, $enter ? bin2hex(random_bytes(32)) : '',
-            expire: $enter ? now()->addDays(400) : 1, secure: true, httpOnly: true, sameSite: 'lax'));
+        return $response->withCookie(Cookie::create(SelectBrowserMode::cookieName($request), $enter ? bin2hex(random_bytes(32)) : '',
+            expire: $enter ? now()->addDays(400) : 1, secure: $request->isSecure(), httpOnly: true, sameSite: 'lax'));
     }
 }

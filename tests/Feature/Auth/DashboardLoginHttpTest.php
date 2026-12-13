@@ -113,6 +113,41 @@ it('renders the independent sign-in page without account identity or restaurant 
     $this->assertDatabaseCount('dashboard_login_attempts', 0);
 });
 
+it('offers the same page over HTTPS for a blocked browser visit or Inertia navigation to :dataset', function (string $path) {
+    $this->app['env'] = 'production';
+    $this->actingAs($this->employee);
+    $this->get('http://localhost'.$path)->assertBadRequest()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertInertia(fn (AssertableInertia $page) => $page->component('auth/request-blocked')
+            ->where('secureUrl', 'https://localhost'.$path)->missing('auth')->missing('dashboard')->missing('currentTeam'));
+
+    $this->withSession(['inertia.flash_data' => ['notice' => 'Private feedback']])
+        ->get('http://localhost'.$path, ['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest'])
+        ->assertBadRequest()->assertHeader('X-Inertia', 'true')->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonPath('component', 'auth/request-blocked')->assertJsonPath('props.secureUrl', 'https://localhost'.$path)
+        ->assertJsonMissingPath('props.auth')->assertJsonMissingPath('props.currentTeam')->assertJsonMissingPath('flash');
+})->with([
+    'Dashboard sign-in' => '/dashboard-login?restaurant=casa',
+    'a restaurant before resolving it' => '/casa/employees',
+    'personal Service' => '/service',
+    'a shared terminal' => '/terminal',
+]);
+
+it('shows an Inertia error without replaying a blocked Dashboard form when :dataset', function (string $scheme, array $headers, int $status) {
+    $this->post("$scheme://localhost/casa/employees/invitations", ['email' => 'private@example.test'], ['X-Inertia' => 'true'] + $headers)
+        ->assertStatus($status)->assertHeader('X-Inertia', 'true')->assertJsonPath('component', 'auth/request-blocked')
+        ->assertJsonPath('props.secureUrl', $status === 400 ? 'https://localhost' : null)
+        ->assertDontSee('private@example.test')->assertSessionMissing('_old_input');
+})->with([
+    'the connection is insecure' => ['http', ['Origin' => 'http://localhost'], 400],
+    'the origin differs' => ['https', ['Origin' => 'https://other.test'], 403],
+    'the page token expired' => ['https', ['X-CSRF-TOKEN' => 'wrong'], 419],
+]);
+
+it('keeps HTTPS denials as JSON for sign-in endpoints and explicit JSON clients', function () {
+    $this->get('http://localhost/dashboard-auth')->assertBadRequest()->assertJsonStructure(['message'])->assertHeaderMissing('X-Inertia');
+    $this->getJson('http://localhost/service')->assertBadRequest()->assertJsonStructure(['message'])->assertHeaderMissing('X-Inertia');
+});
+
 it('cancels matching primary proof without ending existing area or account authentication', function () {
     $old = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
     $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
@@ -252,7 +287,7 @@ it('requires both a same-origin request and a valid Laravel CSRF token before cr
     'wrong token despite same-origin fetch metadata' => [['X-CSRF-TOKEN' => 'wrong'], 419],
 ]);
 
-it('denies insecure transport before authentication writes unless local HTTP is explicitly enabled', function (string $environment, bool $enabled, int $status) {
+it('allows Dashboard sign-in over HTTP only in local development or an opted-in test', function (string $environment, bool $enabled, int $status) {
     $this->app['env'] = $environment;
     config(['auth.guards.dashboard.allow_insecure_cookies' => $enabled]);
     $response = $this->withHeaders(['Origin' => 'http://localhost'])->postJson('http://localhost/dashboard-auth/password', [
@@ -262,7 +297,7 @@ it('denies insecure transport before authentication writes unless local HTTP is 
     if ($status === 200) {
         $response->assertCookie('mechero_dashboard_pending_local')->assertCookieMissing('__Host-mechero_dashboard_pending');
     }
-})->with([['testing', false, 400], ['local', true, 200], ['production', true, 400]]);
+})->with([['testing', false, 400], ['testing', true, 200], ['local', false, 200], ['staging', true, 400], ['production', true, 400]]);
 
 it('does not complete a pending attempt with another purpose, a tampered cookie, or body bearer input', function (string $failure) {
     $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');

@@ -163,8 +163,8 @@ it('refuses Dashboard issuance and authentication over HTTP by default', functio
         ->get('http://localhost/_guard/identity', ['Accept' => 'application/json'])->assertUnauthorized();
 });
 
-it('allows a separately named HTTP cookie only with explicit local opt-in', function () {
-    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+it('isolates local HTTP cookies from secure Dashboard sessions without extra configuration', function () {
+    $this->app['env'] = 'local';
     $localName = 'mechero_dashboard_local';
     $response = $this->get('http://localhost/_guard/cookie')->assertNoContent()->assertCookieMissing($this->cookieName);
     $cookie = $response->getCookie($localName, decrypt: false);
@@ -175,9 +175,11 @@ it('allows a separately named HTTP cookie only with explicit local opt-in', func
 
     Auth::forgetGuards();
     $this->get('https://localhost/_guard/identity', ['Accept' => 'application/json'])->assertUnauthorized();
+    $secure = $this->get('https://localhost/_guard/cookie')->assertCookieMissing($localName)->getCookie($this->cookieName);
+    expect($secure->isSecure())->toBeTrue();
 });
 
-it('refuses insecure cookies in production even when local opt-in is misconfigured', function () {
+it('refuses insecure cookies in production even when the test option is enabled', function () {
     config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
     $this->app->instance('env', 'production');
 

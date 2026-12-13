@@ -33,6 +33,23 @@ it('requires a separate Service sign-in even when the account and Dashboard are 
     $this->postJson('https://localhost/service-auth/password', [], ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
 });
 
+it('signs into personal Service over local HTTP while still checking the origin and page token', function () {
+    $this->app['env'] = 'local';
+    $this->withHeader('Origin', 'http://localhost');
+    $this->get('http://localhost/service-login')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-login'));
+    $password = 'http://localhost/service-auth/password';
+    $input = ['email' => $this->employee->email, 'password' => 'password'];
+    $this->postJson($password, $input, ['Origin' => 'http://other.test'])->assertForbidden();
+    $this->postJson($password, $input, ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
+    $pending = $this->postJson($password, $input)->assertOk();
+    $this->withCookie('mechero_personal_service_pending_local', $pending->getCookie('mechero_personal_service_pending_local')->getValue());
+    $complete = $this->postJson('http://localhost/service-auth/complete', ['attempt_id' => $pending->json('attempt_id')])
+        ->assertNoContent()->assertCookieExpired('mechero_personal_service_pending_local')->assertCookieMissing('__Host-mechero_personal_service');
+    $this->withCookie('mechero_personal_service_local', $complete->getCookie('mechero_personal_service_local')->getValue());
+    $this->get('http://localhost/service')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-branches'));
+    $this->get('https://localhost/service')->assertRedirect('/service-login');
+});
+
 it('preserves only explicit area destinations in each sign-in page without sharing a return URL', function () {
     $url = "/service/{$this->restaurant->slug}/branches/{$this->branch->id}";
     $signIn = $this->get('https://localhost'.$url)->assertRedirectToRoute('service-sign-in', ['restaurant' => $this->restaurant->slug, 'branch' => $this->branch->id]);
