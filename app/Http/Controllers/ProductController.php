@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\SaveProductRequest;
 use App\Models\Product;
 use App\Models\Team;
+use App\Services\EstablishmentChanges;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -101,9 +102,9 @@ class ProductController extends Controller
         return $missing === [] ? $response : $response->withErrors($missing);
     }
 
-    public function unpublish(Team $current_team, Product $product): RedirectResponse
+    public function unpublish(Team $current_team, Product $product, EstablishmentChanges $changes): RedirectResponse
     {
-        $product->unpublish();
+        $changes->unpublish($current_team, $product);
 
         return to_route('products.edit', [$current_team, $product]);
     }

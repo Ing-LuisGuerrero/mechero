@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\ActivationRequirement;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
 use App\Models\Team;
@@ -26,7 +27,7 @@ class DeliverEmployeeNotices extends Command
 {
     protected $signature = 'employees:deliver';
 
-    protected $description = 'Send due employee emails without replaying access changes';
+    protected $description = 'Send due employee and branch readiness emails without replaying changes';
 
     public function handle(DatabaseClock $clock, EmployeeInvitations $invitations, EffectivePermissions $permissions): int
     {
@@ -41,6 +42,8 @@ class DeliverEmployeeNotices extends Command
                 ->selectRaw("id, created_at, deliver_at, attempts, event, membership_id as target_id, 'service_pin_notices' as source"))
             ->unionAll(DB::table('departure_owner_notices')->where('deliver_at', '<=', $now)
                 ->selectRaw("id, created_at, deliver_at, attempts, 'departed' as event, change_id as target_id, 'departure_owner_notices' as source"))
+            ->unionAll(DB::table('branch_readiness_notices')->where('deliver_at', '<=', $now)
+                ->selectRaw("id, created_at, deliver_at, attempts, requirement as event, branch_id as target_id, 'branch_readiness_notices' as source"))
             ->orderBy('deliver_at')->orderBy('id')->limit(100)->get();
         if ($due->isEmpty()) {
             return self::SUCCESS;
@@ -71,6 +74,7 @@ class DeliverEmployeeNotices extends Command
                 ? DB::transaction(fn () => match ($notice->source) {
                     'employment_changes', 'service_pin_notices' => $this->employmentMessage($notice->target_id, $notice->event),
                     'departure_owner_notices' => $this->departureOwnerMessage($notice->target_id, $permissions),
+                    'branch_readiness_notices' => $this->readinessMessage($notice->id, $permissions),
                     'reactivation_notices' => $this->reactivationMessage($notice->target_id, $notice->event, $permissions, $clock),
                     'employee_invitation_notices' => $this->messageFor($notice->target_id, $notice->event, $invitations, $permissions),
                     default => throw new \LogicException('Unknown employee notice source.'),
@@ -194,6 +198,31 @@ class DeliverEmployeeNotices extends Command
 
         return ['to' => $owner->email, 'subject' => 'Mechero employee departure',
             'body' => "Employee #{$departure->membership_id} left {$restaurant->name}."];
+    }
+
+    /** @return array{to: string, subject: string, body: string}|null */
+    private function readinessMessage(int $id, EffectivePermissions $permissions): ?array
+    {
+        $notice = DB::table('branch_readiness_notices')->where('id', $id)->first();
+        if (! $notice) {
+            return null;
+        }
+        $restaurant = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->whereKey($notice->restaurant_id)->sharedLock()->first();
+        if (! $restaurant) {
+            return null;
+        }
+        $branch = $restaurant->branches()->whereNull('permanently_closed_at')->whereKey($notice->branch_id)->first();
+        $owner = $restaurant->owner()->first();
+        if (! $branch || ! $owner?->hasVerifiedEmail() || ! $permissions->activeEmployment($restaurant, $owner)) {
+            return null;
+        }
+
+        $requirement = ActivationRequirement::from($notice->requirement)->label();
+
+        return ['to' => $owner->email, 'subject' => 'Mechero branch readiness changed',
+            'body' => "Restaurant: {$restaurant->name}\nBranch: {$branch->name} /{$branch->slug}\n"
+                ."This branch stopped meeting an activation requirement: $requirement.\n\n"
+                .'Sign in to Dashboard to check the current requirements in Establishment.'."\n".route('establishment.index', $restaurant)];
     }
 
     /** @return array{to: string, subject: string, body: string}|null */

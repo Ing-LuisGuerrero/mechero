@@ -9,6 +9,7 @@ use App\Models\Team;
 use App\Rules\PermanentSlug;
 use App\Services\BranchActivation;
 use App\Services\DashboardManagement;
+use App\Services\EstablishmentChanges;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ use Symfony\Component\Intl\Currencies;
 
 class EstablishmentController extends Controller
 {
-    public function __construct(private readonly BranchActivation $activation) {}
+    public function __construct(private readonly BranchActivation $activation, private readonly EstablishmentChanges $changes) {}
 
     public function index(Request $request, Team $current_team): Response
     {
@@ -58,7 +59,7 @@ class EstablishmentController extends Controller
         if ($data['currency'] !== $current_team->currency && $current_team->hasCatalogPrices()) {
             return back()->withErrors(['currency' => 'The currency cannot change while there are saved or published prices.']);
         }
-        $current_team->forceFill($data)->save();
+        $this->changes->saveRegion($current_team, $data);
 
         return $this->saved($current_team, 'Regional settings saved for all branches.');
     }
@@ -103,10 +104,10 @@ class EstablishmentController extends Controller
             'longitude' => ['present_with:latitude', 'required_with:latitude', 'nullable', 'numeric', 'between:-180,180'],
             'time_zone' => ['present', 'nullable', 'string', Rule::in(DateTimeZone::listIdentifiers())],
         ]);
-        $branch->time_zone = $data['time_zone'];
-        unset($data['time_zone']);
-        $branch->location = array_replace($branch->location ?? [], $data);
-        $branch->save();
+        $this->changes->saveBranchProfile($current_team, $branch, [
+            'time_zone' => $data['time_zone'],
+            'location' => array_replace($branch->location ?? [], array_diff_key($data, ['time_zone' => true])),
+        ]);
 
         return $this->saved($current_team, 'Branch details saved.');
     }
@@ -126,8 +127,7 @@ class EstablishmentController extends Controller
         ], [
             'hours.*.periods.*.end.different' => 'Choose different times or select Open 24 hours.',
         ]);
-        $branch->weekly_hours = $data['hours'];
-        $branch->save();
+        $this->changes->saveBranchProfile($current_team, $branch, ['weekly_hours' => $data['hours']]);
 
         return $this->saved($current_team, 'Weekly hours saved. Branch status is unchanged.');
     }
@@ -208,7 +208,13 @@ class EstablishmentController extends Controller
         $this->checkReview($request, $current_team, ManagementAction::EditRestaurantConfiguration);
         $current_team->update($request->validate(['name' => ['required', 'string', 'max:255']]));
 
-        return $this->saved($current_team, 'Restaurant name saved. Branches using this name now match it.');
+        if ($current_team->wasChanged('name')) {
+            $slugs = $request->attributes->get('dashboardManagement')->branchesFor(ManagementAction::ViewBranchConfigurationAndReadiness)
+                ->where('uses_restaurant_name', true)->orderBy('slug')->pluck('slug')->all();
+            Inertia::flash('renamedBranches', $slugs);
+        }
+
+        return $this->saved($current_team, 'Restaurant name saved.');
     }
 
     public function renameBranch(Request $request, Team $current_team, Branch $branch): RedirectResponse

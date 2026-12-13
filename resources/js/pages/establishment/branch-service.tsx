@@ -1,5 +1,11 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
-import { Armchair, CircleCheck, ShoppingBag, Utensils } from 'lucide-react';
+import {
+    Armchair,
+    CircleAlert,
+    CircleCheck,
+    ShoppingBag,
+    Utensils,
+} from 'lucide-react';
 import { useState } from 'react';
 import PendingActionButton from '@/components/pending-action-button';
 import { Button } from '@/components/ui/button';
@@ -11,6 +17,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 import { activate, modes } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
 import ProfileDialog, { useProfileSubmission } from './profile-dialog';
@@ -49,6 +56,7 @@ export default function BranchService({
         (table) => table.appliedAt && table.active,
     ).length;
     const suspended = branch.state === 'suspended';
+    const live = branch.state === 'active';
     const { blockers } = branch;
 
     return (
@@ -94,16 +102,28 @@ export default function BranchService({
             </div>
             {!dashboard!.readOnly &&
                 blockers.some(
-                    (item) => item !== 'profile' && item !== 'modes',
+                    (item) => live || (item !== 'profile' && item !== 'modes'),
                 ) && (
-                    <div className="space-y-1 rounded-lg bg-muted/60 px-4 py-3">
-                        <p className="font-medium">
-                            {branch.state === 'active'
+                    <div
+                        role="status"
+                        className={cn(
+                            'space-y-1 rounded-lg px-4 py-3',
+                            live
+                                ? 'bg-amber-50 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100'
+                                : 'bg-muted/60',
+                        )}
+                    >
+                        <p className="flex items-center gap-2 font-medium">
+                            {live && <CircleAlert className="size-4" />}
+                            {live
                                 ? 'Needs attention'
                                 : suspended
                                   ? 'Before reactivation'
                                   : 'Before activation'}
                         </p>
+                        {live && blockers.includes('profile') && (
+                            <p>Complete the missing profile details above.</p>
+                        )}
                         {blockers.includes('table') && (
                             <p>
                                 Apply at least one active table in this branch
@@ -112,6 +132,7 @@ export default function BranchService({
                         )}
                         {blockers.includes('menu') && (
                             <p>
+                                {live && 'The public menu is empty. '}
                                 Publish a priced item in{' '}
                                 <Link
                                     className="font-medium underline underline-offset-2"
@@ -124,6 +145,12 @@ export default function BranchService({
                         )}
                         {blockers.includes('staff') && (
                             <p>This branch needs an active administrator.</p>
+                        )}
+                        {live && (
+                            <p>
+                                This branch stays active. Resolve these issues
+                                before any future reactivation.
+                            </p>
                         )}
                     </div>
                 )}

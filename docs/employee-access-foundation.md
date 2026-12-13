@@ -38,6 +38,14 @@ New branches start pending, including the first headquarters. In Dashboard → E
 
 The current basic catalog publishes the same priced items at every active branch. A published price of zero counts. Takeaway needs no table. Table service, alone or alongside takeaway, requires an active table explicitly applied at this branch. Saving a table draft has no effect on readiness. First activation starts the resource period. Reactivation preserves it and applies no pending changes.
 
+## Active branches keep Service access when a requirement goes missing
+
+Dashboard → Establishment identifies missing requirements and explains how to restore them. Unpublishing the last priced item leaves the public menu at its existing address with its categories and an empty-menu message. Neither that change nor an incomplete profile suspends a branch or ends an employee session. A later reactivation still requires a complete review.
+
+`EstablishmentChanges` records one notice per active branch when its published menu becomes empty or its complete profile becomes incomplete. The Dashboard restaurant lock covers both the write and the notice. Missing several fields still means one incomplete profile. A read, another edit while the same requirement is missing, or a repair schedules nothing. A later loss starts a new event. Renaming the restaurant lists the branches that inherited the new name in the owner’s result, without email.
+
+`employees:deliver` resolves the current verified owner with active employment on each attempt. The message identifies the branch and the requirement that was lost. Its link opens Establishment under normal Dashboard authentication and authorization. The queue stores no recipient address, profile values or employee details. Delivery and cleanup use the same retry and expiry rules as employee email below.
+
 ## Employees can prepare a PIN before their branch becomes active
 
 `EffectivePermissions::hasServiceAccessForPinPreparation` takes an explicit restaurant and user. Under the existing restaurant-first shared lock, it requires current active employment, a non-personal/non-deleted restaurant that has not withdrawn, and effective Access Service covering at least one existing branch that is not permanently closed. It reuses the grant evaluator, including the owner's finite explicit Service permission; administrative-staffing status alone is insufficient. Named scopes remain fixed, separate roles compose additively, and all-branches grants require an actual qualifying branch rather than a hypothetical future one. No Dashboard permission or delegation list is required.

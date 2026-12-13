@@ -142,12 +142,15 @@ it('propagates a restaurant rename only to branches following it and restores th
     $east = $this->restaurant->branches()->where('slug', 'east')->sole();
     $url = "$this->url/branches/east";
     $review = ($this->review)();
-    $this->patch($this->url, $review + ['name' => 'La Casa', 'slug' => 'changed'])->assertSessionHasNoErrors();
+    $this->patch($this->url, $review + ['name' => 'La Casa', 'slug' => 'changed'])->assertSessionHasNoErrors()
+        ->assertInertiaFlash('renamedBranches', ['centro']);
     $this->patch($url, $review + ['name' => null])->assertSessionHasErrors('revision');
     expect($this->first->fresh()->name)->toBe('La Casa')->and($east->fresh()->name)->toBe('East');
     $this->patch($url, ($this->review)() + ['name' => null])->assertSessionHasNoErrors();
     expect($east->fresh()->name)->toBe('La Casa');
-    $this->patch($this->url, ($this->review)() + ['name' => 'Bistro'])->assertSessionHasNoErrors();
+    $this->patch($this->url, ($this->review)() + ['name' => 'Bistro'])->assertSessionHasNoErrors()
+        ->assertInertiaFlash('renamedBranches', ['centro', 'east']);
+    $this->assertDatabaseEmpty('branch_readiness_notices');
     expect($east->fresh()->name)->toBe('Bistro');
     $this->patch($url, ($this->review)() + ['name' => 'Express', 'slug' => 'ignored', 'is_active' => true])->assertSessionHasNoErrors();
     $this->get('/parrilla/menu/east')->assertOk()->assertSee('Bistro')->assertSee('Express')->assertSee('not available yet');

@@ -35,6 +35,7 @@ class PruneEmployeeData extends Command
             ->orWhere('authorized_at', '<=', $now->subDays(60)->format('Y-m-d H:i:s.u'))->delete();
         DB::table('service_pin_notices')->where('created_at', '<=', $cutoff)->delete();
         DB::table('departure_owner_notices')->where('created_at', '<=', $cutoff)->delete();
+        DB::table('branch_readiness_notices')->where('created_at', '<=', $cutoff)->delete();
         DB::table('employment_changes')->where('created_at', '<=', $cutoff)
             ->where(fn ($q) => $q->whereNotNull('deliver_at')->orWhere('attempts', '>', 0))
             ->update(['deliver_at' => null, 'attempts' => 0]);

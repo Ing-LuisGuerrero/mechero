@@ -532,6 +532,7 @@ it('still counts the active owner when the last other administrator role is remo
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
     expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_readiness_notices');
     $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]);
     expect($this->permissions->hasAdministrativeEmployee($this->restaurant))->toBeFalse()
         ->and($this->north->fresh()->is_active)->toBeTruthy()

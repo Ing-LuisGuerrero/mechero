@@ -86,6 +86,35 @@ test('a mixed branch stays pending until the owner applies a table and confirms 
     await stale.reload();
     await expect(stale.getByText('Water')).toBeVisible();
     await expect(stale.getByText('MXN 0.00')).toBeVisible();
+
+    await page.goto('/casa-nopal/products');
+    await page.getByRole('button', { name: 'Water', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Full product editor' }).click();
+    const unpublish = page.getByRole('button', {
+        name: 'Unpublish',
+        exact: true,
+    });
+    const publish = page.getByRole('button', { name: 'Publish', exact: true });
+    await unpublish.click();
+    await expect(publish).toBeEnabled();
+    await stale.reload();
+    await expect(
+        stale.getByText('No products are available right now.'),
+    ).toBeVisible();
+    await stale.goto('/casa-nopal/establishment');
+    const warning = stale
+        .getByRole('status')
+        .filter({ hasText: 'Needs attention' });
+    await expect(warning).toContainText('The public menu is empty');
+    await expect(warning).toContainText('This branch stays active');
+    await expect(
+        warning.getByRole('link', { name: 'Products' }),
+    ).toHaveAttribute('href', '/casa-nopal/products');
+    await publish.click();
+    await expect(unpublish).toBeEnabled();
+    await stale.reload();
+    await expect(stale.getByText('Active', { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
     await stale.close();
 });
 
@@ -321,4 +350,21 @@ test('an owner creates pending branches and an older confirmation cannot replace
     await expect(stale.getByRole('dialog')).toHaveCount(0);
     await expect(stale.locator('main li').first()).toContainText('Plaza');
     await stale.close();
+
+    await page.getByRole('button', { name: 'Rename restaurant' }).click();
+    await dialog.getByLabel('Restaurant name').fill('La Casa');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(
+        page.getByText(
+            'Updated the name for /centro, /west. Menu links are unchanged.',
+        ),
+    ).toBeVisible();
+    await expect(
+        branches.getByRole('heading', { name: 'Plaza' }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+        branches.getByRole('heading', { name: 'La Casa' }),
+    ).toHaveCount(2);
+    await expect(page.getByText(/Updated the name/)).toHaveCount(0);
 });

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\ActivationRequirement;
 use App\Enums\BranchState;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
@@ -27,19 +28,19 @@ final readonly class BranchActivation
             $missing = $branch->missingProfileFields($restaurant);
             $blockers = [];
             if ($missing) {
-                $blockers[] = 'profile';
+                $blockers[] = ActivationRequirement::Profile->value;
             }
             if (! $staffed) {
-                $blockers[] = 'staff';
+                $blockers[] = ActivationRequirement::Staff->value;
             }
             if ($menuRevision === null) {
-                $blockers[] = 'menu';
+                $blockers[] = ActivationRequirement::Menu->value;
             }
             if (! $branch->table_service && ! $branch->takeaway) {
-                $blockers[] = 'modes';
+                $blockers[] = ActivationRequirement::Modes->value;
             }
             if ($branch->table_service && ! $branch->tables->contains(fn (DiningTable $table) => $table->applied_at !== null && $table->is_active)) {
-                $blockers[] = 'table';
+                $blockers[] = ActivationRequirement::Table->value;
             }
             $activationRevision = null;
             if (! $blockers && $restaurant->withdrawn_at === null && ($branch->isInInitialSetup() || $branch->state() === BranchState::Suspended)) {

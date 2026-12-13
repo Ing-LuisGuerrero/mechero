@@ -4,9 +4,17 @@ use App\Actions\Teams\CreateTeam;
 use App\Enums\BranchState;
 use App\Enums\EmploymentStatus;
 use App\Models\Branch;
+use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\BranchActivation;
 use App\Services\EffectivePermissions;
+use App\Services\ServicePinStore;
+use App\Services\TerminalSessions;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+use Symfony\Component\Mailer\Exception\TransportException;
 
 beforeEach(function () {
     $this->owner = User::factory()->create();
@@ -20,6 +28,7 @@ beforeEach(function () {
         'category_id' => $this->restaurant->categories()->create(['name' => 'Drinks'])->id]);
     $this->product->publish($this->product->draftRevision());
     $this->product->refresh();
+    $this->item = '/parrilla/products/'.$this->product->id;
     $this->index = '/parrilla/establishment';
     $this->url = "$this->index/branches/centro";
     $this->dashboardAs($this->owner, $this->restaurant)->from($this->index);
@@ -98,7 +107,7 @@ it('rejects the old activation review when :dataset', function (string $change, 
         'profile' => $this->branch->forceFill(['time_zone' => null])->save(),
         'mode' => $this->branch->selectServiceModes(true, true),
         'table' => $table->fresh()->forceFill(['is_active' => false])->save(),
-        'menu' => $this->product->unpublish(),
+        'menu' => $this->delete("$this->item/publication")->assertSessionHasNoErrors(),
         'price' => $this->product->saveAndPublish(['price' => '12'], $this->product->draftRevision()),
     };
     $this->post("$this->url/activate", $review)->assertSessionHasErrors('revision');
@@ -113,9 +122,10 @@ it('rejects the old activation review when :dataset', function (string $change, 
 it('preserves a pending profile edit when the published menu changes in another tab', function () {
     $this->branch->selectServiceModes(false, true);
     $settings = ($this->review)();
-    $this->product->unpublish();
+    $this->delete("$this->item/publication")->assertSessionHasNoErrors();
     $this->put("$this->url/location", $settings + ['time_zone' => 'America/Monterrey', 'city' => 'San Pedro'])->assertSessionHasNoErrors();
     expect(($this->readiness)()['blockers'])->toBe(['menu'])->and($this->branch->fresh()->location['city'])->toBe('San Pedro');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
 });
 
 it('does not use another restaurant’s menu or an offer missing its published price', function () {
@@ -156,4 +166,150 @@ it('rechecks suspended branches without applying pending tables or starting anot
     $this->branch->refresh();
     expect($this->branch->state())->toBe(BranchState::Active)->and($this->branch->suspended_at)->toBeNull()
         ->and($this->branch->resource_period_started_at->equalTo($period))->toBeTrue()->and($draft->fresh()->applied_at)->toBeNull();
+});
+
+describe('after activation', function () {
+    beforeEach(function () {
+        $this->branch->selectServiceModes(false, true);
+        $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+        $this->withdraw = fn () => $this->delete("$this->item/publication")->assertRedirect($this->item)->assertSessionHasNoErrors();
+    });
+
+    it('emails the owner once per loss of the last priced item and clears the warning silently on recovery', function () {
+        $tea = $this->restaurant->products()->create(['name' => 'Tea', 'price' => '12', 'currency' => 'MXN', 'category_id' => $this->product->category_id]);
+        $tea->publish($tea->draftRevision());
+        $this->delete("/parrilla/products/$tea->id/publication")->assertSessionHasNoErrors();
+        $this->assertDatabaseEmpty('branch_readiness_notices');
+        $this->get('/parrilla/menu/centro')->assertSee('Water')->assertSee('MXN 0.00');
+
+        ($this->withdraw)();
+        $this->get('/parrilla/menu/centro')->assertSee('Branch: centro')->assertSee('Drinks')->assertSee('No products are available')->assertDontSee('Water');
+        expect(($this->readiness)())->toMatchArray(['state' => 'active', 'blockers' => ['menu']]);
+        ($this->withdraw)();
+        $this->put("$this->url/location", ($this->review)() + ['city' => 'San Pedro', 'time_zone' => 'America/Monterrey'])->assertSessionHasNoErrors();
+        expect(($this->readiness)()['blockers'])->toBe(['menu']);
+        $this->assertDatabaseCount('branch_readiness_notices', 1);
+        $messages = Mail::mailer()->getSymfonyTransport()->messages();
+        expect($messages)->toBeEmpty();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $email = $messages->sole()->getOriginalMessage();
+        expect($email->getTo())->toHaveCount(1)->and($email->getTo()[0]->getAddress())->toBe($this->owner->email)
+            ->and($email->getTextBody())->toContain('Restaurant: Parrilla', 'Branch: Parrilla /centro', 'Published menu', route('establishment.index', $this->restaurant))
+            ->not->toContain($this->owner->name, 'Stall 12', 'San Pedro', 'PIN', 'token=');
+
+        $this->post("$this->item/publish", ['reviewed_draft' => $this->product->draftRevision()])->assertSessionHasNoErrors();
+        expect(($this->readiness)())->toMatchArray(['state' => 'active', 'blockers' => []]);
+        $this->artisan('employees:deliver')->assertSuccessful();
+        expect($messages)->toHaveCount(1);
+        ($this->withdraw)();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        expect($messages)->toHaveCount(2);
+    });
+
+    it('counts only offers with a valid published price when the owner withdraws an item', function () {
+        $tea = $this->restaurant->products()->create(['name' => 'Tea', 'price' => '12', 'currency' => 'MXN', 'category_id' => $this->product->category_id]);
+        $invalid = ['name' => 'Tea', 'category' => 'Drinks', 'price' => '12.345'];
+        $tea->forceFill(['published' => $invalid])->save();
+        $this->delete("/parrilla/products/$tea->id/publication")->assertSessionHasNoErrors();
+        $this->assertDatabaseEmpty('branch_readiness_notices');
+
+        $tea->refresh()->forceFill(['published' => $invalid])->save();
+        ($this->withdraw)();
+        $this->get('/parrilla/menu/centro')->assertSee('No products are available')->assertDontSee('Tea');
+        expect(($this->readiness)()['blockers'])->toBe(['menu']);
+        $this->assertDatabaseCount('branch_readiness_notices', 1);
+    });
+
+    it('notifies only for active branches of the restaurant that lost its published menu', function () {
+        $this->restaurant->createPendingBranch('east')->update(['is_active' => true]);
+        $this->restaurant->createPendingBranch('west')->forceFill(['suspended_at' => now()])->save();
+        $this->restaurant->createPendingBranch('old')->forceFill(['is_active' => true, 'permanently_closed_at' => now()])->save();
+        $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+        $other->branches()->update(['is_active' => true]);
+        ($this->withdraw)();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $messages = Mail::mailer()->getSymfonyTransport()->messages();
+        expect($messages)->toHaveCount(2);
+        $bodies = $messages->map(fn ($mail) => $mail->getOriginalMessage()->getTextBody())->implode("\n");
+        expect($bodies)->toContain('Parrilla /centro', 'Parrilla /east')->not->toContain('/old', '/west', 'Other');
+    });
+
+    it('warns once per incomplete profile even when several details go missing and checks every affected branch', function () {
+        $other = $this->restaurant->createPendingBranch('east');
+        $other->forceFill($this->profile + ['is_active' => true, 'takeaway' => true])->save();
+        $this->put("$this->url/location", ($this->review)() + ['city' => null, 'time_zone' => null])->assertSessionHasNoErrors();
+        expect(($this->readiness)())->toMatchArray(['blockers' => ['profile'], 'missing' => ['city', 'time zone']]);
+        $closed = array_fill_keys(Branch::WEEKDAYS, ['mode' => 'closed', 'periods' => []]);
+        $this->put("$this->url/hours", ($this->review)() + ['hours' => $closed])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('branch_readiness_notices', 1);
+        $this->put("$this->index/region", ($this->review)() + ['country' => null, 'currency' => 'MXN'])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('branch_readiness_notices', 2);
+        $this->assertDatabaseHas('branch_readiness_notices', ['branch_id' => $other->id, 'requirement' => 'profile']);
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $messages = Mail::mailer()->getSymfonyTransport()->messages();
+        expect($messages)->toHaveCount(2);
+        foreach ($messages as $message) {
+            expect($message->getOriginalMessage()->getTextBody())->toContain('Complete branch profile')->not->toContain('Monterrey', 'Stall 12');
+        }
+    });
+
+    it('treats a week without an open day as a profile loss and never suspends the branch', function () {
+        $closed = array_fill_keys(Branch::WEEKDAYS, ['mode' => 'closed', 'periods' => []]);
+        $this->put("$this->url/hours", ($this->review)() + ['hours' => $closed])->assertSessionHasNoErrors();
+        expect(($this->readiness)())->toMatchArray(['state' => 'active', 'missing' => ['at least one open day']]);
+        $this->put("$this->url/hours", ($this->review)() + ['hours' => $this->profile['weekly_hours']])->assertSessionHasNoErrors();
+        expect(($this->readiness)())->toMatchArray(['state' => 'active', 'blockers' => []]);
+        $this->assertDatabaseCount('branch_readiness_notices', 1);
+    });
+
+    it('leaves the menu empty and the terminal session unchanged when delivery fails and retries only to the new owner', function () {
+        config(['auth.service_pin_keys' => base64_encode(random_bytes(32))]);
+        $device = ServiceTerminal::forceCreate(['name' => 'Counter', 'branch_id' => $this->branch->id,
+            'authorized_at' => now(), 'credential_hash' => hash('sha256', 'proof')]);
+        app(ServicePinStore::class)->replace($this->restaurant->memberships()->sole(), '047293');
+        $sessions = app(TerminalSessions::class);
+        $selection = $sessions->screen($this->restaurant, 'proof')['names'][0]['selection'];
+        expect($sessions->unlock($this->restaurant, 'proof', $selection, '047293'))->toBeTrue();
+        $before = DB::table('terminal_employee_sessions')->sole();
+        ($this->withdraw)();
+        $calls = 0;
+        Event::listen(MessageSending::class, function () use (&$calls) {
+            if (++$calls === 1) {
+                throw new TransportException('Private provider diagnostic');
+            }
+        });
+        $this->artisan('employees:deliver')->doesntExpectOutputToContain('Private provider diagnostic')->assertFailed();
+        $this->artisan('employees:deliver')->assertSuccessful();
+        expect($calls)->toBe(1)->and(($this->readiness)()['blockers'])->toBe(['menu'])
+            ->and($sessions->screen($this->restaurant, 'proof')['actor']['name'])->toBe($this->owner->name)
+            ->and(DB::table('terminal_employee_sessions')->sole())->toEqual($before)
+            ->and($device->fresh()->expiresAt()->equalTo($device->expiresAt()))->toBeTrue();
+
+        $newOwner = User::factory()->create();
+        $this->restaurant->memberships()->create(['user_id' => $newOwner->id]);
+        $this->restaurant->update(['owner_id' => $newOwner->id]);
+        DB::table('branch_readiness_notices')->update(['deliver_at' => now()->subSecond()]);
+        $this->artisan('employees:deliver')->assertSuccessful();
+        $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
+        expect($email->getTo()[0]->getAddress())->toBe($newOwner->email);
+        $this->get($this->index)->assertForbidden();
+        $this->dashboardAs($newOwner, $this->restaurant)->get($this->index)->assertOk();
+    });
+
+    it('withholds the notice when :dataset', function (string $reason) {
+        ($this->withdraw)();
+        match ($reason) {
+            'the owner is unverified' => $this->owner->forceFill(['email_verified_at' => null])->save(),
+            'the owner is inactive' => $this->restaurant->memberships()->update(['status' => 'inactive']),
+            'the restaurant has withdrawn' => $this->restaurant->update(['withdrawn_at' => now()]),
+            'the branch has closed' => $this->branch->forceFill(['permanently_closed_at' => now()])->save(),
+            'the notice has expired' => DB::table('branch_readiness_notices')->update(['created_at' => now()->subDays(31)]),
+        };
+        $this->artisan('employees:deliver')->assertSuccessful();
+        expect(Mail::mailer()->getSymfonyTransport()->messages())->toBeEmpty();
+        $this->assertDatabaseHas('branch_readiness_notices', ['deliver_at' => null]);
+        $this->artisan('employees:prune')->assertSuccessful();
+        $this->assertDatabaseCount('branch_readiness_notices', $reason === 'the notice has expired' ? 0 : 1);
+    })->with(['the owner is unverified', 'the owner is inactive', 'the restaurant has withdrawn', 'the branch has closed', 'the notice has expired']);
 });

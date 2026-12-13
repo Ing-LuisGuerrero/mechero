@@ -124,18 +124,35 @@ class Team extends Model
     public function publishedMenu(): array
     {
         $menu = array_fill_keys($this->categories()->orderBy('name')->pluck('name')->all(), []);
-        if ($this->currency === null) {
-            return $menu;
-        }
-        $products = $this->products()->where('currency', $this->currency)->whereNotNull('published')
-            ->orderBy('id')->pluck('published')->sortBy('name');
-        foreach ($products as $offer) {
-            if (isset($menu[$offer['category']], $offer['price']) && Product::validPrice($offer['price'], $this->currency)) {
-                $menu[$offer['category']][] = $offer;
-            }
+        foreach ($this->publishedOffers($menu)->sortBy('name') as $offer) {
+            $menu[$offer['category']][] = $offer;
         }
 
         return $menu;
+    }
+
+    public function isOnlyPublishedOffer(Product $product): bool
+    {
+        $categories = array_fill_keys($this->categories()->pluck('name')->all(), []);
+        $offers = $this->publishedOffers($categories);
+
+        return $offers->count() === 1 && $offers->has($product->id);
+    }
+
+    /**
+     * @param  array<string, array<mixed>>  $categories
+     * @return \Illuminate\Support\Collection<int, array{name: string, category: string, price: string, description?: string|null}>
+     */
+    private function publishedOffers(array $categories): \Illuminate\Support\Collection
+    {
+        $currency = $this->currency;
+        if ($currency === null) {
+            return collect();
+        }
+
+        return $this->products()->where('currency', $currency)->whereNotNull('published')->orderBy('id')
+            ->pluck('published', 'id')->filter(fn ($offer) => isset($categories[$offer['category']], $offer['price'])
+                && Product::validPrice($offer['price'], $currency));
     }
 
     /** @return array{code: string, digits: int}|null */
@@ -156,6 +173,12 @@ class Team extends Model
         return $this->hasMany(Branch::class, 'restaurant_id');
     }
 
+    /** @return HasMany<Branch, $this> */
+    public function activeBranches(): HasMany
+    {
+        return $this->branches()->where('is_active', true)->whereNull('permanently_closed_at');
+    }
+
     /** @return array<int, string> */
     public function branchLabels(): array
     {
@@ -168,7 +191,7 @@ class Team extends Model
         if ($this->withdrawn_at !== null) {
             return [];
         }
-        $branches = $this->branches()->where('is_active', true)->whereNull('permanently_closed_at')->orderBy('name')->orderBy('slug')->get();
+        $branches = $this->activeBranches()->orderBy('name')->orderBy('slug')->get();
         $labels = Branch::labels($branches);
 
         return array_values($branches->map(fn (Branch $branch) => ['name' => $labels[$branch->id], 'slug' => $branch->slug])->all());

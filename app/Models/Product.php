@@ -124,10 +124,4 @@ class Product extends Model
 
         return [];
     }
-
-    public function unpublish(): void
-    {
-        $this->published = null;
-        $this->save();
-    }
 }

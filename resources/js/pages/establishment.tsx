@@ -3,6 +3,7 @@ import {
     ArrowUpRight,
     Building2,
     ChevronRight,
+    CircleCheck,
     Clock3,
     Contact,
     Globe2,
@@ -82,7 +83,9 @@ export default function Establishment({
     countryZones: string[];
     weekdays: string[];
 }) {
-    const { currentTeam, dashboard, errors } = usePage().props;
+    const { props, flash } = usePage();
+    const { currentTeam, dashboard, errors } = props;
+    const renamedBranches = flash.renamedBranches as string[] | undefined;
     const [edit, setEdit] = useState<Edit>();
     const [profile, setProfile] = useState<
         'region' | 'business' | { action: 'location' | 'hours'; branch: Branch }
@@ -126,6 +129,20 @@ export default function Establishment({
                 >
                     {errors.revision}
                 </p>
+            )}
+            {renamedBranches && (
+                <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
+                >
+                    <CircleCheck className="mt-0.5 size-4 shrink-0" />
+                    <p className="wrap-anywhere">
+                        {renamedBranches.length
+                            ? `Updated the name for ${renamedBranches.map((slug) => `/${slug}`).join(', ')}.`
+                            : 'All branches kept their custom names.'}{' '}
+                        Menu links are unchanged.
+                    </p>
+                </div>
             )}
             <section
                 aria-label="Restaurant settings"
