@@ -33,7 +33,9 @@ User::factory()->create(['email' => 'founder@example.test']);
 
 $launch = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'launch@example.test']), 'Casa Nopal', 'casa-nopal', 'centro');
 $dining = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'tables@example.test']), 'Casa Olivo', 'casa-olivo', 'centro');
-foreach ([$launch, $dining] as $restaurant) {
+$kitchen = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'areas@example.test']), 'Casa Pino', 'casa-pino', 'centro');
+$kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
+foreach ([$launch, $dining, $kitchen] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],

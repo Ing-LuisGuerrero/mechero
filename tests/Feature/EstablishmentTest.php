@@ -233,6 +233,7 @@ it('refuses to configure or designate a closed or foreign branch', function (str
     $this->put("$this->url/branches/$slug/modes", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/tables/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/tables/apply", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/work-areas/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/activate", $review + ['confirmed' => true])->assertStatus($status);
     $this->patch("$this->url/branches/$slug", $review + ['name' => 'Changed'])->assertStatus($status);
     $this->assertDatabaseMissing('branches', ['name' => 'Changed']);
@@ -242,6 +243,8 @@ it('refuses to configure or designate a closed or foreign branch', function (str
 it('blocks all establishment writes after :dataset', function (string $loss) {
     $east = $this->restaurant->createPendingBranch('east');
     $table = $east->tables()->create(['name' => 'Window']);
+    $area = $east->workAreas()->make();
+    $area->saveDraft($east, 'Kitchen', true);
     $review = ($this->review)();
     if ($loss === 'withdrawal') {
         $this->restaurant->update(['withdrawn_at' => now()]);
@@ -270,7 +273,11 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->put("$this->url/branches/east/tables/$table->id/availability", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
     $this->delete("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
-    $this->post("$this->url/branches/east/tables/cutoff", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/work-areas/draft", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/work-areas/$area->id/apply", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/work-areas/$area->id/queue", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/work-areas/$area->id/queue", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/resource-cutoff", $review)->assertForbidden();
     $this->post("$this->url/branches/east/activate", $review + ['confirmed' => true])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();

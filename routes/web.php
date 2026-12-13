@@ -92,7 +92,11 @@ Route::prefix('{current_team}')
             Route::put('branches/{branch:slug}/tables/{table}/availability', 'tableAvailability')->name('tableAvailability');
             Route::post('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('queueTable');
             Route::delete('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('unqueueTable');
-            Route::post('branches/{branch:slug}/tables/cutoff', 'tableCutoff')->name('tableCutoff');
+            Route::post('branches/{branch:slug}/work-areas/draft', 'workAreaDraft')->name('workAreaDraft');
+            Route::post('branches/{branch:slug}/work-areas/{workArea}/apply', 'applyWorkArea')->name('applyWorkArea');
+            Route::post('branches/{branch:slug}/work-areas/{workArea}/queue', 'workAreaQueue')->name('queueWorkArea');
+            Route::delete('branches/{branch:slug}/work-areas/{workArea}/queue', 'workAreaQueue')->name('unqueueWorkArea');
+            Route::post('branches/{branch:slug}/resource-cutoff', 'resourceCutoff')->name('resourceCutoff');
             Route::post('branches/{branch:slug}/activate', 'activate')->name('activate');
             Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');
             Route::patch('branches/{branch:slug}', 'renameBranch')->name('renameBranch');

@@ -45,7 +45,7 @@ final readonly class BranchActivation
             if (! $blockers && $restaurant->withdrawn_at === null && ($branch->isInInitialSetup() || $branch->state() === BranchState::Suspended)) {
                 $activationRevision = hash('sha256', json_encode([
                     $restaurant->only(['id', 'name', 'slug', 'country', 'currency']), $menuRevision,
-                    $branch->getAttributes(), $branch->tables,
+                    $branch->getAttributes(), $branch->tables, $branch->workAreas,
                 ], JSON_THROW_ON_ERROR));
             }
             $reviews[$branch->id] = compact('missing', 'blockers', 'activationRevision');
@@ -56,7 +56,7 @@ final readonly class BranchActivation
 
     public function confirm(Team $restaurant, Branch $branch, DashboardManagement $management, string $revision): bool
     {
-        $current = $restaurant->branches()->with('tables')->lockForUpdate()->findOrFail($branch->id);
+        $current = $restaurant->branches()->with(['tables', 'workAreas'])->lockForUpdate()->findOrFail($branch->id);
         $action = $current->state() === BranchState::Suspended ? ManagementAction::ReactivateBranches : ManagementAction::ActivateBranches;
         $management->require($action, $current);
         if ($this->reviews($restaurant, [$current])[$current->id]['activationRevision'] !== $revision) {

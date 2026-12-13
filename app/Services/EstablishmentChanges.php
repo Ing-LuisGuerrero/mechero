@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Enums\ActivationRequirement;
 use App\Enums\BranchState;
+use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
 use App\Models\Product;
 use App\Models\Team;
+use App\Models\WorkArea;
 use Illuminate\Support\Facades\DB;
 
 /** DashboardSessions holds the restaurant write lock across the change and its notices. */
@@ -54,32 +56,48 @@ final readonly class EstablishmentChanges
         }
     }
 
-    public function applyTableCutoff(Team $restaurant, Branch $branch, string $revision): bool
+    public function applyResourceCutoff(Team $restaurant, Branch $branch, DashboardManagement $management, string $revision): bool
     {
-        $current = $restaurant->branches()->with('tables')->findOrFail($branch->id);
+        $current = $restaurant->branches()->with(['tables', 'workAreas'])->findOrFail($branch->id);
+        $management->require(ManagementAction::ViewBranchResources, $current);
+        $tables = $current->tables->whereNotNull('queued_active');
+        $areas = $current->workAreas->whereNotNull('queued');
+        if ($tables->isNotEmpty()) {
+            $management->require(ManagementAction::ConfigureTables, $current);
+        }
+        if ($areas->isNotEmpty()) {
+            $management->require(ManagementAction::ConfigureWorkAreas, $current);
+        }
         if ($restaurant->withdrawn_at || $current->cutoffRevision() !== $revision) {
             return false;
         }
-        $queued = $current->tables->filter(fn (DiningTable $table) => $table->queued_active !== null);
-        if ($queued->contains(fn (DiningTable $table) => $table->queued_active === $table->is_active || $table->draft_active !== null)) {
+        if ($tables->contains(fn (DiningTable $table) => $table->queued_active === $table->is_active || $table->draft_active !== null)
+            || $areas->contains(fn (WorkArea $area) => ! $area->hasValidQueuedChange())) {
             return false;
         }
 
         $hadTable = $current->hasActiveTable();
         $now = $this->clock->now()->startOfSecond();
-        $previous = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'is_active', 'applied_at']))->values();
+        $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'is_active', 'applied_at']))->values();
+        $previousAreas = $current->workAreas->whereNotNull('applied_at')->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at']))->values();
         DB::table('branch_resource_periods')->insert([
             'branch_id' => $current->id, 'started_at' => $current->resource_period_started_at,
-            'ended_at' => $now, 'tables' => $previous->toJson(),
+            'ended_at' => $now, 'tables' => $previousTables->toJson(), 'work_areas' => $previousAreas->toJson(),
         ]);
-        foreach ($queued as $table) {
+        foreach ($tables as $table) {
             $table->is_active = $table->queued_active;
             $table->applied_at = $now;
             $table->queued_active = null;
             $table->save();
         }
+        foreach ($areas as $area) {
+            $area->effective = $area->queued;
+            $area->applied_at = $now;
+            $area->queued = null;
+            $area->save();
+        }
         $current->resource_period_started_at = $now;
-        $current->table_queue_version++;
+        $current->resource_queue_version++;
         $current->save();
         if ($current->state() === BranchState::Active && $current->table_service && $hadTable && ! $current->hasActiveTable()) {
             $this->notifyOwner($restaurant, [$current], ActivationRequirement::Table);

@@ -38,11 +38,13 @@ New branches start pending, including the first headquarters. In Dashboard → E
 
 The current basic catalog publishes the same priced items at every active branch. A published price of zero counts. Takeaway needs no table. Table service, alone or alongside takeaway, requires an active table explicitly applied at this branch. Saving a table draft has no effect on readiness. First activation starts the resource period. Reactivation preserves it and applies no pending changes.
 
-## Only the owner can apply queued table changes
+## The owner reviews tables and work areas together
 
 Before first activation, the owner can review and apply a new table immediately. After activation, Dashboard → Establishment → Tables separates current availability from drafts and queued changes. The owner saves a draft, reviews the difference and queues it. Removing a queued change returns it to drafts for editing. Neither step changes the current tables. New tables and changes between active and inactive follow the same rule, including during suspension.
 
-**Apply next-period changes** ends the resource period for that branch. The owner reviews every queued change together. Under the Dashboard restaurant lock, `EstablishmentChanges` checks the review, records the prior effective tables, applies the whole queue and starts the next period. A changed queue requires fresh review, even if someone removed and requeued identical values. Later drafts stay out of the confirmation. Hours, login and elapsed time never trigger it. The cutoff does not affect Service sessions, permissions or any other branch.
+Dashboard → Establishment → Work areas uses the same timing for creating, renaming, activating and deactivating a preparation station. Work areas are optional for activation. Each branch keeps its own settings. For example, if Kitchen is active and the owner queues a rename to Hot kitchen, saving a newer Cold kitchen draft leaves both earlier values intact. The owner can review and replace the queued change, remove it while keeping the newer draft, or apply Hot kitchen and leave Cold kitchen in drafts. This setup does not assign products or route orders.
+
+**Apply next-period changes** ends the resource period for that branch. Both dialogs show the same complete queue. Under the Dashboard restaurant lock, `EstablishmentChanges` checks the review and each required management action, records the prior effective tables and work areas, applies the whole queue and starts the next period. A changed queue requires fresh review, even if someone removed and requeued identical values. Later drafts stay out of the confirmation. Hours, login and elapsed time never trigger it. The cutoff does not affect Service sessions, permissions or any other branch.
 
 ## Active branches keep Service access when a requirement goes missing
 

@@ -37,6 +37,36 @@ beforeEach(function () {
     $this->confirm = fn () => ['revision' => ($this->readiness)()['activationRevision'], 'confirmed' => true];
 });
 
+it('applies only confirmed work areas before activation and keeps inactive areas and drafts optional', function () {
+    $this->branch->forceFill(['takeaway' => true])->save();
+    $areas = "$this->url/work-areas";
+    $draft = ['name' => 'Bar', 'active' => true];
+    $this->post("$areas/draft", ($this->review)() + ['name' => '  ', 'active' => 'yes'])->assertSessionHasErrors(['name', 'active']);
+    $this->post("$areas/draft", ($this->review)() + $draft)->assertSessionHasNoErrors();
+    $bar = ($this->readiness)()['workAreas'][0];
+    expect($bar)->toMatchArray(['draft' => $draft, 'effective' => null, 'queued' => null]);
+    $url = "$areas/{$bar['id']}";
+    $this->post("$url/apply", ['revision' => $bar['revision']])->assertSessionHasErrors('confirmed');
+    $this->post("$url/queue", ['revision' => $bar['revision'], 'confirmed' => true])->assertForbidden();
+    $inactive = ['name' => 'Bar', 'active' => false];
+    $this->post("$areas/draft", ($this->review)() + $inactive + ['work_area' => $bar['id']])->assertSessionHasNoErrors();
+    $this->post("$url/apply", ['revision' => $bar['revision'], 'confirmed' => true])->assertSessionHasErrors('revision');
+    $latest = ($this->readiness)()['workAreas'][0];
+    expect($latest['effective'])->toBeNull();
+    $this->post("$url/apply", ['revision' => $latest['revision'], 'confirmed' => true])->assertSessionHasNoErrors();
+    expect(($this->readiness)()['workAreas'][0])->toMatchArray(['effective' => $inactive, 'draft' => null, 'queued' => null]);
+    $this->post("$areas/draft", ($this->review)() + ['name' => 'Kitchen', 'active' => true])->assertSessionHasNoErrors();
+    $before = ($this->readiness)();
+    expect($before['blockers'])->toBe([])->and($before['periodStartedAt'])->toBeNull();
+    $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    $after = ($this->readiness)();
+    expect($after['state'])->toBe('active')->and($after['workAreas'][0]['effective'])->toBe($inactive)
+        ->and($after['workAreas'][1])->toMatchArray(['effective' => null, 'queued' => null, 'draft' => ['name' => 'Kitchen', 'active' => true]]);
+    $kitchen = $after['workAreas'][1];
+    $this->post("$areas/{$kitchen['id']}/apply", ['revision' => $kitchen['revision'], 'confirmed' => true])->assertForbidden();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
 it('requires an explicit mode even with applied tables and never infers one from branch creation', function () {
     $this->branch->tables()->create(['name' => '1'])->forceFill(['is_active' => true, 'applied_at' => now()])->save();
     expect(($this->readiness)())->toMatchArray(['tableService' => false, 'takeaway' => false, 'blockers' => ['modes'], 'activationRevision' => null]);

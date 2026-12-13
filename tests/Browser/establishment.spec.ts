@@ -190,6 +190,119 @@ test('an owner must review the whole queue again when another tab changes the ne
     ).toBeVisible();
 });
 
+test('the owner reviews tables and work areas together and can keep a separate draft for the next cutoff', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/casa-pino/establishment');
+    await page.getByLabel('Email address').fill('areas@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    const areas = page.getByRole('button', { name: 'Work areas for centro' });
+    const name = dialog.getByLabel('Work area name');
+    await areas.click();
+    await expect(dialog).toContainText('No work areas yet');
+    await click('Add work area');
+    await name.fill('Kitchen');
+    await expect(dialog).toContainText('apply this draft now after review');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/centro/work-areas/draft',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await click('Save draft');
+    try {
+        await expect(name).not.toBeEditable();
+        await expect(dialog.getByLabel('Inactive')).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+    } finally {
+        release();
+    }
+    await expect(dialog).toContainText('Draft → Kitchen · Active');
+    await expect(dialog.getByRole('status')).toHaveText(
+        'Work area draft saved.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Done' })).toBeInViewport();
+    await click('Review');
+    await click('Apply now');
+    await expect(dialog).toContainText(/Active · Applied .*America\/Monterrey/);
+    await click('Done');
+    await page.getByRole('button', { name: 'Review activation' }).click();
+    await click('Activate branch');
+    await expect(page.getByText('Active', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Tables for centro' }).click();
+    await click('Add table');
+    await dialog.getByLabel('Table name or number').fill('Terrace');
+    await click('Save draft');
+    await click('Review');
+    await click('Queue change');
+    await expect(dialog).toContainText('Queued → Active');
+    await click('Done');
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Tables for centro' }).click();
+    await stale.getByRole('button', { name: 'Review cutoff (1)' }).click();
+    await areas.click();
+    await click('Edit');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await name.fill('Cold kitchen');
+    await dialog.getByLabel('Inactive').check();
+    await click('Save draft');
+    await click('Review');
+    await expect(dialog).toContainText('Kitchen · Active');
+    await expect(dialog).toContainText('Cold kitchen · Inactive');
+    await click('Queue change');
+    await expect(dialog).toContainText('Queued → Cold kitchen · Inactive');
+    await expect(dialog).toContainText('1 table · 1 work area');
+    await stale
+        .getByRole('button', { name: 'Apply next-period changes' })
+        .click();
+    await expect(stale.getByRole('alert')).toContainText('Nothing was applied');
+    await stale.close();
+    await click('Edit');
+    await name.fill('Bakery');
+    await click('Save draft');
+    await click('Review');
+    await expect(dialog).toContainText('Replace the queued change?');
+    await click('Cancel');
+    await click('Review cutoff (2)');
+    await expect(dialog).toContainText('Terrace');
+    await expect(dialog).toContainText(
+        'Kitchen · Active → Cold kitchen · Inactive',
+    );
+    await expect(dialog).not.toContainText('Bakery');
+    expect(
+        await dialog.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+        ),
+    ).toBe(true);
+    await click('Apply next-period changes');
+    await expect(dialog).toContainText(
+        /Inactive · Applied .*America\/Monterrey/,
+    );
+    await expect(dialog).toContainText('Draft → Bakery · Inactive');
+    await expect(dialog.getByRole('status')).toContainText(
+        'All queued changes applied.',
+    );
+    await click('Done');
+    await expect(
+        page.getByText('1 active table', { exact: true }),
+    ).toBeVisible();
+});
+
 test('an owner must re-enter a price when another tab changes the currency', async ({
     page,
     context,

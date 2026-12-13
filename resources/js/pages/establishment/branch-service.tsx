@@ -1,6 +1,7 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
 import {
     Armchair,
+    ChefHat,
     CircleAlert,
     CircleCheck,
     ShoppingBag,
@@ -21,7 +22,9 @@ import { cn } from '@/lib/utils';
 import { activate, modes } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
 import ProfileDialog, { useProfileSubmission } from './profile-dialog';
+import type { WorkArea } from './resource-dialog';
 import TablesDialog, { type DiningTable } from './tables-dialog';
+import WorkAreasDialog from './work-areas-dialog';
 
 export type ServiceSetup = {
     name: string;
@@ -33,6 +36,7 @@ export type ServiceSetup = {
     periodStartedAt: string | null;
     cutoffRevision: string | null;
     tables: DiningTable[];
+    workAreas: WorkArea[];
     blockers: string[];
     activationRevision: string | null;
 };
@@ -45,11 +49,17 @@ export default function BranchService({
     revision: string;
 }) {
     const { currentTeam, dashboard } = usePage().props;
-    const [dialog, setDialog] = useState<'modes' | 'tables' | 'activate'>();
+    const [dialog, setDialog] = useState<
+        'modes' | 'tables' | 'areas' | 'activate'
+    >();
     const close = () => setDialog(undefined);
     const editable = branch.initialSetup && !dashboard!.readOnly;
-    const canEditTables =
+    const canEditResources =
         editable || (!!branch.periodStartedAt && !dashboard!.readOnly);
+    const activeAreas = branch.workAreas.filter(
+        (area) => area.effective?.active,
+    ).length;
+    const queuedAreas = branch.workAreas.filter((area) => area.queued).length;
     const queued = branch.tables.filter(
         (table) => table.queuedActive !== null,
     ).length;
@@ -85,6 +95,15 @@ export default function BranchService({
                             {queued > 0 && ` · ${queued} queued`}
                         </p>
                     )}
+                    {branch.workAreas.length > 0 && (
+                        <p className="mt-1 text-muted-foreground">
+                            {activeAreas} active work{' '}
+                            {activeAreas === 1 ? 'area' : 'areas'}
+                            {branch.workAreas.some((area) => area.draft) &&
+                                ' · Unapplied drafts'}
+                            {queuedAreas > 0 && ` · ${queuedAreas} queued`}
+                        </p>
+                    )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {editable && (
@@ -97,7 +116,7 @@ export default function BranchService({
                             <Utensils /> Service modes
                         </Button>
                     )}
-                    {(canEditTables || branch.tables.length > 0) && (
+                    {(canEditResources || branch.tables.length > 0) && (
                         <Button
                             size="sm"
                             variant="outline"
@@ -105,6 +124,16 @@ export default function BranchService({
                             onClick={() => setDialog('tables')}
                         >
                             <Armchair /> Tables
+                        </Button>
+                    )}
+                    {(canEditResources || branch.workAreas.length > 0) && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Work areas for ${branch.slug}`}
+                            onClick={() => setDialog('areas')}
+                        >
+                            <ChefHat /> Work areas
                         </Button>
                     )}
                 </div>
@@ -187,7 +216,15 @@ export default function BranchService({
                 <TablesDialog
                     branch={branch}
                     revision={revision}
-                    editable={canEditTables}
+                    editable={canEditResources}
+                    close={close}
+                />
+            )}
+            {dialog === 'areas' && (
+                <WorkAreasDialog
+                    branch={branch}
+                    revision={revision}
+                    editable={canEditResources}
                     close={close}
                 />
             )}
@@ -318,6 +355,9 @@ function ActivationDialog({
                     {!suspended &&
                         branch.tables.some((table) => !table.appliedAt) &&
                         ' Table drafts will stay unapplied.'}
+                    {!suspended &&
+                        branch.workAreas.some((area) => area.draft) &&
+                        ' Work area drafts will stay unapplied.'}
                 </p>
                 <DialogFooter>
                     <Button

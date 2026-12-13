@@ -18,7 +18,7 @@ use LogicException;
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'table_queue_version', 'tables'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'workAreas'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -37,6 +37,12 @@ class Branch extends Model
     public function tables(): HasMany
     {
         return $this->hasMany(DiningTable::class)->orderBy('id');
+    }
+
+    /** @return HasMany<WorkArea, $this> */
+    public function workAreas(): HasMany
+    {
+        return $this->hasMany(WorkArea::class)->orderBy('id');
     }
 
     public function isInInitialSetup(): bool
@@ -88,7 +94,7 @@ class Branch extends Model
 
     public function tableRevision(DiningTable $table): string
     {
-        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->table_queue_version, $table], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->resource_queue_version, $table], JSON_THROW_ON_ERROR));
     }
 
     public function saveAvailabilityDraft(DiningTable $table, bool $active): void
@@ -114,22 +120,24 @@ class Branch extends Model
             $table->draft_active = null;
         }
         $table->save();
-        $this->increment('table_queue_version');
+        $this->increment('resource_queue_version');
     }
 
     public function cutoffRevision(): ?string
     {
-        if (! $this->hasResourcePeriod() || ! $this->tables->contains(fn (DiningTable $table) => $table->queued_active !== null)) {
+        if (! $this->hasResourcePeriod() || ($this->tables->whereNotNull('queued_active')->isEmpty() && $this->workAreas->whereNotNull('queued')->isEmpty())) {
             return null;
         }
 
         // A later draft is outside the review. Removing and re-queueing the same values still changes the version.
-        $review = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->queued_active !== null)
+        $tables = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->queued_active !== null)
             ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'applied_at', 'is_active', 'queued_active']))->values();
+        $areas = $this->workAreas->filter(fn (WorkArea $area) => $area->effective || $area->queued)
+            ->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at', 'queued']))->values();
 
         return hash('sha256', json_encode([
             $this->restaurant_id, $this->id, $this->name, $this->state(), $this->time_zone, $this->table_service,
-            $this->resource_period_started_at, $this->table_queue_version, $review,
+            $this->resource_period_started_at, $this->resource_queue_version, $tables, $areas,
         ], JSON_THROW_ON_ERROR));
     }
 

@@ -1,29 +1,21 @@
 import { useForm } from '@inertiajs/react';
-import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import InputError from '@/components/input-error';
 import PendingActionButton from '@/components/pending-action-button';
+import SaveButton from '@/components/save-button';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
     applyTable,
     queueTable,
     tableAvailability,
-    tableCutoff,
     tableDraft,
     unqueueTable,
 } from '@/routes/establishment';
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
+import ResourceDialog, { availability } from './resource-dialog';
 
 export type DiningTable = {
     id: number;
@@ -35,12 +27,10 @@ export type DiningTable = {
     revision: string;
 };
 
-type Review =
-    | {
-          action: 'apply' | 'queue' | 'remove' | 'change' | 'discard';
-          table: DiningTable;
-      }
-    | { action: 'cutoff'; branch: ServiceSetup };
+type Review = {
+    action: 'apply' | 'queue' | 'remove' | 'change' | 'discard';
+    table: DiningTable;
+};
 
 const actions = {
     apply: {
@@ -73,67 +63,31 @@ const actions = {
         pending: 'Removing',
         timing: 'This change will return to drafts. The table’s current availability won’t change.',
     },
-    cutoff: {
-        title: 'Review resource cutoff',
-        label: 'Apply next-period changes',
-        pending: 'Applying',
-        timing: 'Confirming ends the current resource period and applies all changes below together. Drafts stay separate.',
-    },
 };
 
-function availability(active: boolean) {
-    return active ? 'Active' : 'Inactive';
-}
-
 function TableReview({ review }: { review: Review }) {
-    const { action } = review;
-    const tables =
-        action === 'cutoff'
-            ? review.branch.tables.filter(
-                  (table) => table.queuedActive !== null,
-              )
-            : [review.table];
-    const losesTableService =
-        action === 'cutoff' &&
-        review.branch.tableService &&
-        !review.branch.tables.some(
-            (table) => table.queuedActive ?? (table.appliedAt && table.active),
-        );
+    const { action, table } = review;
 
     return (
         <>
             <p>{actions[action].timing}</p>
-            <ul className="divide-y rounded-lg border bg-muted/40 px-4">
-                {tables.map((table) => (
-                    <li
-                        key={table.id}
-                        className="flex flex-wrap items-center justify-between gap-2 py-3"
-                    >
-                        <span className="min-w-0 font-medium wrap-anywhere">
-                            {table.name}
-                        </span>
-                        <span className="text-muted-foreground">
-                            {action === 'discard'
-                                ? 'Discard draft: '
-                                : action === 'remove'
-                                  ? 'Return to drafts: '
-                                  : `${table.appliedAt ? availability(table.active) : 'Not applied'} → `}
-                            {availability(
-                                table.queuedActive ??
-                                    table.draftActive ??
-                                    !table.active,
-                            )}
-                        </span>
-                    </li>
-                ))}
-            </ul>
-            {losesTableService && (
-                <p className="rounded-lg bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
-                    Table service will have no active tables. The branch stays{' '}
-                    {review.branch.state}, but reactivation will require an
-                    active table.
-                </p>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-4 py-3">
+                <span className="min-w-0 font-medium wrap-anywhere">
+                    {table.name}
+                </span>
+                <span className="text-muted-foreground">
+                    {action === 'discard'
+                        ? 'Discard draft: '
+                        : action === 'remove'
+                          ? 'Return to drafts: '
+                          : `${table.appliedAt ? availability(table.active) : 'Not applied'} → `}
+                    {availability(
+                        table.queuedActive ??
+                            table.draftActive ??
+                            !table.active,
+                    )}
+                </span>
+            </div>
         </>
     );
 }
@@ -246,20 +200,14 @@ export default function TablesDialog({
     const { data, processing, setData } = form;
     const target: [string, string] = [restaurant, branch.slug];
     const initial = branch.initialSetup;
-    const queued = branch.tables.filter(
-        (table) => table.queuedActive !== null,
-    ).length;
     const saveDraft = (
-        <PendingActionButton
-            type="submit"
+        <SaveButton
+            draft
+            data-test="table-draft-save"
             form="table-draft"
             processing={processing}
             disabled={!data.name.trim()}
-            pendingLabel="Saving"
-            status="Saving table draft"
-        >
-            Save draft
-        </PendingActionButton>
+        />
     );
 
     function reset() {
@@ -279,13 +227,6 @@ export default function TablesDialog({
         if (!review) {
             form.transform((values) => ({ revision, ...values }));
             return form.submit(tableDraft(target), done);
-        }
-        if (review.action === 'cutoff') {
-            form.transform(() => ({
-                revision: review.branch.cutoffRevision,
-                confirmed: true,
-            }));
-            return form.submit(tableCutoff(target), done);
         }
         const { action, table } = review;
         const row: [string, string, number] = [...target, table.id];
@@ -312,159 +253,107 @@ export default function TablesDialog({
     }
 
     return (
-        <Dialog
-            open
-            onOpenChange={(open) => {
-                if (!open && !processing) close();
-            }}
-        >
-            <DialogContent className="max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-xl">
-                <DialogHeader className="max-h-[32dvh] overflow-y-auto p-5 text-left">
-                    <DialogTitle className="pr-6" aria-live="polite">
-                        {review
-                            ? actions[review.action].title
-                            : editing
-                              ? data.draft
-                                  ? 'Edit draft'
-                                  : 'Add table'
-                              : 'Tables'}
-                    </DialogTitle>
-                    <DialogDescription className="wrap-anywhere">
-                        {branch.name} /{branch.slug}
-                    </DialogDescription>
-                </DialogHeader>
-                <div
-                    key={review?.action ?? (editing ? 'edit' : 'list')}
-                    className="space-y-4 overflow-y-auto overscroll-contain px-5 pb-5 text-sm"
-                >
-                    {review ? (
-                        <TableReview review={review} />
-                    ) : (
-                        <>
-                            {editable && (initial || editing) && (
-                                <form
-                                    id="table-draft"
-                                    className="space-y-3"
-                                    onSubmit={(event) => {
-                                        event.preventDefault();
-                                        submit();
-                                    }}
-                                >
-                                    <Label htmlFor="table-name">
-                                        {data.draft
-                                            ? 'Edit draft name or number'
-                                            : 'Table name or number'}
-                                    </Label>
-                                    <Input
-                                        id="table-name"
-                                        placeholder="Window 1"
-                                        autoFocus={editing}
-                                        required
-                                        maxLength={255}
-                                        readOnly={processing}
-                                        value={data.name}
-                                        aria-invalid={!!form.errors.name}
-                                        onChange={(event) =>
-                                            setData('name', event.target.value)
-                                        }
-                                    />
-                                    <InputError message={form.errors.name} />
-                                    <p className="text-muted-foreground">
-                                        {initial
-                                            ? 'Save a draft, then review and apply it before activation. Saving alone won’t make a table active.'
-                                            : 'Next resource cutoff only. Saving a draft won’t queue or activate the table.'}
-                                    </p>
-                                    {!editing && (
-                                        <div className="flex justify-end">
-                                            {saveDraft}
-                                        </div>
-                                    )}
-                                </form>
-                            )}
-                            {!editing && !initial && (
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div className="text-muted-foreground">
-                                        <p className="font-medium text-foreground">
-                                            Current period started
-                                        </p>
-                                        {branch.periodStartedAt}
-                                    </div>
-                                    {editable && (
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => setEditing(true)}
-                                        >
-                                            <Plus /> Add table
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                            {!editing && queued > 0 && (
-                                <div className="rounded-lg bg-muted/60 p-3">
-                                    {editable
-                                        ? 'Queued for the next resource cutoff. Takes effect when the owner confirms Apply next-period changes. No cutoff has been confirmed yet.'
-                                        : 'These queued changes cannot be applied because the restaurant has withdrawn.'}
-                                </div>
-                            )}
-                            {!editing &&
-                                (branch.tables.length ? (
-                                    <ul className="divide-y border-t">
-                                        {branch.tables.map((table) => (
-                                            <TableRow
-                                                key={table.id}
-                                                table={table}
-                                                initial={initial}
-                                                editable={editable}
-                                                disabled={
-                                                    processing || form.isDirty
-                                                }
-                                                edit={edit}
-                                                review={setReview}
-                                            />
-                                        ))}
-                                    </ul>
-                                ) : (
-                                    <p className="border-t pt-4 text-muted-foreground">
-                                        No tables yet.
-                                    </p>
-                                ))}
-                        </>
-                    )}
-                </div>
-                <DialogFooter className="border-t px-5 py-3">
-                    <Button
-                        variant="outline"
-                        disabled={processing}
-                        onClick={review || editing ? reset : close}
+        <ResourceDialog
+            branch={branch}
+            editable={editable}
+            close={close}
+            cancel={review || editing ? reset : undefined}
+            submission={form}
+            add={
+                initial
+                    ? undefined
+                    : { label: 'Add table', open: () => setEditing(true) }
+            }
+            title={
+                review
+                    ? actions[review.action].title
+                    : editing
+                      ? data.draft
+                          ? 'Edit draft'
+                          : 'Add table'
+                      : 'Tables'
+            }
+            action={
+                review ? (
+                    <PendingActionButton
+                        processing={processing}
+                        pendingLabel={actions[review.action].pending}
+                        status={`${actions[review.action].pending} table changes`}
+                        onClick={submit}
                     >
-                        {review || editing ? 'Cancel' : 'Done'}
-                    </Button>
-                    {editing && editable && saveDraft}
-                    {review && editable && (
-                        <PendingActionButton
-                            processing={processing}
-                            pendingLabel={actions[review.action].pending}
-                            status={`${actions[review.action].pending} table changes`}
-                            onClick={submit}
+                        {actions[review.action].label}
+                    </PendingActionButton>
+                ) : (
+                    editing && saveDraft
+                )
+            }
+        >
+            {review ? (
+                <TableReview review={review} />
+            ) : (
+                <>
+                    {editable && (initial || editing) && (
+                        <form
+                            id="table-draft"
+                            className="space-y-3"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                submit();
+                            }}
                         >
-                            {actions[review.action].label}
-                        </PendingActionButton>
-                    )}
-                    {!review &&
-                        !editing &&
-                        editable &&
-                        branch.cutoffRevision && (
-                            <Button
-                                onClick={() =>
-                                    setReview({ action: 'cutoff', branch })
+                            <Label htmlFor="table-name">
+                                {data.draft
+                                    ? 'Edit draft name or number'
+                                    : 'Table name or number'}
+                            </Label>
+                            <Input
+                                id="table-name"
+                                placeholder="Window 1"
+                                autoFocus={editing}
+                                required
+                                maxLength={255}
+                                readOnly={processing}
+                                value={data.name}
+                                aria-invalid={!!form.errors.name}
+                                onChange={(event) =>
+                                    setData('name', event.target.value)
                                 }
-                            >
-                                Review cutoff ({queued})
-                            </Button>
-                        )}
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+                            />
+                            <InputError message={form.errors.name} />
+                            <p className="text-muted-foreground">
+                                {initial
+                                    ? 'Save a draft, then review and apply it before activation. Saving alone won’t make a table active.'
+                                    : 'Next resource cutoff only. Saving a draft won’t queue or activate the table.'}
+                            </p>
+                            {!editing && (
+                                <div className="flex justify-end">
+                                    {saveDraft}
+                                </div>
+                            )}
+                        </form>
+                    )}
+                    {!editing &&
+                        (branch.tables.length ? (
+                            <ul className="divide-y border-t">
+                                {branch.tables.map((table) => (
+                                    <TableRow
+                                        key={table.id}
+                                        table={table}
+                                        initial={initial}
+                                        editable={editable}
+                                        disabled={processing || form.isDirty}
+                                        edit={edit}
+                                        review={setReview}
+                                    />
+                                ))}
+                            </ul>
+                        ) : (
+                            <p className="border-t pt-4 text-muted-foreground">
+                                No tables yet.
+                            </p>
+                        ))}
+                </>
+            )}
+        </ResourceDialog>
     );
 }
