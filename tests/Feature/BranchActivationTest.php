@@ -37,6 +37,33 @@ beforeEach(function () {
     $this->confirm = fn () => ['revision' => ($this->readiness)()['activationRevision'], 'confirmed' => true];
 });
 
+it('applies the initial capacity with its table and requires separate confirmation to clear it before activation', function () {
+    $this->branch->selectServiceModes(true, false);
+    $tables = "$this->url/tables";
+    $this->post("$tables/draft", ($this->review)() + ['name' => 'Stool', 'capacity' => '1'])->assertSessionHasNoErrors();
+    $row = fn () => ($this->readiness)()['tables'][0];
+    expect($row())->toMatchArray(['capacity' => null, 'draftCapacity' => ['people' => 1], 'appliedAt' => null]);
+    $table = $row()['id'];
+    $capacity = "$tables/$table/capacity";
+    $review = fn () => ['revision' => $row()['revision']];
+    $this->put($capacity, $review() + ['capacity' => 4])->assertForbidden();
+    $this->post("$tables/draft", ($this->review)() + ['draft' => $table, 'name' => 'Counter'])->assertSessionHasNoErrors();
+    $this->post("$tables/apply", ($this->review)() + ['draft' => $table, 'confirmed' => true])->assertSessionHasNoErrors();
+    expect($row())->toMatchArray(['capacity' => 1, 'draftCapacity' => null, 'capacityChangedAt' => $row()['appliedAt']]);
+    $this->put($capacity, $review() + ['capacity' => ''])->assertSessionHasNoErrors();
+    expect($row())->toMatchArray(['capacity' => 1, 'draftCapacity' => ['people' => null]]);
+    $this->post("$capacity/confirm", $review() + ['timing' => 'now'])->assertSessionHasErrors('confirmed');
+    $this->post("$capacity/confirm", $review() + ['timing' => 'cutoff', 'confirmed' => true])->assertForbidden();
+    $this->post("$capacity/confirm", $review() + ['timing' => 'now', 'confirmed' => true])->assertSessionHasNoErrors();
+    expect($row())->toMatchArray(['capacity' => null, 'draftCapacity' => null, 'active' => true]);
+    $this->put($capacity, $review() + ['capacity' => '99'])->assertSessionHasNoErrors();
+    $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    expect(($this->readiness)()['state'])->toBe('active')
+        ->and($row())->toMatchArray(['capacity' => null, 'draftCapacity' => ['people' => 99], 'queuedCapacity' => null]);
+    $this->post("$capacity/confirm", $review() + ['timing' => 'now', 'confirmed' => true])->assertForbidden();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
 it('applies physical zones only on confirmation and leaves table moves in drafts at activation', function () {
     $this->branch->selectServiceModes(true, false);
     $table = $this->branch->applyInitialTable($this->branch->tables()->create(['name' => '4'])->id);

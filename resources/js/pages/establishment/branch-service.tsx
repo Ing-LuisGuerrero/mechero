@@ -56,6 +56,7 @@ function hasTableDraft(table: DiningTable) {
     return (
         table.draftActive !== null ||
         table.draftName !== null ||
+        !!table.draftCapacity ||
         !!table.draftZone
     );
 }

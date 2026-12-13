@@ -8,26 +8,36 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
     applyTable,
+    confirmTableCapacity,
     confirmTableName,
     queueTable,
     tableAvailability,
+    tableCapacityDraft,
     tableDraft,
     unqueueTable,
+    unqueueTableCapacity,
     unqueueTableName,
 } from '@/routes/establishment';
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
 import ResourceDialog, {
     availability,
+    capacityLabel,
     ChangeTiming,
     zoneLabel,
 } from './resource-dialog';
 
 type TableMove = { id: number | null; valid: boolean };
+type CapacityChange = { people: number | null };
+type Editor = 'table' | 'capacity';
 
 export type DiningTable = {
     id: number;
     name: string;
+    capacity: number | null;
+    draftCapacity: CapacityChange | null;
+    queuedCapacity: CapacityChange | null;
+    capacityChangedAt: string | null;
     zoneId: number | null;
     draftZone: TableMove | null;
     queuedZone: TableMove | null;
@@ -65,6 +75,24 @@ const actions = {
         label: 'Remove queued name',
         pending: 'Removing',
         timing: 'The current name and availability won’t change.',
+    },
+    applyCapacity: {
+        title: 'Review table capacity',
+        label: 'Apply capacity now',
+        pending: 'Applying',
+        timing: 'Capacity changes when you confirm. The branch stays pending.',
+    },
+    queueCapacity: {
+        title: 'Review table capacity',
+        label: 'Queue capacity',
+        pending: 'Queueing',
+        timing: 'Next resource cutoff only. The current capacity stays in place until you confirm the cutoff.',
+    },
+    removeCapacity: {
+        title: 'Remove queued capacity?',
+        label: 'Remove queued capacity',
+        pending: 'Removing',
+        timing: 'The current capacity won’t change.',
     },
     apply: {
         title: 'Apply this table now?',
@@ -110,6 +138,45 @@ function TableReview({
     setReview: (review: Review) => void;
 }) {
     const { action, table } = review;
+
+    if (
+        action === 'applyCapacity' ||
+        action === 'queueCapacity' ||
+        action === 'removeCapacity'
+    ) {
+        const removing = action === 'removeCapacity';
+        const change = removing ? table.queuedCapacity! : table.draftCapacity!;
+        return (
+            <>
+                <div className="space-y-1 rounded-lg border bg-muted/40 p-4 wrap-anywhere">
+                    <p className="font-semibold">
+                        {table.name} · {availability(table.active)}
+                    </p>
+                    <p>
+                        {removing
+                            ? 'Remove from queue: '
+                            : `${capacityLabel(table.capacity)} → `}
+                        <strong>{capacityLabel(change.people)}</strong>
+                    </p>
+                </div>
+                <p>{actions[action].timing}</p>
+                {removing ? (
+                    <p>
+                        {table.draftCapacity
+                            ? `Your newer draft (${capacityLabel(table.draftCapacity.people)}) will stay in place.`
+                            : 'The queued capacity will return to drafts.'}
+                    </p>
+                ) : (
+                    table.queuedCapacity && (
+                        <p>
+                            This replaces the queued capacity of{' '}
+                            {capacityLabel(table.queuedCapacity.people)}.
+                        </p>
+                    )
+                )}
+            </>
+        );
+    }
 
     if (
         action === 'rename' ||
@@ -192,6 +259,16 @@ function TableReview({
                             !table.active,
                     )}
                 </span>
+                {!table.appliedAt && (
+                    <p className="w-full">
+                        Capacity:{' '}
+                        {capacityLabel(
+                            table.queuedCapacity?.people ??
+                                table.draftCapacity?.people ??
+                                null,
+                        )}
+                    </p>
+                )}
             </div>
             {table.queuedName && (
                 <p className="wrap-anywhere text-muted-foreground">
@@ -223,7 +300,7 @@ function TableRow({
     initial: boolean;
     editable: boolean;
     disabled: boolean;
-    edit: (table: DiningTable) => void;
+    edit: (table: DiningTable, editor?: Editor) => void;
     review: (review: Review) => void;
 }) {
     const queued = table.queuedActive !== null;
@@ -233,6 +310,22 @@ function TableRow({
         <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-4 last:pb-0">
             <div className="min-w-0 space-y-1 wrap-anywhere">
                 <p className="font-semibold">{table.name}</p>
+                <p>
+                    Capacity:{' '}
+                    {capacityLabel(
+                        table.appliedAt
+                            ? table.capacity
+                            : (table.queuedCapacity?.people ??
+                                  table.draftCapacity?.people ??
+                                  null),
+                    )}
+                </p>
+                {table.capacityChangedAt &&
+                    table.capacityChangedAt !== table.appliedAt && (
+                        <p className="text-xs text-muted-foreground">
+                            Capacity updated {table.capacityChangedAt}
+                        </p>
+                    )}
                 {branch.zones.length > 0 && table.appliedAt && (
                     <p className="text-muted-foreground">
                         {zoneLabel(branch, table.zoneId)}
@@ -274,6 +367,15 @@ function TableRow({
                             onClick={() => edit(table)}
                         >
                             Rename
+                        </Button>
+                    )}
+                    {table.appliedAt && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => edit(table, 'capacity')}
+                        >
+                            Edit capacity
                         </Button>
                     )}
                     {queued && (
@@ -326,6 +428,50 @@ function TableRow({
                         </Button>
                     )}
                 </fieldset>
+            )}
+            {table.appliedAt && table.queuedCapacity && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
+                    <p className="font-medium text-sky-800 dark:text-sky-300">
+                        Queued capacity →{' '}
+                        {capacityLabel(table.queuedCapacity.people)}
+                    </p>
+                    {editable && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={disabled}
+                            onClick={() =>
+                                review({ action: 'removeCapacity', table })
+                            }
+                        >
+                            Remove queued capacity
+                        </Button>
+                    )}
+                </div>
+            )}
+            {table.appliedAt && table.draftCapacity && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                    <p className="font-medium">
+                        Draft capacity →{' '}
+                        {capacityLabel(table.draftCapacity.people)}
+                    </p>
+                    {editable && (
+                        <Button
+                            size="sm"
+                            disabled={disabled}
+                            onClick={() =>
+                                review({
+                                    action: initial
+                                        ? 'applyCapacity'
+                                        : 'queueCapacity',
+                                    table,
+                                })
+                            }
+                        >
+                            Review capacity
+                        </Button>
+                    )}
+                </div>
             )}
             {table.queuedName && (
                 <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
@@ -392,19 +538,45 @@ export default function TablesDialog({
 }) {
     const { restaurant, options } = useProfileSubmission(close);
     const [review, setReview] = useState<Review>();
-    const [editing, setEditing] = useState(false);
-    const form = useForm({ name: '', draft: null as number | null });
+    const [editing, setEditing] = useState<Editor>();
+    const form = useForm({
+        name: '',
+        capacity: '',
+        draft: null as number | null,
+    });
     const { data, processing, setData } = form;
     const target: [string, string] = [restaurant, branch.slug];
     const initial = branch.initialSetup;
     const table = branch.tables.find((row) => row.id === data.draft);
-    const rename = table?.appliedAt ? table : undefined;
+    const capacity = editing === 'capacity' ? table : undefined;
+    const rename = table?.appliedAt && !capacity ? table : undefined;
     const name = data.name.trim();
     const queuedName = name === rename?.queuedName;
+    const people = data.capacity.trim();
+    const sameCapacity = people === String(table?.draftCapacity?.people ?? '');
+    const sameName = name === (table?.draftName ?? table?.name);
+    let unchanged = sameName && sameCapacity;
     let guidance = initial
         ? 'Save a draft, then review and apply it before activation. Saving alone won’t make a table active.'
         : 'Next resource cutoff only. Saving a draft won’t queue or activate the table.';
+    if (capacity) {
+        const clearsDraft =
+            people === String(capacity.capacity ?? '') ||
+            (!!capacity.queuedCapacity &&
+                people === String(capacity.queuedCapacity.people ?? ''));
+        unchanged = capacity.draftCapacity ? sameCapacity : clearsDraft;
+        guidance = initial
+            ? 'Save a draft, then review and apply it before activation.'
+            : 'Next resource cutoff only. Save a draft, then review it to queue the change.';
+        if (capacity.draftCapacity && clearsDraft) {
+            guidance =
+                'Saving clears this draft. The current capacity and queue won’t change.';
+        } else if (!people && capacity.capacity !== null) {
+            guidance += ` ${capacityLabel(capacity.capacity)} → Not set.`;
+        }
+    }
     if (rename) {
+        unchanged = sameName || (!rename.draftName && queuedName);
         guidance = initial
             ? 'Save a draft, then review and apply the name before activation.'
             : 'Save a draft, then review it to apply the name now or queue it for the next resource cutoff. Availability is separate.';
@@ -422,34 +594,59 @@ export default function TablesDialog({
             data-test="table-draft-save"
             form="table-draft"
             processing={processing}
-            disabled={
-                !name ||
-                name === (table?.draftName ?? table?.name) ||
-                (!table?.draftName && queuedName)
-            }
+            disabled={unchanged || !name}
         />
     );
 
     function reset() {
         form.resetAndClearErrors();
         setReview(undefined);
-        setEditing(false);
+        setEditing(undefined);
     }
 
-    function edit(table: DiningTable) {
-        setData({ name: table.draftName ?? table.name, draft: table.id });
-        setEditing(true);
+    function edit(table: DiningTable, editor: Editor = 'table') {
+        const pending = table.draftCapacity ?? table.queuedCapacity;
+        setData({
+            name: table.draftName ?? table.name,
+            capacity: String((pending ? pending.people : table.capacity) ?? ''),
+            draft: table.id,
+        });
+        setEditing(editor);
     }
 
     function submit() {
         if (!editable || processing) return;
         const done = { ...options, onSuccess: reset };
         if (!review) {
-            form.transform((values) => ({ revision, ...values }));
+            if (unchanged || !name) return;
+            if (capacity) {
+                form.transform(() => ({
+                    revision: capacity.revision,
+                    capacity: people,
+                }));
+                return form.submit(
+                    tableCapacityDraft([...target, capacity.id]),
+                    done,
+                );
+            }
+            form.transform(() => ({
+                revision,
+                name,
+                draft: data.draft,
+                capacity: rename ? undefined : people,
+            }));
             return form.submit(tableDraft(target), done);
         }
         const { action, table } = review;
         const row: [string, string, number] = [...target, table.id];
+        if (action === 'applyCapacity' || action === 'queueCapacity') {
+            form.transform(() => ({
+                revision: table.revision,
+                timing: action === 'applyCapacity' ? 'now' : 'cutoff',
+                confirmed: true,
+            }));
+            return form.submit(confirmTableCapacity(row), done);
+        }
         if (action === 'rename' || action === 'queueName') {
             form.transform(() => ({
                 revision: table.revision,
@@ -474,6 +671,8 @@ export default function TablesDialog({
             return form.submit(tableAvailability(row), done);
         }
         form.transform(() => ({ revision: table.revision, confirmed: true }));
+        if (action === 'removeCapacity')
+            return form.submit(unqueueTableCapacity(row), done);
         if (action === 'removeName')
             return form.submit(unqueueTableName(row), done);
         form.submit(
@@ -492,18 +691,20 @@ export default function TablesDialog({
             add={
                 initial
                     ? undefined
-                    : { label: 'Add table', open: () => setEditing(true) }
+                    : { label: 'Add table', open: () => setEditing('table') }
             }
             title={
                 review
                     ? actions[review.action].title
-                    : rename
-                      ? 'Rename table'
-                      : editing
-                        ? data.draft
-                            ? 'Edit draft'
-                            : 'Add table'
-                        : 'Tables'
+                    : capacity
+                      ? 'Edit table capacity'
+                      : rename
+                        ? 'Rename table'
+                        : editing
+                          ? data.draft
+                              ? 'Edit draft'
+                              : 'Add table'
+                          : 'Tables'
             }
             action={
                 review ? (
@@ -516,7 +717,10 @@ export default function TablesDialog({
                         {review.action === 'queueName' &&
                         review.table.queuedName
                             ? 'Replace queued name'
-                            : actions[review.action].label}
+                            : review.action === 'queueCapacity' &&
+                                review.table.queuedCapacity
+                              ? 'Replace queued capacity'
+                              : actions[review.action].label}
                     </PendingActionButton>
                 ) : (
                     editing && saveDraft
@@ -551,28 +755,93 @@ export default function TablesDialog({
                                     )}
                                 </div>
                             )}
-                            <Label className="block" htmlFor="table-name">
-                                {rename
-                                    ? 'New name or number'
-                                    : data.draft
-                                      ? 'Edit draft name or number'
-                                      : 'Table name or number'}
-                            </Label>
-                            <Input
-                                id="table-name"
-                                placeholder="Window 1"
-                                autoFocus={editing}
-                                required
-                                maxLength={255}
-                                readOnly={processing}
-                                value={data.name}
-                                aria-invalid={!!form.errors.name}
-                                onChange={(event) => {
-                                    form.clearErrors('name');
-                                    setData('name', event.target.value);
-                                }}
-                            />
-                            <InputError message={form.errors.name} />
+                            {capacity ? (
+                                <div className="space-y-1 rounded-lg border bg-muted/40 p-3 wrap-anywhere">
+                                    <p className="font-semibold">
+                                        {capacity.name} ·{' '}
+                                        {availability(capacity.active)}
+                                    </p>
+                                    <p>
+                                        Current:{' '}
+                                        {capacityLabel(capacity.capacity)}
+                                    </p>
+                                    {capacity.queuedCapacity && (
+                                        <p>
+                                            Queued:{' '}
+                                            {capacityLabel(
+                                                capacity.queuedCapacity.people,
+                                            )}
+                                        </p>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="grid gap-2">
+                                    <Label
+                                        className="block"
+                                        htmlFor="table-name"
+                                    >
+                                        {rename
+                                            ? 'New name or number'
+                                            : data.draft
+                                              ? 'Edit draft name or number'
+                                              : 'Table name or number'}
+                                    </Label>
+                                    <Input
+                                        id="table-name"
+                                        placeholder="Window 1"
+                                        autoFocus={!!editing}
+                                        required
+                                        maxLength={255}
+                                        readOnly={processing}
+                                        value={data.name}
+                                        aria-invalid={!!form.errors.name}
+                                        onChange={(event) => {
+                                            form.clearErrors('name');
+                                            setData('name', event.target.value);
+                                        }}
+                                    />
+                                    <InputError message={form.errors.name} />
+                                </div>
+                            )}
+                            {!rename && (
+                                <div className="grid gap-2">
+                                    <Label htmlFor="table-capacity">
+                                        Capacity (people)
+                                    </Label>
+                                    <Input
+                                        id="table-capacity"
+                                        inputMode="numeric"
+                                        placeholder="Not set"
+                                        autoFocus={!!capacity}
+                                        readOnly={processing}
+                                        value={data.capacity}
+                                        aria-invalid={!!form.errors.capacity}
+                                        aria-describedby="capacity-help"
+                                        onChange={(event) => {
+                                            form.clearErrors('capacity');
+                                            setData(
+                                                'capacity',
+                                                event.target.value,
+                                            );
+                                        }}
+                                    />
+                                    {form.errors.capacity ? (
+                                        <InputError
+                                            id="capacity-help"
+                                            role="alert"
+                                            message={form.errors.capacity}
+                                        />
+                                    ) : (
+                                        <p
+                                            id="capacity-help"
+                                            className="text-xs text-muted-foreground"
+                                        >
+                                            Optional. Enter 1–99 or leave blank
+                                            for Not set.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
                             <p className="text-muted-foreground">{guidance}</p>
                             {!editing && (
                                 <div className="flex justify-end">

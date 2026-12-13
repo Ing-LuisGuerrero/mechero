@@ -159,7 +159,8 @@ class EstablishmentController extends Controller
         ]);
         $table = $request->filled('draft') ? $branch->tables()->findOrFail($request->integer('draft')) : new DiningTable;
         abort_if(! $table->applied_at && $table->queued_active !== null, 404);
-        if (! $table->saveDraft($branch, $data['name'])) {
+        $capacity = $request->has('capacity') ? $this->capacity($request) : ($table->draft_capacity['people'] ?? null);
+        if (! $table->saveDraft($branch, $data['name'], $capacity)) {
             return back()->withErrors(['name' => 'Another table at this branch already uses or reserves that name.']);
         }
 
@@ -188,6 +189,44 @@ class EstablishmentController extends Controller
         $table->unqueueName($branch);
 
         return $this->resourceResult($current_team, 'Name removed from the queue. The draft is still available.');
+    }
+
+    private function capacity(Request $request): ?int
+    {
+        $data = $request->validate([
+            'capacity' => ['present', 'nullable', 'regex:/^[1-9][0-9]?$/D'],
+        ], ['capacity.regex' => 'Enter a whole number from 1 to 99, or leave it blank.']);
+
+        return $data['capacity'] === null ? null : $request->integer('capacity');
+    }
+
+    public function tableCapacityDraft(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        abort_unless($table->applied_at !== null, 403);
+        $table->saveCapacityDraft($branch, $this->capacity($request));
+
+        return $this->resourceResult($current_team, $table->draft_capacity ? 'Capacity draft saved.' : 'Capacity draft cleared. The queue is unchanged.');
+    }
+
+    public function confirmTableCapacity(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        $queue = $this->queueAtCutoff($request, $branch);
+        abort_unless($table->applied_at && $table->draft_capacity && ($queue || $branch->isInInitialSetup()), 403);
+        $table->confirmCapacity($branch, $queue);
+
+        return $this->resourceResult($current_team, $queue ? 'Capacity queued. The current capacity is unchanged.' : 'Table capacity updated.');
+    }
+
+    public function unqueueTableCapacity(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        $request->validate(['confirmed' => ['accepted']]);
+        abort_unless($branch->hasResourcePeriod() && $table->applied_at && $table->queued_capacity, 403);
+        $table->unqueueCapacity($branch);
+
+        return $this->resourceResult($current_team, 'Capacity removed from the queue. The draft is still available.');
     }
 
     public function applyTable(Request $request, Team $current_team, Branch $branch): RedirectResponse
@@ -549,6 +588,8 @@ class EstablishmentController extends Controller
             ])->all(),
             'tables' => $branch->tables->map(fn (DiningTable $table) => [
                 'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,
+                'capacity' => $table->capacity, 'draftCapacity' => $table->draft_capacity, 'queuedCapacity' => $table->queued_capacity,
+                'capacityChangedAt' => $table->capacity_changed_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
                 'zoneId' => $table->zone_id,
                 'draftZone' => $table->has_zone_draft ? ['id' => $table->draft_zone_id, 'valid' => $table->canMoveTo($branch, $table->draft_zone_id, $branch->hasResourcePeriod())] : null,
                 'queuedZone' => $table->zone_queued ? ['id' => $table->queued_zone_id, 'valid' => $table->canMoveTo($branch, $table->queued_zone_id, true)] : null,

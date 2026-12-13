@@ -101,6 +101,11 @@ class Branch extends Model
         $draft = $this->tables()->whereNull('applied_at')->findOrFail($draftId);
         $draft->applied_at = now()->toImmutable();
         $draft->is_active = true;
+        if ($draft->draft_capacity !== null) {
+            $draft->capacity = $draft->draft_capacity['people'];
+            $draft->capacity_changed_at = $draft->applied_at;
+            $draft->draft_capacity = null;
+        }
         $draft->save();
 
         return $draft;
@@ -129,9 +134,17 @@ class Branch extends Model
         if ($remove) {
             $table->draft_active = $table->applied_at ? $table->queued_active : null;
             $table->queued_active = null;
+            if (! $table->applied_at) {
+                $table->draft_capacity = $table->queued_capacity;
+                $table->queued_capacity = null;
+            }
         } else {
             $table->queued_active = $table->availabilityDraft();
             $table->draft_active = null;
+            if (! $table->applied_at) {
+                $table->queued_capacity = $table->draft_capacity;
+                $table->draft_capacity = null;
+            }
         }
         $table->save();
         $this->increment('resource_queue_version');
@@ -141,6 +154,9 @@ class Branch extends Model
     {
         $names = array_fill_keys($this->tables->pluck('name')->all(), true);
         foreach ($this->tables as $table) {
+            if (! $table->hasValidQueuedCapacity()) {
+                return false;
+            }
             if ($table->zone_queued && ! $table->canMoveTo($this, $table->queued_zone_id, true)) {
                 return false;
             }
@@ -186,6 +202,7 @@ class Branch extends Model
         // A later draft is outside the review. Removing and re-queueing the same values still changes the version.
         $tables = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->hasQueuedChange())
             ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'queued_name', 'applied_at', 'is_active', 'queued_active',
+                'capacity', 'capacity_changed_at', 'queued_capacity',
                 'zone_id', 'zone_changed_at', 'zone_queued', 'queued_zone_id']))->values();
         $zones = $this->zones->filter(fn (PhysicalZone $zone) => $zone->name !== null || $zone->is_queued)
             ->map(fn (PhysicalZone $zone) => $zone->only(['id', 'name', 'applied_at', 'is_queued', 'queued_name']))->values();

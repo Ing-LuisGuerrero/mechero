@@ -74,10 +74,16 @@ export function availability(active: boolean) {
     return active ? 'Active' : 'Inactive';
 }
 
+export function capacityLabel(people: number | null) {
+    if (people === null) return 'Not set';
+    return people === 1 ? '1 person' : `${people} people`;
+}
+
 export function hasQueuedTableChange(table: DiningTable) {
     return (
         table.queuedActive !== null ||
         table.queuedName !== null ||
+        !!table.queuedCapacity ||
         !!table.queuedZone
     );
 }
@@ -190,6 +196,14 @@ function CutoffReview({ branch }: { branch: ServiceSetup }) {
                                     : 'Not applied'}{' '}
                                 → {availability(table.queuedActive)}
                             </span>
+                        )}
+                        {table.queuedCapacity && (
+                            <p className="w-full">
+                                Capacity:{' '}
+                                {table.appliedAt &&
+                                    `${capacityLabel(table.capacity)} → `}
+                                {capacityLabel(table.queuedCapacity.people)}
+                            </p>
                         )}
                         {table.queuedZone && (
                             <div className="w-full">

@@ -50,6 +50,13 @@ beforeEach(function () {
     $this->confirmName = function (string $timing) {
         $this->post("$this->tableName/confirm", ($this->reviewTable)($this->table) + compact('timing'))->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
+    $this->capacity = "$this->url/{$this->table->id}/capacity";
+    $this->saveCapacity = function (?int $capacity) {
+        $this->put($this->capacity, ($this->reviewTable)($this->table) + compact('capacity'))->assertRedirect($this->index)->assertSessionHasNoErrors();
+    };
+    $this->queueCapacity = function () {
+        $this->post("$this->capacity/confirm", ($this->reviewTable)($this->table) + ['timing' => 'cutoff'])->assertRedirect($this->index)->assertSessionHasNoErrors();
+    };
     $this->zones = "$this->index/branches/centro/zones";
     $this->move = "$this->url/{$this->table->id}/zone";
     $this->zoneReview = fn (string $timing = 'now') => ($this->review)() + ['confirmed' => true, 'timing' => $timing];
@@ -73,6 +80,95 @@ beforeEach(function () {
     };
     $this->assignmentReview = fn () => ['revision' => ($this->view)()['areaAssignments'][0]['revision'], 'confirmed' => true];
 });
+
+it('rejects invalid capacities without creating a table or overwriting the current value, queue or draft', function (string $capacity) {
+    $this->table->forceFill(['capacity' => 4, 'queued_capacity' => ['people' => 6], 'draft_capacity' => ['people' => 8]])->save();
+    $message = ['capacity' => 'Enter a whole number from 1 to 99, or leave it blank.'];
+    $this->post("$this->url/draft", ($this->review)() + ['name' => 'Window', 'capacity' => $capacity])->assertSessionHasErrors($message);
+    $this->put($this->capacity, ($this->reviewTable)($this->table) + compact('capacity'))->assertSessionHasErrors($message);
+    $tables = ($this->view)()['tables'];
+    expect($tables)->toHaveCount(1)->and($tables[0])->toMatchArray([
+        'capacity' => 4, 'queuedCapacity' => ['people' => 6], 'draftCapacity' => ['people' => 8],
+    ]);
+})->with(['0', '-1', '2.5', '100', 'four', '1e1']);
+
+it('applies only the reviewed capacity, keeps a later draft and records the previous period', function () {
+    $this->table->forceFill(['capacity' => 4, 'capacity_changed_at' => $this->period])->save();
+    $this->put($this->capacity, ($this->reviewTable)($this->table))->assertSessionHasErrors('capacity');
+    ($this->saveCapacity)(6);
+    expect(($this->view)()['cutoffRevision'])->toBeNull();
+    $review = ($this->reviewTable)($this->table);
+    $this->post("$this->capacity/confirm", $review + ['timing' => 'now'])->assertForbidden();
+    $this->post("$this->capacity/confirm", $review)->assertSessionHasErrors('timing');
+    ($this->queueCapacity)();
+    $cutoff = ($this->cutoff)();
+    ($this->saveCapacity)(8);
+    $this->post("$this->capacity/confirm", $review + ['timing' => 'cutoff'])->assertSessionHasErrors('revision');
+    expect(($this->view)()['tables'][0])->toMatchArray(['capacity' => 4, 'queuedCapacity' => ['people' => 6], 'draftCapacity' => ['people' => 8]]);
+    $this->post($this->cutoffUrl, $cutoff)->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['tables'][0])->toMatchArray(['capacity' => 6, 'queuedCapacity' => null, 'draftCapacity' => ['people' => 8],
+        'capacityChangedAt' => $view['periodStartedAt'], 'active' => true, 'name' => 'Terrace'])
+        ->and($this->table->fresh()->applied_at->equalTo($this->period))->toBeTrue()
+        ->and($view['blockers'])->toBe([])->and($view['cutoffRevision'])->toBeNull();
+    $history = json_decode(DB::table('branch_resource_periods')->sole()->tables, true, flags: JSON_THROW_ON_ERROR);
+    expect($history[0])->toMatchArray(['capacity' => 4, 'capacity_changed_at' => $this->period->toISOString()]);
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+});
+
+it('keeps a new table and its initial capacity together when removing and restoring the queue', function () {
+    $this->post("$this->url/draft", ($this->review)() + ['name' => 'Window', 'capacity' => 99])->assertSessionHasNoErrors();
+    $new = $this->branch->tables()->where('name', 'Window')->sole();
+    ($this->queue)($new);
+    $old = ($this->cutoff)();
+    $review = ($this->reviewTable)($new);
+    $this->delete("$this->url/$new->id/capacity/queue", $review)->assertForbidden();
+    $this->delete("$this->url/$new->id/queue", $review)->assertSessionHasNoErrors();
+    expect(($this->view)()['tables'][1])->toMatchArray(['capacity' => null, 'appliedAt' => null, 'draftCapacity' => ['people' => 99], 'queuedCapacity' => null]);
+    ($this->queue)($new);
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    expect($new->fresh()->capacity)->toBeNull();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['tables'][1])->toMatchArray(['capacity' => 99, 'active' => true, 'queuedCapacity' => null, 'draftCapacity' => null,
+        'appliedAt' => $view['periodStartedAt'], 'capacityChangedAt' => $view['periodStartedAt']]);
+});
+
+it('lets the owner replace and remove a queued capacity without losing an explicit draft to clear it', function () {
+    $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    $this->table->forceFill(['is_active' => false, 'capacity' => 4])->save();
+    ($this->saveCapacity)(6);
+    $this->post("$this->capacity/confirm", ($this->reviewTable)($this->table) + ['timing' => 'now'])->assertForbidden();
+    ($this->queueCapacity)();
+    $old = ($this->cutoff)();
+    ($this->saveCapacity)(8);
+    ($this->queueCapacity)();
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    ($this->saveCapacity)(null);
+    $this->delete("$this->capacity/queue", ($this->reviewTable)($this->table))->assertSessionHasNoErrors();
+    expect(($this->view)()['tables'][0])->toMatchArray(['capacity' => 4, 'draftCapacity' => ['people' => null], 'queuedCapacity' => null]);
+    ($this->queueCapacity)();
+    ($this->saveCapacity)(3);
+    ($this->saveCapacity)(4);
+    ($this->saveName)('Bar');
+    ($this->confirmName)('now');
+    ($this->moveTable)(($this->addZone)('Patio'));
+    expect(($this->view)()['tables'][0])->toMatchArray(['name' => 'Bar', 'capacity' => 4, 'draftCapacity' => null, 'queuedCapacity' => ['people' => null]]);
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $after = ($this->view)();
+    expect($after['state'])->toBe('suspended')->and($after['tables'][0])->toMatchArray(['capacity' => null, 'active' => false, 'queuedCapacity' => null]);
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+});
+
+it('rejects every change in a mixed cutoff when the queued capacity is invalid', function (array $invalid) {
+    ($this->draft)(false);
+    ($this->queue)($this->table);
+    $this->table->forceFill(['capacity' => 4, 'queued_capacity' => $invalid])->save();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasErrors('revision');
+    expect($this->table->fresh()->capacity)->toBe(4)->and($this->table->fresh()->is_active)->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+})->with([[['people' => 100]], [['people' => '5']], [[]]]);
 
 it('reserves current, queued and draft zone names only in their own branch', function () {
     $id = ($this->addZone)('Patio');
@@ -667,6 +763,9 @@ it('keeps table reviews and queued changes local to the selected branch and tabl
     $east = $this->restaurant->createPendingBranch('east');
     $east->forceFill(['is_active' => true, 'resource_period_started_at' => $this->period])->save();
     $other = $east->tables()->create(['name' => 'Terrace']);
+    $this->put("$this->url/$other->id/capacity", ($this->reviewTable)($other, 'east') + ['capacity' => 5])->assertNotFound();
+    $this->post("$this->url/$other->id/capacity/confirm", ($this->reviewTable)($other, 'east'))->assertNotFound();
+    $this->delete("$this->url/$other->id/capacity/queue", ($this->reviewTable)($other, 'east'))->assertNotFound();
     $this->post("$this->url/$other->id/queue", ($this->reviewTable)($other, 'east'))->assertNotFound();
     $eastUrl = "$this->index/branches/east/tables";
     $this->post("$eastUrl/$other->id/queue", ($this->reviewTable)($other, 'east'))->assertSessionHasNoErrors();
@@ -684,10 +783,13 @@ it('keeps table reviews and queued changes local to the selected branch and tabl
 
 it('keeps the reviewed queue separate from reactivation and never reopens a suspended branch at a cutoff', function () {
     $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    ($this->saveCapacity)(4);
+    ($this->queueCapacity)();
     ($this->draft)(false);
     ($this->queue)($this->table);
     $old = ($this->cutoff)();
     $this->post("$this->index/branches/centro/activate", ['revision' => ($this->view)()['activationRevision'], 'confirmed' => true])->assertSessionHasNoErrors();
+    expect($this->table->fresh()->queued_capacity)->toBe(['people' => 4])->and($this->table->fresh()->capacity)->toBeNull();
     expect($this->table->fresh()->queued_active)->toBeFalse()->and($this->table->fresh()->is_active)->toBeTrue();
     $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
     $this->branch->fresh()->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
@@ -697,6 +799,8 @@ it('keeps the reviewed queue separate from reactivation and never reopens a susp
 });
 
 it('leaves the complete queue untouched if :dataset before cutoff confirmation', function (string $change) {
+    ($this->saveCapacity)(4);
+    ($this->queueCapacity)();
     ($this->draft)(false);
     ($this->queue)($this->table);
     $review = ($this->cutoff)();
@@ -708,6 +812,7 @@ it('leaves the complete queue untouched if :dataset before cutoff confirmation',
         'the restaurant withdraws' => $this->restaurant->update(['withdrawn_at' => now()]),
     };
     $this->post($this->cutoffUrl, $review)->assertForbidden();
+    expect($this->table->fresh()->queued_capacity)->toBe(['people' => 4])->and($this->table->fresh()->capacity)->toBeNull();
     expect($this->table->fresh()->queued_active)->toBeFalse()->and($this->table->fresh()->is_active)->toBeTrue();
     $this->assertDatabaseEmpty('branch_resource_periods');
     $this->assertDatabaseEmpty('branch_readiness_notices');

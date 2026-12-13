@@ -65,6 +65,7 @@ class EnsureDashboardAccess
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
                 'establishment.confirmTableName', 'establishment.unqueueTableName',
+                'establishment.tableCapacityDraft', 'establishment.confirmTableCapacity', 'establishment.unqueueTableCapacity',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',
                 'establishment.zoneDraft', 'establishment.discardZoneDraft', 'establishment.confirmZone', 'establishment.unqueueZone',
                 'establishment.tableZoneDraft', 'establishment.confirmTableZone', 'establishment.unqueueTableZone',

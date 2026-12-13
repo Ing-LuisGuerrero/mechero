@@ -10,6 +10,9 @@ use LogicException;
 /**
  * @property CarbonImmutable|null $applied_at
  * @property CarbonImmutable|null $renamed_at
+ * @property CarbonImmutable|null $capacity_changed_at
+ * @property array{people: positive-int|null}|null $draft_capacity
+ * @property array{people: positive-int|null}|null $queued_capacity
  * @property CarbonImmutable|null $zone_changed_at
  * @property bool|null $draft_active
  * @property bool|null $queued_active
@@ -17,12 +20,15 @@ use LogicException;
 #[Fillable(['name'])]
 class DiningTable extends Model
 {
+    public const MAX_CAPACITY = 99;
+
     public $timestamps = false;
 
     protected function casts(): array
     {
         return [
             'applied_at' => 'immutable_datetime', 'renamed_at' => 'immutable_datetime',
+            'capacity_changed_at' => 'immutable_datetime', 'draft_capacity' => 'array', 'queued_capacity' => 'array',
             'zone_changed_at' => 'immutable_datetime', 'has_zone_draft' => 'boolean', 'zone_queued' => 'boolean',
             'is_active' => 'boolean', 'draft_active' => 'boolean', 'queued_active' => 'boolean',
         ];
@@ -35,7 +41,7 @@ class DiningTable extends Model
             ->whereAny(['name', 'draft_name', 'queued_name'], $name)->doesntExist();
     }
 
-    public function saveDraft(Branch $branch, string $name): bool
+    public function saveDraft(Branch $branch, string $name, ?int $initialCapacity): bool
     {
         if ((! $branch->isInInitialSetup() && ! $branch->hasResourcePeriod())
             || ($this->exists && $this->branch_id !== $branch->id) || (! $this->applied_at && $this->queued_active !== null)) {
@@ -48,6 +54,7 @@ class DiningTable extends Model
             $this->draft_name = $name === $this->name || $name === $this->queued_name ? null : $name;
         } else {
             $this->name = $name;
+            $this->setCapacityDraft($initialCapacity);
         }
         $branch->tables()->save($this);
 
@@ -85,6 +92,71 @@ class DiningTable extends Model
         $this->queued_name = null;
         $this->save();
         $branch->increment('resource_queue_version');
+    }
+
+    /** @phpstan-assert-if-true int<1, 99>|null $people */
+    private static function validCapacity(mixed $people): bool
+    {
+        return $people === null || (is_int($people) && $people >= 1 && $people <= self::MAX_CAPACITY);
+    }
+
+    private function setCapacityDraft(?int $people): void
+    {
+        if (! self::validCapacity($people)) {
+            throw new LogicException('Table capacity must be between 1 and 99 people or unset.');
+        }
+        $change = ['people' => $people];
+        $this->draft_capacity = $people === $this->capacity || $change === $this->queued_capacity ? null : $change;
+    }
+
+    public function saveCapacityDraft(Branch $branch, ?int $people): void
+    {
+        if ($this->branch_id !== $branch->id || ! $this->applied_at || (! $branch->isInInitialSetup() && ! $branch->hasResourcePeriod())) {
+            throw new LogicException('Only an applied table at a configurable branch can change capacity separately.');
+        }
+        $this->setCapacityDraft($people);
+        $this->save();
+    }
+
+    public function confirmCapacity(Branch $branch, bool $queue): void
+    {
+        if ($this->branch_id !== $branch->id || ! $this->applied_at || ! $this->draft_capacity
+            || ! ($queue ? $branch->hasResourcePeriod() : $branch->isInInitialSetup())) {
+            throw new LogicException('Capacity can only be applied directly during initial setup.');
+        }
+        if ($queue) {
+            $this->queued_capacity = $this->draft_capacity;
+            $branch->increment('resource_queue_version');
+        } else {
+            $this->capacity = $this->draft_capacity['people'];
+            $this->capacity_changed_at = now()->toImmutable();
+        }
+        $this->draft_capacity = null;
+        $this->save();
+    }
+
+    public function unqueueCapacity(Branch $branch): void
+    {
+        if ($this->branch_id !== $branch->id || ! $this->applied_at || ! $branch->hasResourcePeriod() || ! $this->queued_capacity) {
+            throw new LogicException('This table has no independently queued capacity change at this branch.');
+        }
+        $this->draft_capacity ??= $this->queued_capacity;
+        $this->queued_capacity = null;
+        $this->save();
+        $branch->increment('resource_queue_version');
+    }
+
+    public function hasValidQueuedCapacity(): bool
+    {
+        if ($this->queued_capacity === null) {
+            return true;
+        }
+        if ((! $this->applied_at && ! $this->queued_active) || ! array_key_exists('people', $this->queued_capacity)) {
+            return false;
+        }
+        $people = $this->queued_capacity['people'];
+
+        return $people !== $this->capacity && self::validCapacity($people);
     }
 
     public function canMoveTo(Branch $branch, ?int $zoneId, bool $atCutoff): bool
@@ -155,7 +227,7 @@ class DiningTable extends Model
 
     public function hasQueuedChange(): bool
     {
-        return $this->queued_name !== null || $this->queued_active !== null || $this->zone_queued;
+        return $this->queued_name !== null || $this->queued_active !== null || $this->queued_capacity !== null || $this->zone_queued;
     }
 
     public function applyQueuedChanges(CarbonImmutable $now): void
@@ -169,6 +241,11 @@ class DiningTable extends Model
             $this->is_active = $this->queued_active;
             $this->applied_at = $now;
             $this->queued_active = null;
+        }
+        if ($this->queued_capacity !== null) {
+            $this->capacity = $this->queued_capacity['people'];
+            $this->capacity_changed_at = $now;
+            $this->queued_capacity = null;
         }
         if ($this->zone_queued) {
             $this->zone_id = $this->queued_zone_id;

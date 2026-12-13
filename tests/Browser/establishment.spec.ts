@@ -1,5 +1,124 @@
 import { expect, test } from '@playwright/test';
 
+test('an owner applies capacity during setup, then reviews the queued value separately from a newer draft', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-palma/establishment');
+    await page.getByLabel('Email address').fill('capacity@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const tables = page.getByRole('button', { name: 'Tables for centro' });
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    const field = dialog.getByLabel('Capacity (people)');
+    const row = dialog.getByRole('listitem');
+    await tables.click();
+    await expect(field).toHaveValue('');
+    await dialog.getByLabel('Table name or number').fill('Terrace 2');
+    await field.fill('100');
+    await click('Save draft');
+    await expect(dialog.getByRole('alert')).toHaveText(
+        'Enter a whole number from 1 to 99, or leave it blank.',
+    );
+    await expect(field).toHaveValue('100');
+    await field.fill('1');
+    await click('Save draft');
+    await expect(row).toContainText('Capacity: 1 person');
+    await click('Edit draft');
+    await field.fill('2');
+    await click('Save draft');
+    await click('Review');
+    await expect(dialog).toContainText('Capacity: 2 people');
+    await click('Apply now');
+    await click('Edit capacity');
+    await field.fill('4');
+    await click('Save draft');
+    await click('Review capacity');
+    await expect(dialog).toContainText('2 people → 4 people');
+    await click('Apply capacity now');
+    await expect(row).toContainText('Capacity: 4 people');
+    await click('Done');
+    await page.getByRole('button', { name: 'Review activation' }).click();
+    await click('Activate branch');
+    await expect(page.getByText('Active', { exact: true })).toBeVisible();
+    await tables.click();
+    await click('Edit capacity');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await field.fill('6');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/tables/*/capacity',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await click('Save draft');
+    try {
+        await expect(field).not.toBeEditable();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+    } finally {
+        release();
+    }
+    await click('Review capacity');
+    await expect(dialog).toContainText('4 people → 6 people');
+    await expect(dialog).not.toContainText('Apply capacity now');
+    await click('Queue capacity');
+    await expect(row).toContainText('Queued capacity → 6 people');
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Tables for centro' }).click();
+    await stale.getByRole('button', { name: 'Review cutoff (1)' }).click();
+    await click('Remove queued capacity');
+    await click('Remove queued capacity');
+    await expect(row).toContainText('Draft capacity → 6 people');
+    await click('Review capacity');
+    await click('Queue capacity');
+    await expect(row).toContainText('Queued capacity → 6 people');
+    await stale
+        .getByRole('button', { name: 'Apply next-period changes' })
+        .click();
+    await expect(stale.getByRole('alert')).toContainText('Nothing was applied');
+    await stale.close();
+    await click('Edit capacity');
+    await field.fill('8');
+    await click('Save draft');
+    await expect(row).toContainText('Draft capacity → 8 people');
+    await expect(row).toContainText('Capacity: 4 people');
+    await click('Review capacity');
+    await expect(dialog).toContainText('Replace queued capacity');
+    await click('Cancel');
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await click('Review cutoff (1)');
+    await expect(dialog).toContainText('Capacity: 4 people → 6 people');
+    await expect(dialog).not.toContainText('8 people');
+    await click('Apply next-period changes');
+    await expect(row).toContainText('Capacity: 6 people');
+    await expect(row).toContainText('Draft capacity → 8 people');
+    await click('Edit capacity');
+    await field.clear();
+    await click('Save draft');
+    await click('Review capacity');
+    await expect(dialog).toContainText('6 people → Not set');
+    await click('Queue capacity');
+    await click('Review cutoff (1)');
+    await expect(dialog).toContainText('Capacity: 6 people → Not set');
+    await click('Apply next-period changes');
+    await expect(row).toContainText('Capacity: Not set');
+    await expect(row).toContainText('Active · Applied');
+});
+
 test('a mixed branch stays pending until the owner applies a table and confirms the current modes', async ({
     page,
     context,

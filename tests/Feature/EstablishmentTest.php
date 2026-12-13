@@ -280,6 +280,9 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->post("$this->url/branches/east/tables/apply", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/$table->id/name/confirm", $review)->assertForbidden();
     $this->delete("$this->url/branches/east/tables/$table->id/name/queue", $review)->assertForbidden();
+    $this->put("$this->url/branches/east/tables/$table->id/capacity", $review + ['capacity' => 4])->assertForbidden();
+    $this->post("$this->url/branches/east/tables/$table->id/capacity/confirm", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/tables/$table->id/capacity/queue", $review)->assertForbidden();
     $this->put("$this->url/branches/east/tables/$table->id/availability", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
     $this->delete("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();

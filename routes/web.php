@@ -91,6 +91,9 @@ Route::prefix('{current_team}')
             Route::post('branches/{branch:slug}/tables/apply', 'applyTable')->name('applyTable');
             Route::post('branches/{branch:slug}/tables/{table}/name/confirm', 'confirmTableName')->name('confirmTableName');
             Route::delete('branches/{branch:slug}/tables/{table}/name/queue', 'unqueueTableName')->name('unqueueTableName');
+            Route::put('branches/{branch:slug}/tables/{table}/capacity', 'tableCapacityDraft')->name('tableCapacityDraft');
+            Route::post('branches/{branch:slug}/tables/{table}/capacity/confirm', 'confirmTableCapacity')->name('confirmTableCapacity');
+            Route::delete('branches/{branch:slug}/tables/{table}/capacity/queue', 'unqueueTableCapacity')->name('unqueueTableCapacity');
             Route::put('branches/{branch:slug}/tables/{table}/availability', 'tableAvailability')->name('tableAvailability');
             Route::post('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('queueTable');
             Route::delete('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('unqueueTable');

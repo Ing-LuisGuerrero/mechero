@@ -37,8 +37,10 @@ $kitchen = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'a
 $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assignments@example.test']), 'Casa Cedro', 'casa-cedro', 'centro');
 $patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
 $garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zones@example.test']), 'Casa Roble', 'casa-roble', 'centro');
+$terrace = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'capacity@example.test']), 'Casa Palma', 'casa-palma', 'centro');
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
-foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden] as $restaurant) {
+$terrace->branches()->sole()->selectServiceModes(true, false);
+foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
