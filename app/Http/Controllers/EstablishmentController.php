@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Concerns\PasswordValidationRules;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
@@ -14,9 +15,11 @@ use App\Services\BranchAvailability;
 use App\Services\DashboardManagement;
 use App\Services\EstablishmentChanges;
 use DateTimeZone;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -26,6 +29,8 @@ use Symfony\Component\Intl\Currencies;
 
 class EstablishmentController extends Controller
 {
+    use PasswordValidationRules;
+
     public function __construct(private readonly BranchAvailability $availability, private readonly EstablishmentChanges $changes) {}
 
     public function index(Request $request, Team $current_team): Response
@@ -37,6 +42,7 @@ class EstablishmentController extends Controller
         unset($configuration['version']);
 
         return Inertia::render('establishment', $configuration + [
+            'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
             'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'countries' => Countries::getNames('en'),
             'currencies' => $this->currencies(),
@@ -505,6 +511,32 @@ class EstablishmentController extends Controller
         return $this->saved($current_team, "Branch /$branch->slug is suspended. Its menu and Service are temporarily unavailable.");
     }
 
+    public function closePermanently(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $back = to_route('establishment.index', $current_team);
+        $validator = Validator::make($request->all(), [
+            'revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted'],
+        ] + $this->accountConfirmationRules());
+        if ($validator->fails()) {
+            return $back->withErrors($validator);
+        }
+
+        $data = $validator->validated();
+        try {
+            $closed = $this->availability->closePermanently(
+                $current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'],
+                $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
+            );
+        } catch (AuthenticationException $error) {
+            return $back->withErrors(['password' => $error->getMessage()]);
+        }
+        if (! $closed) {
+            return $back->withErrors(['revision' => 'Review the latest branch details. To close headquarters, first make another branch headquarters.']);
+        }
+
+        return $this->saved($current_team, "Branch /$branch->slug closed permanently. Its history and menu link are preserved.");
+    }
+
     public function store(Request $request, Team $current_team): RedirectResponse
     {
         $this->checkReview($request, $current_team, ManagementAction::CreateBranches);
@@ -621,6 +653,7 @@ class EstablishmentController extends Controller
             $reviews = $this->availability->reviews($restaurant, $locations);
             foreach ($locations as $index => $branch) {
                 $branches[$index] += $reviews[$branch->id];
+                $branches[$index]['closureRevision'] = $this->availability->closureRevision($restaurant, $branch, $headquarters->branch_id, $version);
             }
         }
 

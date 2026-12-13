@@ -86,6 +86,10 @@ Pending and suspended branches still allow authorized staffing, PIN preparation 
 
 **Review reactivation** becomes available when the branch meets all requirements. Staff with valid personal authentication can enter again under their current grants. Shared terminals require a fresh unlock. Neither transition extends any deadline, applies queued changes, starts a new resource period or affects Dashboard, another branch or another restaurant.
 
+**Close permanently** is irreversible. The verified owner with active employment must first move headquarters elsewhere if needed. Dashboard checks the reviewed restaurant, branch, state and headquarters again before checking the owner’s password and configured second factor. The same transaction ends employee sessions on the branch’s terminals. The branch keeps its history and permanent menu link, which now shows a closure notice and links to other active branches.
+
+No new grant can name the closed branch. Existing assignments keep their full scopes and remain removable. A pending invitation or reactivation naming that branch needs a valid replacement and a fresh recipient review within the original deadline. An unchanged all-branches offer still works, but never admits staff to the closed branch. Authorized staff can still list or revoke its terminals, but cannot pair or renew them. Closing a branch does not withdraw the restaurant.
+
 ## Personal Service and Dashboard share code, not credentials
 
 `PersonalAreaSessions` verifies password or signed passkey proof, configured MFA, the five-minute pending deadline and the 30-minute idle and 12-hour absolute deadlines. Each area uses separate challenge, pending and session tables. Laravel resolves `personal_service` only from its own encrypted host-only cookie. Personal Service supports sign-in and branch selection in the browser.

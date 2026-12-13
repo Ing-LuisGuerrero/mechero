@@ -14,6 +14,7 @@ enum ManagementAction
     case ActivateBranches;
     case SuspendBranches;
     case ReactivateBranches;
+    case PermanentlyCloseBranches;
     case ViewBranchResources;
     case ConfigureTables;
     case ConfigurePhysicalZones;
@@ -53,7 +54,8 @@ enum ManagementAction
             self::DeleteLabels, self::ChangeGlobalProductState, self::WithdrawProductsFromMenu,
             self::DeleteProducts, self::PublishSharedCommercialChanges, self::DiscardSharedCommercialChanges => PermissionScope::Restaurant,
             self::ViewBranchConfigurationAndReadiness, self::EditBranchConfiguration, self::ActivateBranches,
-            self::SuspendBranches, self::ReactivateBranches, self::ViewBranchResources, self::ConfigureTables,
+            self::SuspendBranches, self::ReactivateBranches, self::PermanentlyCloseBranches,
+            self::ViewBranchResources, self::ConfigureTables,
             self::ConfigurePhysicalZones, self::ConfigureWorkAreas, self::AssignProductWorkAreas,
             self::ViewBranchMenuConfiguration, self::EditBranchCatalogPrices, self::SetBranchCatalogEnablement,
             self::EditBranchProductSchedules, self::ManageBranchSoldOutState, self::PublishBranchCommercialChanges,

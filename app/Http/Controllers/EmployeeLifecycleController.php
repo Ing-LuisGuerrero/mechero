@@ -2,23 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Concerns\PasswordValidationRules;
 use App\Enums\EmploymentStatus;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
 use App\Models\Membership;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\AccountSecondFactor;
+use App\Services\AccountConfirmation;
 use App\Services\DatabaseClock;
 use App\Services\EmploymentChanges;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -27,7 +27,9 @@ use Inertia\Response;
 /** Owner actions run under EnsureDashboardAccess. Personal departure locks the account before the restaurant. */
 class EmployeeLifecycleController extends Controller
 {
-    public function __construct(private DatabaseClock $clock, private AccountSecondFactor $secondFactor, private EmploymentChanges $changes) {}
+    use PasswordValidationRules;
+
+    public function __construct(private DatabaseClock $clock, private AccountConfirmation $confirmation, private EmploymentChanges $changes) {}
 
     public function note(Request $request, Team $current_team, int $membership): JsonResponse
     {
@@ -116,11 +118,7 @@ class EmployeeLifecycleController extends Controller
         $validator = Validator::make($request->all(), [
             'attempt' => 'required|uuid', 'revision' => 'required|string|size:64',
             'confirmed' => 'accepted', 'reason' => $departure ? 'missing' : 'nullable|string|max:1000',
-        ] + ($terminate ? [
-            'password' => 'required|string',
-            'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/', 'prohibits:recovery_code'],
-            'recovery_code' => 'nullable|string|max:255|prohibits:code',
-        ] : []));
+        ] + ($terminate ? $this->accountConfirmationRules() : []));
         if ($validator->fails()) {
             return $review->withErrors($validator);
         }
@@ -138,19 +136,10 @@ class EmployeeLifecycleController extends Controller
         }
 
         if ($terminate) {
-            $key = 'termination:'.$actor->id;
-            if (RateLimiter::tooManyAttempts($key, 5)) {
-                return $review->withErrors(['password' => 'Too many attempts. Try again in a minute.']);
-            }
             try {
-                if (! Hash::check($data['password'], $actor->password)) {
-                    throw new AuthorizationException;
-                }
-                $this->secondFactor->verify($actor, $data['code'] ?? null, $data['recovery_code'] ?? null);
-            } catch (AuthorizationException) {
-                RateLimiter::hit($key);
-
-                return $review->withErrors(['password' => 'Could not verify your account. Check your credentials and try again.']);
+                $this->confirmation->verify($actor, 'termination', $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null);
+            } catch (AuthenticationException $error) {
+                return $review->withErrors(['password' => $error->getMessage()]);
             }
             $expires = $this->clock->now()->addMinutes(5);
         }

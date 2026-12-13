@@ -115,24 +115,26 @@ it('never applies a waiting :dataset to a different employee session', function 
     expect($result)->toBe('denied')->and($sessions->screen($this->team, 'proof')['actor']['name'])->toBe($this->owner->name);
 })->with(['unlock', 'activity']);
 
-it('denies a waiting terminal unlock when the owner suspends the branch first', function () {
+it('denies a waiting terminal unlock when the owner :dataset the branch first', function (string $action, string $field) {
     $key = base64_encode(random_bytes(32));
     config(['auth.service_pin_keys' => $key]);
-    $branch = $this->team->branches()->sole();
+    $branch = $this->team->createPendingBranch('north', 'North');
     $branch->update(['is_active' => true]);
     ServiceTerminal::forceCreate(['name' => 'Desk', 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', 'proof')]);
     app(ServicePinStore::class)->replace($this->team->memberships()->sole(), '047293');
     $selection = app(TerminalSessions::class)->screen($this->team, 'proof')['names'][0]['selection'];
-    $review = $this->dashboardAs($this->owner, $this->team)->get(route('establishment.index', $this->team))->assertOk()->inertiaProps('branches.0.suspensionRevision');
+    $branches = $this->dashboardAs($this->owner, $this->team)->get(route('establishment.index', $this->team))->assertOk()->inertiaProps('branches');
+    $revision = collect($branches)->sole('slug', 'north')[$field];
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
     $worker->setInput(json_encode([$this->schema, 'unlock', [$this->team->id, 'proof', $selection, '047293', $key]], JSON_THROW_ON_ERROR));
-    $result = afterLockedChange($this->team, $worker, function () use ($branch, $review) {
-        $this->post(route('establishment.suspend', [$this->team, $branch->slug]), ['revision' => $review, 'confirmed' => true])->assertRedirect()->assertSessionHasNoErrors();
+    $result = afterLockedChange($this->team, $worker, function () use ($branch, $action, $revision) {
+        $this->post(route("establishment.$action", [$this->team, $branch->slug]), ['revision' => $revision, 'confirmed' => true, 'password' => 'password'])
+            ->assertRedirect()->assertSessionHasNoErrors();
     });
     expect($result)->toBe('unavailable');
     $this->assertDatabaseEmpty('terminal_employee_sessions');
     $this->assertDatabaseEmpty('service_pin_retries');
-});
+})->with(['suspends' => ['suspend', 'suspensionRevision'], 'permanently closes' => ['closePermanently', 'closureRevision']]);
 
 it('rejects a correct PIN on a second terminal when the fifth failure commits first', function () {
     $key = base64_encode(random_bytes(32));

@@ -967,6 +967,98 @@ test('an owner can complete a branch profile in stages without opening the branc
     ).toBe(true);
 });
 
+test('an owner must review a branch again after a headquarters change and confirm their identity to close it permanently', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-mirto/establishment');
+    await page.getByLabel('Email address').fill('closure@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const close = (slug: string) =>
+        page.getByRole('button', { name: `Close /${slug} permanently` });
+    const dialog = page.getByRole('dialog');
+    const password = dialog.getByLabel('Your account password');
+    const checkbox = dialog.getByRole('checkbox');
+    const submit = dialog.getByRole('button', {
+        name: 'Close branch permanently',
+    });
+    await close('plaza').click();
+    await expect(dialog).toContainText('Plaza /plaza');
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other
+        .getByRole('button', { name: 'Make plaza headquarters' })
+        .click();
+    await other.getByRole('button', { name: 'Change headquarters' }).click();
+    await expect(
+        other.getByRole('button', { name: 'Close /centro permanently' }),
+    ).toBeVisible();
+    await password.fill('password');
+    await checkbox.check();
+    await submit.click();
+    await expect(page.getByRole('alert')).toContainText(
+        'Review the latest branch details',
+    );
+    await expect(close('plaza')).toHaveCount(0);
+    await close('centro').click();
+    await expect(dialog).toContainText('Active → Permanently closed');
+    await expect(password).toHaveValue('');
+    await password.fill('wrong');
+    await checkbox.check();
+    await submit.click();
+    await expect(dialog.getByRole('alert')).toContainText(
+        'Could not verify your account',
+    );
+    await expect(password).toHaveValue('');
+    await expect(checkbox).not.toBeChecked();
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await other.goto('/casa-mirto/menu/centro');
+    await expect(other.getByText('Water')).toBeVisible();
+    await password.fill('password');
+    await checkbox.check();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/centro/close',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await submit.click();
+    try {
+        await expect(submit).toBeDisabled();
+        await expect(submit).toHaveText('Closing');
+        await expect(password).not.toBeEditable();
+        await expect(checkbox).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeVisible();
+    } finally {
+        release();
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(
+        page.getByRole('button', { name: 'Edit name for centro' }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Plaza' })).toBeVisible();
+    await other.reload();
+    await expect(
+        other.getByText('This branch has permanently closed.'),
+    ).toBeVisible();
+    await expect(other.getByText('Water')).toHaveCount(0);
+    await other.close();
+});
+
 test('an owner creates pending branches and an older confirmation cannot replace the new headquarters', async ({
     page,
     context,

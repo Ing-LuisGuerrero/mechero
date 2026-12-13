@@ -187,7 +187,8 @@ it('allows pairing without list permission and rechecks the administrator’s br
 it('lets a revoke-only administrator confirm one device even after closure and withdrawal', function () {
     ($this->grant)(AccessPermission::RevokeTerminals);
     $other = ($this->terminal)($this->north);
-    $this->north->forceFill(['permanently_closed_at' => $this->time])->save();
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->north);
+    $this->getJson($this->url)->assertOk()->assertJsonCount(2, 'terminals');
     $this->restaurant->update(['withdrawn_at' => $this->time]);
     $this->dashboardAs($this->employee, $this->restaurant)->getJson($this->url)->assertForbidden();
     $review = $this->getJson($this->target.'/revocation')->assertOk()->assertJsonMissingPath('credential_hash')->json('revision');

@@ -44,11 +44,13 @@ final readonly class DashboardManagement
         };
     }
 
-    public function require(Action $action, ?Branch $branch = null): void
+    public function require(Action $action, ?Branch $branch = null): User
     {
         if (! $this->allows($action, $branch)) {
             throw new AuthorizationException;
         }
+
+        return $this->actor;
     }
 
     /** @param list<Branch> $branches All local changes in the server-side draft, never a client selection. */

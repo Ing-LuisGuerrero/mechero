@@ -26,4 +26,14 @@ trait PasswordValidationRules
     {
         return ['required', 'string', 'current_password'];
     }
+
+    /** @return array<string, list<string>> */
+    protected function accountConfirmationRules(): array
+    {
+        return [
+            'password' => ['required', 'string'],
+            'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/', 'prohibits:recovery_code'],
+            'recovery_code' => ['nullable', 'string', 'max:255', 'prohibits:code'],
+        ];
+    }
 }

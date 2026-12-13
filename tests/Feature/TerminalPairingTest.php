@@ -71,7 +71,7 @@ it('requires a matching screen and fresh account verification even for the owner
     $this->assertDatabaseEmpty('service_terminals');
 });
 
-it('lets the owner pair and renew a terminal during suspension without exposing employee names', function () {
+it('allows terminal renewal while suspended but preserves the original deadline if the branch then closes permanently', function () {
     $this->branch->update(['is_active' => true]);
     $index = "https://localhost/{$this->restaurant->slug}/establishment";
     $branches = $this->get($index)->assertOk()->inertiaProps('branches');
@@ -91,6 +91,12 @@ it('lets the owner pair and renew a terminal during suspension without exposing 
     $authorize($this->proof);
     $this->time = $this->time->addMinute();
     $authorize($this->pairing->start($this->browser)['proof']);
+    $expiry = ServiceTerminal::sole()->expiresAt();
+    $this->time = $this->time->addMinute();
+    $this->closeBranchPermanently($this->restaurant, $this->branch);
+    $this->pairing->start($this->browser);
+    $this->postJson("$this->url/pair", ['code' => $this->pairing->pending($this->browser)['code'], 'name' => 'Front desk'])->assertNotFound();
+    expect(ServiceTerminal::sole()->expiresAt())->toEqual($expiry);
 });
 
 it('binds a single use to the original screen and never extends the deadline on a second start', function () {
@@ -121,7 +127,7 @@ it('does not authorize a terminal after :dataset', function (string $change, str
         'sign-out' => app(DashboardSessions::class)->end($this->credential),
         'renaming' => $this->branch->update(['name' => 'South']),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
-        'closure' => $this->branch->forceFill(['permanently_closed_at' => $this->time])->save(),
+        'closure' => $this->closeBranchPermanently($this->restaurant, $this->branch),
     };
     expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow($exception);
 })->with([

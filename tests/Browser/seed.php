@@ -38,6 +38,7 @@ $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assi
 $patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
 $garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zones@example.test']), 'Casa Roble', 'casa-roble', 'centro');
 $terrace = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'capacity@example.test']), 'Casa Palma', 'casa-palma', 'centro');
+$mirto = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'closure@example.test']), 'Casa Mirto', 'casa-mirto', 'centro');
 $lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
 $terminalRestaurant = app(CreateTeam::class)->handle($lead, 'Casa Cobre', 'casa-cobre', 'centro');
 $centro = $terminalRestaurant->branches()->sole();
@@ -45,7 +46,7 @@ $terminalRestaurant->renameBranch($centro, 'Centro');
 $centro->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
 $terrace->branches()->sole()->selectServiceModes(true, false);
-foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $terminalRestaurant] as $restaurant) {
+foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $terminalRestaurant, $mirto] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
@@ -54,6 +55,8 @@ foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $termina
     $water = $restaurant->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $restaurant->categories()->create(['name' => 'Drinks'])->id]);
     $water->publish($water->draftRevision());
 }
+$mirto->branches()->sole()->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
+$mirto->createPendingBranch('plaza', 'Plaza');
 $counter = $cafe->branches()->sole();
 $counter->selectServiceModes(false, true);
 foreach (['Bar', 'Kitchen'] as $name) {

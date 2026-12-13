@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardSessions;
@@ -19,6 +20,16 @@ abstract class TestCase extends BaseTestCase
             ->withSession(['_token' => 'test-csrf'])
             ->withHeaders(['Origin' => url('/'), 'X-CSRF-TOKEN' => 'test-csrf',
                 'X-Dashboard-Context' => hash_hmac('sha256', (string) $restaurant->id, $credential)]);
+    }
+
+    protected function closeBranchPermanently(Team $restaurant, Branch $branch): void
+    {
+        $index = route('establishment.index', $restaurant);
+        $branches = $this->get($index)->assertOk()->inertiaProps('branches');
+        $review = collect($branches)->sole('slug', $branch->slug);
+        $this->post(route('establishment.closePermanently', [$restaurant, $branch->slug]), [
+            'revision' => $review['closureRevision'], 'confirmed' => true, 'password' => 'password',
+        ])->assertRedirect($index)->assertSessionHasNoErrors();
     }
 
     protected function skipUnlessFortifyHas(string $feature, ?string $message = null): void

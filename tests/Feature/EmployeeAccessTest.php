@@ -1150,12 +1150,22 @@ test('restaurant and branch identity isolation is enforced independently of the 
     expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(ModelNotFoundException::class);
 });
 
-test('withdrawal and permanent closure block new grants while removal remains available', function () {
-    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+it('retains a mixed role after permanent closure but blocks new grants and still allows removal', function () {
+    $ids = [$this->north->id, $this->south->id];
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, $ids);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->south);
     $other = employeeAt($this->restaurant);
-    expect(fn () => $this->roles->assign($this->restaurant, $this->owner, $other, $role))->toThrow(DomainException::class);
+    expect($this->permissions->roles($this->restaurant, $this->employee)->sole()->grants['service:access']['branch_ids'])->toBe($ids)
+        ->and(fn () => ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, $ids))->toThrow(DomainException::class)
+        ->and(fn () => $this->roles->assign($this->restaurant, $this->owner, $other, $role))->toThrow(DomainException::class);
+    $this->roles->remove($this->restaurant, $this->owner, $this->employee, $role);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('blocks new grants after withdrawal but still allows removal', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $this->restaurant->update(['withdrawn_at' => now()]);
     expect(fn () => ($this->createRole)(Template::ServiceAccess, Scope::AllBranches))->toThrow(DomainException::class)
         ->and(fn () => $this->roles->reviewCreation($this->restaurant, $this->owner, Template::ServiceAccess, Scope::AllBranches))->toThrow(DomainException::class);

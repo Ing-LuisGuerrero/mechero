@@ -27,13 +27,14 @@ beforeEach(function () {
 
 it('grants the active owner exactly the approved shared and local actions without activating a pending branch', function () {
     $local = [Action::ViewBranchConfigurationAndReadiness, Action::EditBranchConfiguration, Action::ActivateBranches,
-        Action::SuspendBranches, Action::ReactivateBranches, Action::ViewBranchResources, Action::ConfigureTables,
+        Action::SuspendBranches, Action::ReactivateBranches, Action::PermanentlyCloseBranches,
+        Action::ViewBranchResources, Action::ConfigureTables,
         Action::ConfigurePhysicalZones, Action::ConfigureWorkAreas, Action::AssignProductWorkAreas,
         Action::ViewBranchMenuConfiguration, Action::EditBranchCatalogPrices, Action::SetBranchCatalogEnablement,
         Action::EditBranchProductSchedules, Action::ManageBranchSoldOutState, Action::PublishBranchCommercialChanges,
         Action::DiscardBranchCommercialChanges];
     ($this->manage)(function (DashboardManagement $access) use ($local) {
-        expect(Action::cases())->toHaveCount(37);
+        expect(Action::cases())->toHaveCount(38);
         foreach (Action::cases() as $action) {
             expect($access->allows($action))->toBe(! in_array($action, $local, true))
                 ->and($access->allows($action, $this->north))->toBe(in_array($action, $local, true));

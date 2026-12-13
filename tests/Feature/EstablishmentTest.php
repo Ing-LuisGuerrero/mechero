@@ -3,6 +3,7 @@
 use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\BranchState;
+use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\ProductAreaAssignment;
@@ -138,6 +139,61 @@ it('moves headquarters only once per review and preserves all three branch confi
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id, 'version' => 3]);
 });
 
+it('requires a separate headquarters change and a fresh review before permanently closing that branch', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $this->restaurant->createPendingBranch('west');
+    $page = $this->get($this->url)->assertOk();
+    expect($page->inertiaProps('branches.0.closureRevision'))->toBeNull();
+    $review = ['revision' => $page->inertiaProps('branches.1.closureRevision'), 'confirmed' => true, 'password' => 'password'];
+    $this->post("$this->url/branches/west/close", $review)->assertSessionHasErrors('revision');
+    $this->put("$this->url/branches/east/headquarters", ($this->review)())->assertSessionHasNoErrors();
+    $this->post("$this->url/branches/east/close", $review)->assertSessionHasErrors('revision');
+    $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $east->id]);
+    $this->put("$this->url/branches/centro/headquarters", ($this->review)())->assertSessionHasNoErrors();
+    $this->post("$this->url/branches/east/close", $review)->assertSessionHasErrors('revision');
+    expect($this->restaurant->closedBranchIds())->toBe([]);
+
+    $this->closeBranchPermanently($this->restaurant, $east);
+    $this->post("$this->url/branches/east/close", $review)->assertForbidden();
+    $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => 'east'])->assertSessionHasErrors('branch_slug');
+    $this->patch($this->url, ($this->review)() + ['name' => 'Renamed'])->assertSessionHasNoErrors();
+    expect($east->fresh()->state())->toBe(BranchState::Closed)->and($east->fresh()->name)->toBe('La Parrilla');
+    $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id]);
+});
+
+it('checks explicit confirmation and the owner’s current password and second factor only for the reviewed branch', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['single-use']))])->save();
+    $page = $this->get($this->url)->assertInertia(fn ($p) => $p->where('requiresMfa', true));
+    $url = "$this->url/branches/east/close";
+    $data = ['revision' => $page->inertiaProps('branches.1.closureRevision'), 'confirmed' => true, 'password' => 'password'];
+    $recovery = ['recovery_code' => 'single-use'];
+    $this->post($url, ['confirmed' => false] + $data + $recovery)->assertSessionHasErrors('confirmed')->assertSessionMissing('_old_input');
+    $this->post($url, ['password' => 'wrong'] + $data + $recovery)->assertSessionHasErrors('password')->assertSessionMissing('_old_input');
+    $this->post($url, $data)->assertSessionHasErrors('password');
+    $this->post($url, $data + $recovery + ['code' => '123456'])->assertSessionHasErrors('code');
+    $this->patch("$this->url/branches/east", ($this->review)() + ['name' => 'Terrace'])->assertSessionHasNoErrors();
+    $this->post($url, $data + $recovery)->assertSessionHasErrors('revision');
+    expect($this->owner->fresh()->recoveryCodes())->toContain('single-use')->and($east->fresh()->state())->toBe(BranchState::Pending);
+
+    $revision = $this->get($this->url)->inertiaProps('branches.1.closureRevision');
+    $this->post($url, compact('revision') + $data + $recovery)->assertRedirect($this->url)->assertSessionHasNoErrors();
+    expect($this->owner->fresh()->recoveryCodes())->not->toContain('single-use')->and($east->fresh()->state())->toBe(BranchState::Closed);
+});
+
+it('refuses permanent closure when the owner loses :dataset after review', function (string $loss) {
+    $east = $this->restaurant->createPendingBranch('east');
+    $revision = $this->get($this->url)->inertiaProps('branches.1.closureRevision');
+    match ($loss) {
+        'ownership' => $this->restaurant->update(['owner_id' => User::factory()->create()->id]),
+        'active employment' => $this->restaurant->memberships()->sole()->update(['status' => EmploymentStatus::Inactive]),
+        'email verification' => $this->owner->forceFill(['email_verified_at' => null])->save(),
+    };
+    $this->post("$this->url/branches/east/close", compact('revision') + ['password' => 'password', 'confirmed' => true])->assertForbidden();
+    expect($east->fresh()->state())->toBe(BranchState::Pending);
+})->with(['ownership', 'active employment', 'email verification']);
+
 it('propagates a restaurant rename only to branches following it and restores the current name on request', function () {
     $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => 'east', 'name' => 'East'])->assertSessionHasNoErrors();
     $east = $this->restaurant->branches()->where('slug', 'east')->sole();
@@ -239,6 +295,7 @@ it('refuses to configure or designate a closed or foreign branch', function (str
     $this->post("$this->url/branches/$slug/area-assignments/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/activate", $review + ['confirmed' => true])->assertStatus($status);
     $this->post("$this->url/branches/$slug/suspend", $review + ['confirmed' => true])->assertStatus($status);
+    $this->post("$this->url/branches/$slug/close", $review + ['confirmed' => true, 'password' => 'password'])->assertStatus($status);
     $this->patch("$this->url/branches/$slug", $review + ['name' => 'Changed'])->assertStatus($status);
     $this->assertDatabaseMissing('branches', ['name' => 'Changed']);
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id]);
@@ -305,6 +362,7 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->post("$this->url/branches/east/resource-cutoff", $review)->assertForbidden();
     $this->post("$this->url/branches/east/activate", $review + ['confirmed' => true])->assertForbidden();
     $this->post("$this->url/branches/east/suspend", $review + ['confirmed' => true])->assertForbidden();
+    $this->post("$this->url/branches/east/close", $review + ['confirmed' => true, 'password' => 'password'])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();
     $this->patch($this->url, $review + ['name' => 'Changed'])->assertForbidden();

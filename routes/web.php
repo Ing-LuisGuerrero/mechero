@@ -115,6 +115,7 @@ Route::prefix('{current_team}')
             Route::post('branches/{branch:slug}/resource-cutoff', 'resourceCutoff')->name('resourceCutoff');
             Route::post('branches/{branch:slug}/activate', 'activate')->name('activate');
             Route::post('branches/{branch:slug}/suspend', 'suspend')->name('suspend');
+            Route::post('branches/{branch:slug}/close', 'closePermanently')->name('closePermanently');
             Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');
             Route::patch('branches/{branch:slug}', 'renameBranch')->name('renameBranch');
             Route::patch('/', 'rename')->name('rename');

@@ -281,10 +281,13 @@ describe('reactivation', function () {
         $this->recipient->forceFill(['email_verified_at' => null])->save();
         $this->actingAs($this->recipient)->post($this->url, $data)->assertRedirect(route('verification.notice'));
         $this->recipient->markEmailAsVerified();
-        DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]);
+        $deadline = EmployeeReactivation::sole()->expires_at;
+        $this->time = $this->time->addMinute();
+        $this->closeBranchPermanently($this->restaurant, $this->branch);
         $this->post($this->url, $data)->assertSessionHasErrors('decision');
         expect(EmployeeReactivation::sole()->status)->toBe('pending');
         ($this->change)('replace', [$this->all->id])->assertSessionHasNoErrors();
+        expect(EmployeeReactivation::sole()->expires_at)->toEqual($deadline);
         $this->post($this->url, ['decision' => 'accept', 'revision' => $this->get($this->url)->inertiaProps('revision')])->assertSessionHasNoErrors();
         expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->all->id]);
     });
@@ -738,18 +741,39 @@ it('allows cancellation without delegation but denies resend and view-only admin
     $this->assertDatabaseCount('employee_invitation_notices', 1);
 });
 
+it('honors a previously reviewed all-branches offer without allowing Service at a permanently closed branch', function () {
+    $other = $this->restaurant->branches()->where('slug', 'main')->sole();
+    $other->update(['is_active' => true]);
+    $this->branch->update(['is_active' => true]);
+    $id = $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $this->all->id, (string) Str::uuid());
+    $review = ($this->review)($id);
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->branch);
+    expect(($this->accept)($id, $review['revision']))->toBe('accepted')
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->recipient, $other))->toBeTrue()
+        ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->recipient, $this->branch))->toBeFalse();
+});
+
 it('requires a corrected offer after permanent closure and a fresh review even after switching back', function () {
-    $id = ($this->issue)();
+    $other = $this->restaurant->branches()->where('slug', 'main')->sole();
+    $other->update(['is_active' => true]);
+    $definition = new RoleDefinition($this->restaurant->id, 'Floor', Template::ServiceAccess, Scope::NamedBranches, [$other->id, $this->branch->id]);
+    $mixed = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $id = $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $mixed->id, (string) Str::uuid());
+    $deadline = EmployeeInvitation::sole()->expires_at;
     $original = ($this->review)($id);
     $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 1, $this->all->id);
-    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 2, $this->named->id);
+    $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 2, $mixed->id);
     expect(fn () => ($this->accept)($id, $original['revision']))->toThrow(DomainException::class);
-    DB::table('branches')->where('id', $this->branch->id)->update(['permanently_closed_at' => now()]);
+    $this->time = $this->time->addDay();
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->branch);
     $review = ($this->review)($id);
     expect($review['selectable'])->toBeFalse()->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
+    $this->assertDatabaseMissing('team_members', ['user_id' => $this->recipient->id]);
     expect($this->invitations->directory($this->restaurant, $this->owner)[0]['needsReplacement'])->toBeTrue();
     $this->invitations->replaceRole($this->restaurant, $this->owner, $id, 3, $this->all->id);
-    expect($this->invitations->directory($this->restaurant, $this->owner)[0]['needsReplacement'])->toBeFalse();
+    expect(EmployeeInvitation::sole()->expires_at)->toEqual($deadline)
+        ->and($this->invitations->directory($this->restaurant, $this->owner)[0]['needsReplacement'])->toBeFalse()
+        ->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
     expect(($this->accept)($id, ($this->review)($id)['revision']))->toBe('accepted');
 });
 

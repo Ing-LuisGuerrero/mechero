@@ -396,10 +396,31 @@ describe('after activation', function () {
         $this->get('/parrilla/menu/centro')->assertSee('temporarily out of service');
     });
 
-    it('ends only the suspended branch’s terminal sessions and preserves personal access and deadlines elsewhere', function () {
+    it('rejects an old closure review after suspension and reactivation and never reopens a closed branch', function () {
+        $west = $this->restaurant->createPendingBranch('west', 'West');
+        $west->update(['is_active' => true]);
+        $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
+        $review = ['revision' => ($this->readiness)()['closureRevision'], 'confirmed' => true, 'password' => 'password'];
+        $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        $this->post("$this->url/close", $review)->assertSessionHasErrors('revision');
+        $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+        $this->post("$this->url/close", $review)->assertSessionHasErrors('revision');
+        $this->get('/parrilla/menu/centro')->assertSee('Water');
+        $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        $reactivate = ($this->confirm)();
+        $this->closeBranchPermanently($this->restaurant, $this->branch);
+        $this->post("$this->url/activate", $reactivate)->assertForbidden();
+        $this->get('/parrilla/menu/centro')->assertOk()->assertSee('permanently closed')->assertSee('/parrilla/menu/west')
+            ->assertDontSee('Water')->assertDontSee('MXN');
+        $this->get('/parrilla/menu/west')->assertSee('Water');
+        expect($this->branch->fresh()->state())->toBe(BranchState::Closed);
+    });
+
+    it('ends only the affected terminal sessions and preserves unrelated access and deadlines on :dataset', function (bool $permanent) {
         $employee = User::factory()->create(['name' => 'Lina']);
         $west = $this->restaurant->createPendingBranch('west', 'West');
         $west->update(['is_active' => true]);
+        $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
         $other = app(CreateTeam::class)->handle($employee, 'Other', 'other', 'centro');
         $elsewhere = $other->branches()->sole();
         $elsewhere->update(['is_active' => true]);
@@ -424,7 +445,11 @@ describe('after activation', function () {
         $this->put("$this->url/hours", ($this->review)() + ['hours' => $this->profile['weekly_hours']])->assertSessionHasNoErrors();
 
         DB::table('service_pin_retries')->insert(['membership_id' => $member->id, 'failures' => 4]);
-        $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        if ($permanent) {
+            $this->closeBranchPermanently($this->restaurant, $this->branch);
+        } else {
+            $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        }
         expect(DB::table('terminal_employee_sessions')->sole())->toEqual($unaffected)
             ->and(fn () => $screen('desk'))->toThrow(HttpException::class)
             ->and($screen('west')['actor']['name'])->toBe('Lina');
@@ -432,14 +457,18 @@ describe('after activation', function () {
         $this->get("/service/parrilla/branches/$west->id")->assertInertia(fn ($page) => $page->where('branch', 'West'));
         $this->get("/service/other/branches/$elsewhere->id")->assertInertia(fn ($page) => $page->where('restaurant', 'Other'));
         $this->get('/parrilla/dashboard')->assertOk();
-        $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
-        $this->get($personal)->assertOk();
-        expect($screen('desk')['actor'])->toBeNull()->and($screen('bar')['actor'])->toBeNull()
-            ->and(DB::table('terminal_employee_sessions')->sole())->toEqual($unaffected)
+        if (! $permanent) {
+            $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+            $this->get($personal)->assertOk();
+            expect($screen('desk')['actor'])->toBeNull()->and($screen('bar')['actor'])->toBeNull();
+        }
+        expect(DB::table('terminal_employee_sessions')->sole())->toEqual($unaffected)
             ->and($deadlines())->toEqual($before);
         $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 4]);
-        expect($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeTrue();
-    });
+        if (! $permanent) {
+            expect($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeTrue();
+        }
+    })->with(['suspension' => false, 'permanent closure' => true]);
 
     it('keeps a PIN pause and rejects a terminal whose authorization expired during suspension', function () {
         $this->time = app(DatabaseClock::class)->now();

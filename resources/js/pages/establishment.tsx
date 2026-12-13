@@ -1,5 +1,6 @@
 import { Head, useForm, usePage } from '@inertiajs/react';
 import {
+    Archive,
     ArrowUpRight,
     Building2,
     ChevronRight,
@@ -37,6 +38,7 @@ import { show } from '@/routes/menu';
 import BranchService, {
     type ServiceSetup,
 } from './establishment/branch-service';
+import CloseBranchDialog from './establishment/close-branch-dialog';
 import DetailsDialog, { type Details } from './establishment/details-dialog';
 import HoursDialog, { type WeeklyHours } from './establishment/hours-dialog';
 import RegionDialog, { type Region } from './establishment/region-dialog';
@@ -44,6 +46,7 @@ import RegionDialog, { type Region } from './establishment/region-dialog';
 type Branch = ServiceSetup & {
     inherited: boolean;
     headquarters: boolean;
+    closureRevision: string | null;
     location: Details | null;
     timeZone: string | null;
     hours: WeeklyHours | null;
@@ -62,6 +65,7 @@ const states = {
 
 export default function Establishment({
     branches,
+    requiresMfa,
     revision,
     region,
     countries,
@@ -73,6 +77,7 @@ export default function Establishment({
     weekdays,
 }: {
     branches: Branch[];
+    requiresMfa: boolean;
     revision: string;
     region: Region;
     countries: Record<string, string>;
@@ -87,6 +92,7 @@ export default function Establishment({
     const { currentTeam, dashboard, errors } = props;
     const renamedBranches = flash.renamedBranches as string[] | undefined;
     const [edit, setEdit] = useState<Edit>();
+    const [closing, setClosing] = useState<Branch>();
     const [profile, setProfile] = useState<
         'region' | 'business' | { action: 'location' | 'hours'; branch: Branch }
     >();
@@ -325,6 +331,17 @@ export default function Establishment({
                                             Make headquarters
                                         </Button>
                                     )}
+                                    {branch.closureRevision && (
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                            aria-label={`Close /${branch.slug} permanently`}
+                                            onClick={() => setClosing(branch)}
+                                        >
+                                            <Archive /> Close permanently
+                                        </Button>
+                                    )}
                                 </div>
                             )}
                             <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t pt-3">
@@ -372,8 +389,18 @@ export default function Establishment({
                 <p className="text-sm text-muted-foreground">
                     Headquarters is an administrative label. Changing it won’t
                     affect branch operations.
+                    {writable &&
+                        ' To close headquarters, first make another branch headquarters.'}
                 </p>
             </section>
+            {closing && writable && (
+                <CloseBranchDialog
+                    branch={closing}
+                    state={states[closing.state]}
+                    requiresMfa={requiresMfa}
+                    close={() => setClosing(undefined)}
+                />
+            )}
             {edit && writable && (
                 <EstablishmentDialog
                     edit={edit}
