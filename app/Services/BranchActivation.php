@@ -6,7 +6,6 @@ use App\Enums\ActivationRequirement;
 use App\Enums\BranchState;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
-use App\Models\DiningTable;
 use App\Models\Team;
 
 /** DashboardSessions holds the restaurant lock across the review and the write. */
@@ -39,7 +38,7 @@ final readonly class BranchActivation
             if (! $branch->table_service && ! $branch->takeaway) {
                 $blockers[] = ActivationRequirement::Modes->value;
             }
-            if ($branch->table_service && ! $branch->tables->contains(fn (DiningTable $table) => $table->applied_at !== null && $table->is_active)) {
+            if ($branch->table_service && ! $branch->hasActiveTable()) {
                 $blockers[] = ActivationRequirement::Table->value;
             }
             $activationRevision = null;
@@ -65,7 +64,7 @@ final readonly class BranchActivation
         }
 
         if ($current->isInInitialSetup()) {
-            $current->resource_period_started_at = now();
+            $current->resource_period_started_at = now()->toImmutable();
         }
         $current->is_active = true;
         $current->suspended_at = null;

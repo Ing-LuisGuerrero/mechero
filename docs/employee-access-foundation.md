@@ -38,11 +38,17 @@ New branches start pending, including the first headquarters. In Dashboard → E
 
 The current basic catalog publishes the same priced items at every active branch. A published price of zero counts. Takeaway needs no table. Table service, alone or alongside takeaway, requires an active table explicitly applied at this branch. Saving a table draft has no effect on readiness. First activation starts the resource period. Reactivation preserves it and applies no pending changes.
 
+## Only the owner can apply queued table changes
+
+Before first activation, the owner can review and apply a new table immediately. After activation, Dashboard → Establishment → Tables separates current availability from drafts and queued changes. The owner saves a draft, reviews the difference and queues it. Removing a queued change returns it to drafts for editing. Neither step changes the current tables. New tables and changes between active and inactive follow the same rule, including during suspension.
+
+**Apply next-period changes** ends the resource period for that branch. The owner reviews every queued change together. Under the Dashboard restaurant lock, `EstablishmentChanges` checks the review, records the prior effective tables, applies the whole queue and starts the next period. A changed queue requires fresh review, even if someone removed and requeued identical values. Later drafts stay out of the confirmation. Hours, login and elapsed time never trigger it. The cutoff does not affect Service sessions, permissions or any other branch.
+
 ## Active branches keep Service access when a requirement goes missing
 
 Dashboard → Establishment identifies missing requirements and explains how to restore them. Unpublishing the last priced item leaves the public menu at its existing address with its categories and an empty-menu message. Neither that change nor an incomplete profile suspends a branch or ends an employee session. A later reactivation still requires a complete review.
 
-`EstablishmentChanges` records one notice per active branch when its published menu becomes empty or its complete profile becomes incomplete. The Dashboard restaurant lock covers both the write and the notice. Missing several fields still means one incomplete profile. A read, another edit while the same requirement is missing, or a repair schedules nothing. A later loss starts a new event. Renaming the restaurant lists the branches that inherited the new name in the owner’s result, without email.
+`EstablishmentChanges` records one notice per active branch when its published menu becomes empty, its complete profile becomes incomplete, or a cutoff leaves a table-service branch without its last active table. Replacing the last table in the same cutoff keeps the branch ready. Takeaway alone never needs a table. The Dashboard restaurant lock covers both the write and the notice. Missing several fields still means one incomplete profile. A read, another edit while the same requirement is missing, or a repair schedules nothing. A later loss starts a new event. Renaming the restaurant lists the branches that inherited the new name in the owner’s result, without email.
 
 `employees:deliver` resolves the current verified owner with active employment on each attempt. The message identifies the branch and the requirement that was lost. Its link opens Establishment under normal Dashboard authentication and authorization. The queue stores no recipient address, profile values or employee details. Delivery and cleanup use the same retry and expiry rules as employee email below.
 

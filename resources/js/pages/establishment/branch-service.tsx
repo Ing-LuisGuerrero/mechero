@@ -30,6 +30,8 @@ export type ServiceSetup = {
     initialSetup: boolean;
     tableService: boolean;
     takeaway: boolean;
+    periodStartedAt: string | null;
+    cutoffRevision: string | null;
     tables: DiningTable[];
     blockers: string[];
     activationRevision: string | null;
@@ -46,6 +48,11 @@ export default function BranchService({
     const [dialog, setDialog] = useState<'modes' | 'tables' | 'activate'>();
     const close = () => setDialog(undefined);
     const editable = branch.initialSetup && !dashboard!.readOnly;
+    const canEditTables =
+        editable || (!!branch.periodStartedAt && !dashboard!.readOnly);
+    const queued = branch.tables.filter(
+        (table) => table.queuedActive !== null,
+    ).length;
     const selected = [
         branch.tableService && 'Table service',
         branch.takeaway && 'Takeaway',
@@ -72,8 +79,10 @@ export default function BranchService({
                     {(branch.tableService || branch.tables.length > 0) && (
                         <p className="mt-1 text-muted-foreground">
                             {active} active {active === 1 ? 'table' : 'tables'}
-                            {branch.tables.some((table) => !table.appliedAt) &&
-                                ' · Unapplied drafts'}
+                            {branch.tables.some(
+                                (table) => table.draftActive !== null,
+                            ) && ' · Unapplied drafts'}
+                            {queued > 0 && ` · ${queued} queued`}
                         </p>
                     )}
                 </div>
@@ -88,7 +97,7 @@ export default function BranchService({
                             <Utensils /> Service modes
                         </Button>
                     )}
-                    {(editable || branch.tables.length > 0) && (
+                    {(canEditTables || branch.tables.length > 0) && (
                         <Button
                             size="sm"
                             variant="outline"
@@ -126,8 +135,9 @@ export default function BranchService({
                         )}
                         {blockers.includes('table') && (
                             <p>
-                                Apply at least one active table in this branch
-                                {editable && ', or choose Takeaway only'}.
+                                {editable
+                                    ? 'Apply at least one active table in this branch, or choose Takeaway only.'
+                                    : 'Table service needs an active table. In Tables, queue a table for activation and confirm the resource cutoff.'}
                             </p>
                         )}
                         {blockers.includes('menu') && (
@@ -177,7 +187,7 @@ export default function BranchService({
                 <TablesDialog
                     branch={branch}
                     revision={revision}
-                    editable={editable}
+                    editable={canEditTables}
                     close={close}
                 />
             )}

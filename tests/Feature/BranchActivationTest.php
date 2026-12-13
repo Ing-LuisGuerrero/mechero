@@ -63,7 +63,10 @@ it('opens only the confirmed takeaway branch and shows the published price even 
         ->and(array_column($permissions->availableServiceBranches($this->restaurant, $this->owner), 'id'))->toBe([$this->branch->id]);
     $this->post("$this->url/activate", $review)->assertSessionHasErrors('revision');
     $this->put("$this->url/modes", ($this->review)() + ['table_service' => true, 'takeaway' => false])->assertForbidden();
-    $this->post("$this->url/tables/draft", ($this->review)() + ['name' => 'After launch'])->assertForbidden();
+    $this->post("$this->url/tables/draft", ($this->review)() + ['name' => 'After launch'])->assertSessionHasNoErrors();
+    $draft = $this->branch->tables()->sole();
+    $this->post("$this->url/tables/apply", ($this->review)() + ['draft' => $draft->id, 'confirmed' => true])->assertForbidden();
+    expect($draft->fresh()->applied_at)->toBeNull()->and(($this->readiness)()['tableService'])->toBeFalse();
 });
 
 it('requires an applied active table in this branch for :dataset', function (bool $takeaway) {

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\BranchState;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
@@ -13,10 +14,11 @@ use LogicException;
 /**
  * @property array<string, string|null>|null $location
  * @property string|null $time_zone
+ * @property CarbonImmutable|null $resource_period_started_at
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'tables'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'table_queue_version', 'tables'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -42,6 +44,16 @@ class Branch extends Model
         return $this->state() === BranchState::Pending && $this->resource_period_started_at === null;
     }
 
+    public function hasResourcePeriod(): bool
+    {
+        return $this->resource_period_started_at !== null && in_array($this->state(), [BranchState::Active, BranchState::Suspended], true);
+    }
+
+    public function hasActiveTable(): bool
+    {
+        return $this->tables->contains(fn (DiningTable $table) => $table->applied_at !== null && $table->is_active);
+    }
+
     public function selectServiceModes(bool $tableService, bool $takeaway): void
     {
         if (! $this->isInInitialSetup()) {
@@ -54,8 +66,9 @@ class Branch extends Model
 
     public function saveTableDraft(string $name, ?DiningTable $draft): void
     {
-        if (! $this->isInInitialSetup() || ($draft && ($draft->branch_id !== $this->id || $draft->applied_at !== null))) {
-            throw new LogicException('Only a draft at this branch can change during initial setup.');
+        if ((! $this->isInInitialSetup() && ! $this->hasResourcePeriod())
+            || ($draft && ($draft->branch_id !== $this->id || $draft->applied_at !== null || $draft->queued_active !== null))) {
+            throw new LogicException('Only an unqueued draft at this branch can change.');
         }
         $this->tables()->save(($draft ?? new DiningTable)->fill(['name' => $name]));
     }
@@ -71,6 +84,53 @@ class Branch extends Model
         $draft->save();
 
         return $draft;
+    }
+
+    public function tableRevision(DiningTable $table): string
+    {
+        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->table_queue_version, $table], JSON_THROW_ON_ERROR));
+    }
+
+    public function saveAvailabilityDraft(DiningTable $table, bool $active): void
+    {
+        if (! $this->hasResourcePeriod() || $table->branch_id !== $this->id || ! $table->applied_at || $table->queued_active !== null) {
+            throw new LogicException('Only an applied table outside the queue can change availability.');
+        }
+        $table->draft_active = $active === $table->is_active ? null : $active;
+        $table->save();
+    }
+
+    public function changeTableQueue(DiningTable $table, bool $remove): void
+    {
+        if (! $this->hasResourcePeriod() || $table->branch_id !== $this->id
+            || ($remove ? $table->queued_active === null : $table->availabilityDraft() === null)) {
+            throw new LogicException('This table does not have the reviewed availability change.');
+        }
+        if ($remove) {
+            $table->draft_active = $table->applied_at ? $table->queued_active : null;
+            $table->queued_active = null;
+        } else {
+            $table->queued_active = $table->availabilityDraft();
+            $table->draft_active = null;
+        }
+        $table->save();
+        $this->increment('table_queue_version');
+    }
+
+    public function cutoffRevision(): ?string
+    {
+        if (! $this->hasResourcePeriod() || ! $this->tables->contains(fn (DiningTable $table) => $table->queued_active !== null)) {
+            return null;
+        }
+
+        // A later draft is outside the review. Removing and re-queueing the same values still changes the version.
+        $review = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->queued_active !== null)
+            ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'applied_at', 'is_active', 'queued_active']))->values();
+
+        return hash('sha256', json_encode([
+            $this->restaurant_id, $this->id, $this->name, $this->state(), $this->time_zone, $this->table_service,
+            $this->resource_period_started_at, $this->table_queue_version, $review,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /** @return list<string> */

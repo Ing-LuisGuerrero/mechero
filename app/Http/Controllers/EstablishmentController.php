@@ -145,9 +145,9 @@ class EstablishmentController extends Controller
     public function tableDraft(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
         $this->checkReview($request, $current_team, ManagementAction::ConfigureTables, $branch);
-        abort_unless($branch->isInInitialSetup(), 403);
+        abort_unless($branch->isInInitialSetup() || $branch->hasResourcePeriod(), 403);
         $request->validate(['draft' => ['nullable', 'integer', 'min:1']]);
-        $draft = $request->filled('draft') ? $branch->tables()->whereNull('applied_at')->findOrFail($request->integer('draft')) : null;
+        $draft = $request->filled('draft') ? $branch->tables()->whereNull(['applied_at', 'queued_active'])->findOrFail($request->integer('draft')) : null;
         $unique = Rule::unique('dining_tables', 'name')->where('branch_id', $branch->id);
         if ($draft) {
             $unique->ignore($draft);
@@ -157,7 +157,7 @@ class EstablishmentController extends Controller
         ]);
         $branch->saveTableDraft($data['name'], $draft);
 
-        return $this->saved($current_team, 'Table draft saved. Review it before applying.');
+        return $this->saved($current_team, 'Table draft saved. The current configuration is unchanged.');
     }
 
     public function applyTable(Request $request, Team $current_team, Branch $branch): RedirectResponse
@@ -168,6 +168,47 @@ class EstablishmentController extends Controller
         $table = $branch->applyInitialTable($request->integer('draft'));
 
         return $this->saved($current_team, "Table $table->name applied. The branch is still pending.");
+    }
+
+    public function tableAvailability(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        abort_unless($table->applied_at && $table->queued_active === null, 403);
+        $request->validate(['active' => ['required', 'boolean']]);
+        $branch->saveAvailabilityDraft($table, $request->boolean('active'));
+
+        return $this->saved($current_team, $table->draft_active === null ? 'Draft removed.' : 'Draft saved. Table availability is unchanged.');
+    }
+
+    public function tableQueue(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        $request->validate(['confirmed' => ['accepted']]);
+        $remove = $request->isMethod('delete');
+        abort_unless($remove ? $table->queued_active !== null : $table->availabilityDraft() !== null, 403);
+        $branch->changeTableQueue($table, $remove);
+
+        return $this->saved($current_team, $remove ? 'Removed from the queue and kept as a draft.' : 'Queued for the next resource cutoff. Table availability is unchanged.');
+    }
+
+    private function checkTableReview(Request $request, Branch $branch, DiningTable $table): void
+    {
+        $request->attributes->get('dashboardManagement')->require(ManagementAction::ConfigureTables, $branch);
+        abort_unless($branch->hasResourcePeriod(), 403);
+        $request->validate(['revision' => ['required', 'string', Rule::in([$branch->tableRevision($table)])]], [
+            'revision.in' => 'The table changed. Review the latest details before trying again.',
+        ]);
+    }
+
+    public function tableCutoff(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $request->attributes->get('dashboardManagement')->require(ManagementAction::ConfigureTables, $branch);
+        $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
+        if (! $this->changes->applyTableCutoff($current_team, $branch, $data['revision'])) {
+            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'The queue changed or cannot be applied. Review all queued changes again. Nothing was applied.']);
+        }
+
+        return $this->saved($current_team, "All queued changes applied at /$branch->slug. A new resource period has started.");
     }
 
     public function activate(Request $request, Team $current_team, Branch $branch): RedirectResponse
@@ -250,8 +291,12 @@ class EstablishmentController extends Controller
             'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
             'location' => $branch->location, 'timeZone' => $branch->time_zone, 'hours' => $branch->weekly_hours,
             'initialSetup' => $branch->isInInitialSetup(), 'tableService' => $branch->table_service, 'takeaway' => $branch->takeaway,
+            'periodStartedAt' => $branch->resource_period_started_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
+            'cutoffRevision' => $branch->cutoffRevision(),
             'tables' => $branch->tables->map(fn (DiningTable $table) => [
                 'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,
+                'draftActive' => $table->availabilityDraft(), 'queuedActive' => $table->queued_active,
+                'revision' => $branch->tableRevision($table),
                 'appliedAt' => $table->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
             ])->all(),
         ])->all());

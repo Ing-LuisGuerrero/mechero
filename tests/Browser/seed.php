@@ -32,13 +32,19 @@ app(CreateTeam::class)->handle(User::factory()->create(['email' => 'hours@exampl
 User::factory()->create(['email' => 'founder@example.test']);
 
 $launch = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'launch@example.test']), 'Casa Nopal', 'casa-nopal', 'centro');
-$launch->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
-$launch->branches()->sole()->forceFill([
-    'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
-    'weekly_hours' => array_fill_keys(Branch::WEEKDAYS, ['mode' => 'all_day', 'periods' => []]),
-])->save();
-$water = $launch->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $launch->categories()->create(['name' => 'Drinks'])->id]);
-$water->publish($water->draftRevision());
+$dining = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'tables@example.test']), 'Casa Olivo', 'casa-olivo', 'centro');
+foreach ([$launch, $dining] as $restaurant) {
+    $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
+    $restaurant->branches()->sole()->forceFill([
+        'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
+        'weekly_hours' => array_fill_keys(Branch::WEEKDAYS, ['mode' => 'all_day', 'periods' => []]),
+    ])->save();
+    $water = $restaurant->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $restaurant->categories()->create(['name' => 'Drinks'])->id]);
+    $water->publish($water->draftRevision());
+}
+$diningRoom = $dining->branches()->sole();
+$diningRoom->forceFill(['table_service' => true, 'is_active' => true, 'resource_period_started_at' => now()->subDays(2)])->save();
+$diningRoom->tables()->create(['name' => 'Terrace 2'])->forceFill(['is_active' => true, 'applied_at' => now()->subDays(2)])->save();
 
 $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);
 app(CreateTeam::class)->handle($manager, 'Casa Azul');

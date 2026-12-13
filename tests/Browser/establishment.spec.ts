@@ -118,6 +118,78 @@ test('a mixed branch stays pending until the owner applies a table and confirms 
     await stale.close();
 });
 
+test('an owner must review the whole queue again when another tab changes the next table cutoff', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/casa-olivo/establishment');
+    await page.getByLabel('Email address').fill('tables@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const tables = page.getByRole('button', { name: 'Tables for centro' });
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    await tables.click();
+    await click('Change status');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await expect(dialog).toContainText('Active → Inactive');
+    await click('Save draft');
+    await expect(dialog).toContainText('Draft → Inactive');
+    await click('Review');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await click('Queue change');
+    await expect(dialog).toContainText('No cutoff has been confirmed yet');
+    await expect(dialog).toContainText('Active · Applied');
+    await click('Remove from queue');
+    await click('Remove from queue');
+    await expect(dialog).toContainText('Draft → Inactive');
+    await click('Review');
+    await click('Queue change');
+    await click('Review cutoff (1)');
+    await expect(dialog).toContainText('no active tables');
+    await click('Cancel');
+    await expect(dialog).toContainText('Active · Applied');
+
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Tables for centro' }).click();
+    await stale.getByRole('button', { name: 'Review cutoff (1)' }).click();
+    await click('Add table');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await dialog.getByLabel('Table name or number').fill('Window 4');
+    await click('Save draft');
+    await click('Review');
+    await expect(dialog.getByRole('button', { name: 'Apply now' })).toHaveCount(
+        0,
+    );
+    await click('Queue change');
+    await click('Review cutoff (2)');
+    await expect(dialog).toContainText('Active → Inactive');
+    await expect(dialog).toContainText('Not applied → Active');
+    await expect(dialog).not.toContainText('no active tables');
+    await stale
+        .getByRole('button', { name: 'Apply next-period changes' })
+        .click();
+    await expect(stale.getByRole('alert')).toContainText('Nothing was applied');
+    await expect(stale.getByText('1 active table · 2 queued')).toBeVisible();
+    await stale.close();
+    await click('Apply next-period changes');
+    const row = dialog.getByRole('listitem');
+    await expect(row.filter({ hasText: 'Terrace 2' })).toContainText(
+        /Inactive · Applied .*America\/Monterrey/,
+    );
+    await expect(row.filter({ hasText: 'Window 4' })).toContainText(
+        /Active · Applied .*America\/Monterrey/,
+    );
+    await expect(dialog).not.toContainText('Review cutoff');
+    await click('Done');
+    await expect(
+        page.getByText('1 active table', { exact: true }),
+    ).toBeVisible();
+});
+
 test('an owner must re-enter a price when another tab changes the currency', async ({
     page,
     context,

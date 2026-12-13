@@ -240,7 +240,8 @@ it('refuses to configure or designate a closed or foreign branch', function (str
 })->with([['former', 403], ['outside', 404]]);
 
 it('blocks all establishment writes after :dataset', function (string $loss) {
-    $this->restaurant->createPendingBranch('east');
+    $east = $this->restaurant->createPendingBranch('east');
+    $table = $east->tables()->create(['name' => 'Window']);
     $review = ($this->review)();
     if ($loss === 'withdrawal') {
         $this->restaurant->update(['withdrawn_at' => now()]);
@@ -266,6 +267,10 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->put("$this->url/branches/east/modes", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/draft", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/apply", $review)->assertForbidden();
+    $this->put("$this->url/branches/east/tables/$table->id/availability", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/cutoff", $review)->assertForbidden();
     $this->post("$this->url/branches/east/activate", $review + ['confirmed' => true])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();

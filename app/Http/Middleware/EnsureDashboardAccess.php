@@ -64,6 +64,7 @@ class EnsureDashboardAccess
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
+                'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.tableCutoff',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',

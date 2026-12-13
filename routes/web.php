@@ -89,6 +89,10 @@ Route::prefix('{current_team}')
             Route::put('branches/{branch:slug}/modes', 'modes')->name('modes');
             Route::post('branches/{branch:slug}/tables/draft', 'tableDraft')->name('tableDraft');
             Route::post('branches/{branch:slug}/tables/apply', 'applyTable')->name('applyTable');
+            Route::put('branches/{branch:slug}/tables/{table}/availability', 'tableAvailability')->name('tableAvailability');
+            Route::post('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('queueTable');
+            Route::delete('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('unqueueTable');
+            Route::post('branches/{branch:slug}/tables/cutoff', 'tableCutoff')->name('tableCutoff');
             Route::post('branches/{branch:slug}/activate', 'activate')->name('activate');
             Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');
             Route::patch('branches/{branch:slug}', 'renameBranch')->name('renameBranch');
