@@ -66,7 +66,7 @@ class DashboardSessions extends PersonalAreaSessions
         }
 
         return hash('sha256', json_encode([$restaurant->id, $restaurant->slug, $restaurant->name,
-            $restaurant->withdrawn_at !== null, $owner, $grants, $delegation, $terminals], JSON_THROW_ON_ERROR));
+            $restaurant->withdrawn_at !== null, $restaurant->reactivation_version, $owner, $grants, $delegation, $terminals], JSON_THROW_ON_ERROR));
     }
 
     public function currentRevision(#[SensitiveParameter] string $credential, ?string $restaurantId): ?string

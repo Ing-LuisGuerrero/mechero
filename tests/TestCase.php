@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Http\DashboardCookies;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
@@ -19,7 +20,16 @@ abstract class TestCase extends BaseTestCase
         return $this->withCookie('mechero_dashboard_local', $credential)
             ->withSession(['_token' => 'test-csrf'])
             ->withHeaders(['Origin' => url('/'), 'X-CSRF-TOKEN' => 'test-csrf',
-                'X-Dashboard-Context' => hash_hmac('sha256', (string) $restaurant->id, $credential)]);
+                'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($restaurant->fresh(), $credential)]);
+    }
+
+    protected function withdrawRestaurant(Team $restaurant): void
+    {
+        $index = route('establishment.index', $restaurant);
+        $revision = $this->get($index)->assertOk()->inertiaProps('availability.revision');
+        $this->post(route('establishment.withdraw', $restaurant), [
+            'revision' => $revision, 'confirmed' => true, 'password' => 'password',
+        ])->assertRedirect($index)->assertSessionHasNoErrors();
     }
 
     protected function closeBranch(Team $restaurant, Branch $branch): void

@@ -61,6 +61,7 @@ class EnsureDashboardAccess
             $write = match ($request->route()?->getName()) {
                 'dashboard', 'employees', 'roles', 'deactivation.review', 'termination.review', 'delegation.edit', 'assignments.edit', 'employee-invitations.index', 'products.index', 'products.create', 'products.edit' => false,
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note', 'establishment.index' => false,
+                'establishment.withdraw', 'establishment.reactivate',
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate', 'establishment.suspend',
@@ -78,9 +79,9 @@ class EnsureDashboardAccess
                 'products.store', 'products.update', 'products.categories.store', 'products.publish', 'products.unpublish' => true,
                 default => abort(403),
             };
-            $binding = hash_hmac('sha256', (string) $restaurant->id, $credential);
 
-            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management, DashboardSession $session) use ($request, $next, $write, $binding): Response {
+            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management, DashboardSession $session) use ($request, $next, $write, $credential): Response {
+                $binding = $this->cookies->restaurantBinding($current, $credential);
                 $request->setUserResolver(fn () => $actor);
                 $request->attributes->set('dashboardSessionId', $session->id);
                 $owner = $actor->id === $current->owner_id;
@@ -108,7 +109,7 @@ class EnsureDashboardAccess
                 if (($write || $request->routeIs('terminals.*', 'owner-note')) && ! hash_equals($binding, (string) $request->header('X-Dashboard-Context'))) {
                     throw new AuthorizationException;
                 }
-                if ($write && $current->withdrawn_at !== null && ! $request->routeIs('assignments.remove', 'deactivation.store', 'termination.store', 'terminals.revoke')) {
+                if ($write && $current->withdrawn_at !== null && ! $request->routeIs('establishment.reactivate', 'assignments.remove', 'deactivation.store', 'termination.store', 'terminals.revoke')) {
                     throw new AuthorizationException;
                 }
                 $this->context->establish($current);
@@ -123,12 +124,13 @@ class EnsureDashboardAccess
                 if ($response->getStatusCode() >= 400) {
                     throw new HttpResponseException($response);
                 }
-                if ($write && $response->isRedirect()) {
-                    $request->session()->flash('dashboard_redirect', $binding);
+                $destination = $request->route('current_team');
+                if ($write && $response->isRedirect() && $destination instanceof Team) {
+                    $request->session()->flash('dashboard_redirect', $this->cookies->restaurantBinding($destination, $credential));
                 }
 
                 return $response;
-            }, writesAccount: $request->routeIs('termination.store', 'terminals.confirm', 'establishment.close'));
+            }, writesAccount: $request->routeIs('termination.store', 'terminals.confirm', 'establishment.close', 'establishment.withdraw', 'establishment.reactivate'));
         } catch (AuthorizationException) {
             if ($request->routeIs('owner-note')) {
                 return response()->json(['message' => 'Owner note unavailable.'], 403);

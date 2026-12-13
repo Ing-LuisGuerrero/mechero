@@ -94,7 +94,13 @@ No new grant can name the closed branch. Existing assignments keep their full sc
 
 Before separate activation, the owner must review everyone who would have Service access. Dashboard uses the terminal picker’s grant rules: active owner and active employees with named or all-branch Service grants, each listed once. Confirmation rechecks the list and readiness together under the restaurant lock. A changed list requires another review. Activation restores the published menu at its original address without reviving ended sessions, expired credentials or removed grants.
 
-When a restaurant’s `withdrawn_at` changes from empty to set, the database ends terminal employee sessions and advances the terminal version for every branch of that restaurant in the same write. A terminal that missed the change cannot reuse a previous employee selection. Device authorizations, PINs, retry pauses and sessions at other restaurants stay intact. Dashboard does not yet offer a restaurant withdrawal or return workflow.
+## Restaurant withdrawal and reactivation
+
+In Dashboard → Establishment, only the current verified owner with active employment can withdraw or reactivate the restaurant. Both actions require explicit confirmation, a fresh password and any configured second factor. Dashboard locks the account, restaurant and session and checks the review again before consuming a recovery code. A changed branch, pending offer set on withdrawal or staff access list on return requires a fresh review.
+
+**Withdraw restaurant** suspends active branches, hides all public menus and cancels pending employee invitations and reactivation requests. Pending, suspended and closed branches keep their states. The database ends terminal employee sessions and advances each branch’s terminal version, so even a terminal that missed withdrawal cannot reuse a previous selection. Device authorizations, PINs, retry pauses and sessions at other restaurants stay intact. Configuration and new grants are blocked. Existing permissions still govern reads, role removal, deactivation, termination, departure and terminal revocation.
+
+**Reactivate restaurant** has no deadline. The owner reviews all branches, active staff, assigned roles and delegation lists. Reactivation restores preparation only. It does not revive cancelled offers, removed grants, ended sessions or expired credentials. The restaurant’s new version invalidates older Dashboard forms and pending terminal confirmations. Staff need fresh personal Service authentication for this restaurant or a new terminal unlock. Each branch still requires separate readiness and staff review before Service and its published menu return. Neither action starts a new resource period or applies queued changes.
 
 ## Personal Service and Dashboard share code, not credentials
 

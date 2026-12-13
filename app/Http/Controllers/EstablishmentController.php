@@ -14,6 +14,7 @@ use App\Rules\PermanentSlug;
 use App\Services\BranchAvailability;
 use App\Services\DashboardManagement;
 use App\Services\EstablishmentChanges;
+use App\Services\RestaurantAvailability;
 use DateTimeZone;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\RedirectResponse;
@@ -33,7 +34,7 @@ class EstablishmentController extends Controller
 
     public function __construct(private readonly BranchAvailability $availability, private readonly EstablishmentChanges $changes) {}
 
-    public function index(Request $request, Team $current_team): Response
+    public function index(Request $request, Team $current_team, RestaurantAvailability $restaurants): Response
     {
         $management = $request->attributes->get('dashboardManagement');
         $management->require(ManagementAction::ViewSharedCatalog);
@@ -43,6 +44,7 @@ class EstablishmentController extends Controller
 
         return Inertia::render('establishment', $configuration + [
             'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
+            'availability' => $restaurants->review($current_team, $management, $request->attributes->get('dashboardSessionId')),
             'closedBranches' => $management->branchesFor(ManagementAction::ViewClosedBranches)->orderBy('name')->orderBy('slug')->get()
                 ->map(fn (Branch $branch) => $this->availability->reopeningReview($current_team, $branch)),
             'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
@@ -515,30 +517,50 @@ class EstablishmentController extends Controller
         return $this->saved($current_team, "Branch /$branch->slug is suspended. Its menu and Service are temporarily unavailable.");
     }
 
+    public function availability(Request $request, Team $current_team, RestaurantAvailability $restaurants): RedirectResponse
+    {
+        $reactivate = $request->routeIs('establishment.reactivate');
+
+        return $this->confirmAvailability($request, $current_team,
+            fn (array $data) => $restaurants->confirm(
+                $current_team, $request->attributes->get('dashboardManagement'), $request->attributes->get('dashboardSessionId'),
+                $reactivate, $data['revision'], $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
+            ),
+            'Restaurant details or access changed. Review the latest information before confirming again.',
+            $reactivate ? 'Restaurant reactivated for setup. Review staff access before activating each branch.'
+                : 'Restaurant withdrawn. Service and public menus are off at all branches.',
+        );
+    }
+
     public function close(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
-        $back = to_route('establishment.index', $current_team);
+        return $this->confirmAvailability($request, $current_team,
+            fn (array $data) => $this->availability->close(
+                $current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'],
+                $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
+            ),
+            'Review the latest branch details. To close headquarters, first make another branch headquarters.',
+            "Branch /$branch->slug closed. You can reopen it under Closed branches.",
+        );
+    }
+
+    /** @param callable(array<string, string>): bool $confirm */
+    private function confirmAvailability(Request $request, Team $restaurant, callable $confirm, string $stale, string $success): RedirectResponse
+    {
+        $back = to_route('establishment.index', $restaurant);
         $validator = Validator::make($request->all(), [
             'revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted'],
         ] + $this->accountConfirmationRules());
         if ($validator->fails()) {
             return $back->withErrors($validator);
         }
-
-        $data = $validator->validated();
         try {
-            $closed = $this->availability->close(
-                $current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'],
-                $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
-            );
+            $changed = $confirm($validator->validated());
         } catch (AuthenticationException $error) {
             return $back->withErrors(['password' => $error->getMessage()]);
         }
-        if (! $closed) {
-            return $back->withErrors(['revision' => 'Review the latest branch details. To close headquarters, first make another branch headquarters.']);
-        }
 
-        return $this->saved($current_team, "Branch /$branch->slug closed. You can reopen it under Closed branches.");
+        return $changed ? $this->saved($restaurant, $success) : $back->withErrors(['revision' => $stale]);
     }
 
     public function reopen(Request $request, Team $current_team, Branch $branch): RedirectResponse

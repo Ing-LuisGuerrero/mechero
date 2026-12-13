@@ -35,16 +35,19 @@ import {
     store,
 } from '@/routes/establishment';
 import { show } from '@/routes/menu';
+import { CloseBranchDialog } from './establishment/availability-dialog';
 import BranchService, {
     type ServiceSetup,
 } from './establishment/branch-service';
-import CloseBranchDialog from './establishment/close-branch-dialog';
 import ClosedBranches, {
     type ClosedBranch,
 } from './establishment/closed-branches';
 import DetailsDialog, { type Details } from './establishment/details-dialog';
 import HoursDialog, { type WeeklyHours } from './establishment/hours-dialog';
 import RegionDialog, { type Region } from './establishment/region-dialog';
+import RestaurantAvailability, {
+    type RestaurantReview,
+} from './establishment/restaurant-availability';
 
 type Branch = ServiceSetup & {
     inherited: boolean;
@@ -69,6 +72,7 @@ const states = {
 export default function Establishment({
     branches,
     closedBranches,
+    availability,
     requiresMfa,
     revision,
     region,
@@ -82,6 +86,7 @@ export default function Establishment({
 }: {
     branches: Branch[];
     closedBranches: ClosedBranch[];
+    availability: RestaurantReview;
     requiresMfa: boolean;
     revision: string;
     region: Region;
@@ -104,6 +109,27 @@ export default function Establishment({
     const restaurant = currentTeam!;
     const writable = !dashboard!.readOnly;
     const current = branches.find((branch) => branch.headquarters)!;
+    const restaurantAvailability = (
+        <RestaurantAvailability
+            review={availability}
+            requiresMfa={requiresMfa}
+            branches={[
+                ...branches.map(({ name, slug, state }) => ({
+                    name,
+                    slug,
+                    status:
+                        state === 'active'
+                            ? 'Active → Suspended'
+                            : states[state],
+                })),
+                ...closedBranches.map(({ name, slug }) => ({
+                    name,
+                    slug,
+                    status: 'Closed',
+                })),
+            ]}
+        />
+    );
 
     return (
         <main className="mx-auto w-full max-w-5xl space-y-8 p-4 sm:p-6 lg:p-10">
@@ -126,12 +152,6 @@ export default function Establishment({
                         </Button>
                     )}
                 </div>
-                {!writable && (
-                    <p className="text-sm text-muted-foreground">
-                        This restaurant has withdrawn. You can view its details
-                        only.
-                    </p>
-                )}
             </header>
             {errors.revision && (
                 <p
@@ -141,6 +161,7 @@ export default function Establishment({
                     {errors.revision}
                 </p>
             )}
+            {!writable && restaurantAvailability}
             {renamedBranches && (
                 <div
                     role="status"
@@ -401,6 +422,7 @@ export default function Establishment({
             {closedBranches.length > 0 && (
                 <ClosedBranches branches={closedBranches} />
             )}
+            {writable && restaurantAvailability}
             {closing && writable && (
                 <CloseBranchDialog
                     branch={closing}

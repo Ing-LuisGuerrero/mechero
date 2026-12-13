@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Http\DashboardCookies;
 use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DashboardSessions;
@@ -23,7 +24,7 @@ beforeEach(function () {
     $this->branch = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north']);
     $this->credential = app(DashboardSessions::class)->authenticateWithPassword($this->owner->email, 'password');
     $this->withCredentials()->withCookie('__Host-mechero_dashboard', $this->credential)->withSession(['_token' => 'csrf'])
-        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $this->credential)]);
+        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($this->restaurant, $this->credential)]);
     $this->url = "https://localhost/{$this->restaurant->slug}/branches/{$this->branch->id}/terminals";
     $this->pairing = app(TerminalPairing::class);
     $this->browser = hash('sha256', 'original');
@@ -97,6 +98,19 @@ it('allows terminal renewal while suspended but preserves the original deadline 
     $this->pairing->start($this->browser);
     $this->postJson("$this->url/pair", ['code' => $this->pairing->pending($this->browser)['code'], 'name' => 'Front desk'])->assertNotFound();
     expect(ServiceTerminal::sole()->expiresAt())->toEqual($expiry);
+});
+
+it('rejects a pairing confirmed before the restaurant withdrew and returned', function () {
+    $data = ($this->review)();
+    $this->postJson("$this->url/confirm", $data)->assertOk();
+    $this->withdrawRestaurant($this->restaurant);
+    $this->postJson("$this->url/pair", ['code' => $data['code'], 'name' => 'Front desk'])->assertForbidden();
+    $index = route('establishment.index', $this->restaurant);
+    $revision = $this->get($index)->assertOk()->inertiaProps('availability.revision');
+    $this->post("$index/reactivate", ['revision' => $revision, 'confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    expect($this->restaurant->fresh()->withdrawn_at)->toBeNull()
+        ->and(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow(HttpException::class);
+    $this->assertDatabaseEmpty('service_terminals');
 });
 
 it('rejects a pairing confirmed before a pending branch closed and reopened', function () {

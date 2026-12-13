@@ -967,10 +967,100 @@ test('an owner can complete a branch profile in stages without opening the branc
     ).toBe(true);
 });
 
+test('the owner withdraws the whole restaurant and reviews staff changes before allowing setup and then Service', async ({
+    page,
+    context,
+}) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-azahar/establishment');
+    await page.getByLabel('Email address').fill('withdrawal@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const password = dialog.getByLabel('Your account password');
+    const checkbox = dialog.getByRole('checkbox');
+    const confirm = async (action: string) => {
+        await password.fill('password');
+        await checkbox.check();
+        await dialog.getByRole('button', { name: action }).click();
+    };
+    const withdraw = page.getByRole('button', { name: 'Withdraw restaurant' });
+    const reactivate = page.getByRole('button', {
+        name: 'Reactivate restaurant',
+    });
+    await withdraw.click();
+    await expect(dialog).toContainText('Casa Azahar /casa-azahar');
+    await expect(dialog).toContainText('Active → Suspended');
+    await expect(dialog).toContainText('Plaza /plaza');
+    await expect(dialog).toContainText('Invitations: 1');
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    const other = await context.newPage();
+    await other.goto('/casa-azahar/menu/centro');
+    await expect(other.getByText('Water')).toBeVisible();
+    await withdraw.click();
+    await confirm('Withdraw restaurant');
+    await expect(reactivate).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add branch' })).toHaveCount(
+        0,
+    );
+    await other.reload();
+    await expect(
+        other.getByText('This restaurant is unavailable.'),
+    ).toBeVisible();
+    await expect(other.getByText('Water')).toHaveCount(0);
+
+    await reactivate.click();
+    await expect(dialog).toContainText('Active staff (3)');
+    await expect(dialog).toContainText('Elena Ruiz Owner');
+    await dialog.locator('summary').first().click();
+    await expect(dialog.getByText('Access Service').first()).toBeVisible();
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await other.goto('/casa-azahar/employees');
+    await other.getByRole('button', { name: 'Lina Ortiz, employee #' }).click();
+    await other
+        .getByRole('link', { name: /Manage roles for Lina Ortiz/ })
+        .click();
+    await other.getByRole('button', { name: 'Remove role' }).click();
+    await expect(other.getByText('Role removed.')).toBeVisible();
+    await confirm('Reactivate restaurant');
+    await expect(page.getByRole('alert')).toContainText(
+        'Restaurant details or access changed',
+    );
+    await reactivate.click();
+    await expect(dialog).toContainText('No roles assigned');
+    await expect(password).toHaveValue('');
+    await expect(checkbox).not.toBeChecked();
+    await confirm('Reactivate restaurant');
+    await expect(page.getByText('Service suspended')).toBeVisible();
+    await expect(
+        page.getByText('Restaurant reactivated for setup.', { exact: false }),
+    ).toBeVisible();
+    await other.goto('/casa-azahar/menu/centro');
+    await expect(
+        other.getByText('This branch is temporarily out of service.'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Review reactivation' }).click();
+    await expect(dialog).not.toContainText('Lina Ortiz');
+    await expect(dialog).toContainText('Mateo Cruz');
+    await checkbox.check();
+    await dialog.getByRole('button', { name: 'Reactivate branch' }).click();
+    await expect(page.getByText('Service available')).toBeVisible();
+    await other.reload();
+    await expect(other.getByText('Water')).toBeVisible();
+    await other.close();
+});
+
 test('the owner confirms closure, reopens for setup and reviews current Service access before restoring the menu', async ({
     page,
     context,
 }) => {
+    test.setTimeout(90_000);
     await page.setViewportSize({ width: 320, height: 680 });
     await page.goto('/casa-mirto/establishment');
     await page.getByLabel('Email address').fill('closure@example.test');

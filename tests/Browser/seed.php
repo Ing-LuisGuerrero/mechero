@@ -40,6 +40,8 @@ $garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zo
 $terrace = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'capacity@example.test']), 'Casa Palma', 'casa-palma', 'centro');
 $mirtoOwner = User::factory()->create(['email' => 'closure@example.test', 'name' => 'Rosa Vidal']);
 $mirto = app(CreateTeam::class)->handle($mirtoOwner, 'Casa Mirto', 'casa-mirto', 'centro');
+$azaharOwner = User::factory()->create(['email' => 'withdrawal@example.test', 'name' => 'Elena Ruiz']);
+$azahar = app(CreateTeam::class)->handle($azaharOwner, 'Casa Azahar', 'casa-azahar', 'centro');
 $lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
 $terminalRestaurant = app(CreateTeam::class)->handle($lead, 'Casa Cobre', 'casa-cobre', 'centro');
 $centro = $terminalRestaurant->branches()->sole();
@@ -47,7 +49,7 @@ $terminalRestaurant->renameBranch($centro, 'Centro');
 $centro->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
 $terrace->branches()->sole()->selectServiceModes(true, false);
-foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $terminalRestaurant, $mirto] as $restaurant) {
+foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $terminalRestaurant, $mirto, $azahar] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
@@ -56,8 +58,10 @@ foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $termina
     $water = $restaurant->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $restaurant->categories()->create(['name' => 'Drinks'])->id]);
     $water->publish($water->draftRevision());
 }
-$mirto->branches()->sole()->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
-$mirto->createPendingBranch('plaza', 'Plaza');
+foreach ([$mirto, $azahar] as $restaurant) {
+    $restaurant->branches()->sole()->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
+    $restaurant->createPendingBranch('plaza', 'Plaza');
+}
 $counter = $cafe->branches()->sole();
 $counter->selectServiceModes(false, true);
 foreach (['Bar', 'Kitchen'] as $name) {
@@ -85,12 +89,17 @@ $roles = app(RoleAdministration::class);
 $role = $roles->create($shop, $employer, $definition, $definition->revision(), (string) Str::uuid());
 $roles->assign($shop, $employer, $manager, $role);
 
-$definition = new RoleDefinition($mirto->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
-$floor = $roles->create($mirto, $mirtoOwner, $definition, $definition->revision(), (string) Str::uuid());
-foreach (['Lina Ortiz', 'Mateo Cruz'] as $name) {
-    $employee = User::factory()->create(compact('name'));
-    $mirto->members()->attach($employee);
-    $roles->assign($mirto, $mirtoOwner, $employee, $floor);
+foreach ([$mirto, $azahar] as $restaurant) {
+    $definition = new RoleDefinition($restaurant->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+    $floor = $roles->create($restaurant, $restaurant->owner, $definition, $definition->revision(), (string) Str::uuid());
+    foreach (['Lina Ortiz', 'Mateo Cruz'] as $name) {
+        $employee = User::factory()->create(compact('name'));
+        $restaurant->members()->attach($employee);
+        $roles->assign($restaurant, $restaurant->owner, $employee, $floor);
+    }
+    if ($restaurant->is($azahar)) {
+        app(EmployeeInvitations::class)->issue($azahar, $azaharOwner, 'staff@example.test', $floor->id, (string) Str::uuid());
+    }
 }
 
 $personal = User::factory()->create(['email' => 'service@example.test']);

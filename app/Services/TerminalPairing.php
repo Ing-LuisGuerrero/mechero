@@ -151,7 +151,8 @@ final class TerminalPairing
     private function revision(Team $restaurant, User $actor, int $session, Branch $branch, stdClass $pair, string $name): string
     {
         return hash_hmac('sha256', json_encode(['authorize-terminal', $actor->id, $actor->loginFingerprint(), $session,
-            $restaurant->id, $restaurant->name, $branch->id, $branch->name, $branch->label(), $branch->closure_version, $name, $pair->browser_hash,
+            $restaurant->id, $restaurant->name, $restaurant->reactivation_version,
+            $branch->id, $branch->name, $branch->label(), $branch->closure_version, $name, $pair->browser_hash,
             $pair->code, $pair->identifier, $pair->expires_at, $pair->source_generation, $pair->provisional_hash], JSON_THROW_ON_ERROR), config('app.key'));
     }
 }

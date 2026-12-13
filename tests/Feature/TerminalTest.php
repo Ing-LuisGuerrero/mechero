@@ -6,6 +6,7 @@ use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
+use App\Http\DashboardCookies;
 use App\Models\RoleSnapshot;
 use App\Models\ServiceTerminal;
 use App\Models\User;
@@ -168,7 +169,7 @@ it('allows pairing without list permission and rechecks the administrator’s br
     $role = ($this->grant)(AccessPermission::AuthorizeTerminals);
     $credential = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
     $this->withCookie('__Host-mechero_dashboard', $credential)->withSession(['_token' => 'csrf'])
-        ->withHeaders(['Origin' => secure_url('/'), 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $credential)]);
+        ->withHeaders(['Origin' => secure_url('/'), 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($this->restaurant, $credential)]);
     $pairing = app(TerminalPairing::class);
     $browser = hash('sha256', 'terminal');
     $stage = $pairing->start($browser);
@@ -189,7 +190,7 @@ it('lets a revoke-only administrator confirm one device even after closure and w
     $other = ($this->terminal)($this->north);
     $this->dashboardAs($this->owner, $this->restaurant)->closeBranch($this->restaurant, $this->north);
     $this->getJson($this->url)->assertOk()->assertJsonCount(2, 'terminals');
-    $this->restaurant->update(['withdrawn_at' => $this->time]);
+    $this->withdrawRestaurant($this->restaurant);
     $this->dashboardAs($this->employee, $this->restaurant)->getJson($this->url)->assertForbidden();
     $review = $this->getJson($this->target.'/revocation')->assertOk()->assertJsonMissingPath('credential_hash')->json('revision');
     $this->deleteJson($this->target, ['revision' => $review])->assertUnprocessable();

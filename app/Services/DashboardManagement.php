@@ -17,8 +17,16 @@ final readonly class DashboardManagement
 
     private function authorizedOwner(Action $action): bool
     {
-        return $this->restaurant->owner_id === $this->actor->id
-            && ($action->isRead() || ($this->writing && $this->restaurant->withdrawn_at === null));
+        if ($this->restaurant->owner_id !== $this->actor->id) {
+            return false;
+        }
+        if ($action->isRead()) {
+            return true;
+        }
+
+        return $this->writing && ($action === Action::ReactivateRestaurant
+            ? $this->restaurant->withdrawn_at !== null
+            : $this->restaurant->withdrawn_at === null);
     }
 
     /** @return HasMany<Branch, Team> */

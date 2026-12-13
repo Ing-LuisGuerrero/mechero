@@ -7,6 +7,8 @@ enum ManagementAction
 {
     case ViewRestaurantConfiguration;
     case EditRestaurantConfiguration;
+    case WithdrawRestaurant;
+    case ReactivateRestaurant;
     case ViewBranchConfigurationAndReadiness;
     case EditBranchConfiguration;
     case CreateBranches;
@@ -50,6 +52,7 @@ enum ManagementAction
     {
         return match ($this) {
             self::ViewRestaurantConfiguration, self::EditRestaurantConfiguration, self::CreateBranches,
+            self::WithdrawRestaurant, self::ReactivateRestaurant,
             self::ChangeHeadquarters, self::ViewSharedCatalog, self::CreateProducts, self::DuplicateProducts,
             self::EditSharedProductDefinitions, self::EditRestaurantCatalogPrices, self::CreateCategories,
             self::EditAndReorderCategories, self::DeleteCategories, self::CreateLabels, self::RenameLabels,

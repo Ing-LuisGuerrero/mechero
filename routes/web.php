@@ -81,6 +81,8 @@ Route::prefix('{current_team}')
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::prefix('establishment')->name('establishment.')->scopeBindings()->controller(EstablishmentController::class)->group(function () {
             Route::get('/', 'index')->name('index');
+            Route::post('withdraw', 'availability')->name('withdraw');
+            Route::post('reactivate', 'availability')->name('reactivate');
             Route::put('region', 'region')->name('region');
             Route::put('business', 'business')->name('business');
             Route::post('branches', 'store')->name('store');

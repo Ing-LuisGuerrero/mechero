@@ -22,8 +22,8 @@ export function useDashboardTools() {
             href: establishment.url(currentTeam.slug),
             icon: Store,
             description: dashboard.readOnly
-                ? 'View restaurant and branch details.'
-                : 'Manage restaurant names, branches and headquarters.',
+                ? 'Review details and reactivate the restaurant.'
+                : 'Manage restaurant settings, branches and availability.',
         });
     }
     if (dashboard.catalog) {

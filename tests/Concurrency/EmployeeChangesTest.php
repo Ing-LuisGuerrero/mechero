@@ -206,6 +206,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
     $revision = $this->invites->review($this->team, $this->employee, $id)['revision'];
     $result = respondAfter($this->team, $this->employee, route('offers.respond', $id), $revision, function () use ($change, $id, $revision, $delegate, $coworker) {
         match ($change) {
+            'withdrawal' => $this->dashboardAs($this->owner, $this->team)->withdrawRestaurant($this->team),
             'restoration' => [$delegate([]), $delegate([$this->service->id])],
             'replacement' => $this->invites->replaceRole($this->team, $this->owner, $id, 1, $this->admin->id),
             'owner' => $this->team->update(['owner_id' => $coworker->id]),
@@ -223,6 +224,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
     expect(app(DashboardSessions::class)->withAccess($other, $session, false, fn (User $user) => $user->id))->toBe($coworker->id);
 })->with([
     'loss and restoration of delegation' => ['restoration', 'cancelled'],
+    'restaurant withdrawal' => ['withdrawal', 'cancelled'],
     'role replacement' => ['replacement', 'pending'],
     'ownership change' => ['owner', 'cancelled'],
     'deadline' => ['expiry', 'expired'],

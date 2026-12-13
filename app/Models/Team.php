@@ -28,6 +28,7 @@ use Symfony\Component\Intl\Currencies;
  * @property string|null $country
  * @property array<string, string|null>|null $business_details
  * @property Carbon|null $withdrawn_at
+ * @property string|null $reactivation_version
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
@@ -36,7 +37,7 @@ use Symfony\Component\Intl\Currencies;
  * @property-read Collection<int, User> $members
  */
 #[Fillable(['owner_id', 'name', 'slug', 'is_personal', 'withdrawn_at'])]
-#[Hidden(['country', 'currency', 'language', 'clock', 'date_format', 'business_details'])]
+#[Hidden(['country', 'currency', 'language', 'clock', 'date_format', 'business_details', 'reactivation_version'])]
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */

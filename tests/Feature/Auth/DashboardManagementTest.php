@@ -36,9 +36,9 @@ it('grants the active owner exactly the approved shared and local actions withou
     $closed = [Action::ViewClosedBranches, Action::ReopenBranches];
     $this->south->forceFill(['is_active' => false, 'closed_at' => now()])->save();
     ($this->manage)(function (DashboardManagement $access) use ($local, $closed) {
-        expect(Action::cases())->toHaveCount(40);
+        expect(Action::cases())->toHaveCount(42);
         foreach (Action::cases() as $action) {
-            expect($access->allows($action))->toBe(! in_array($action, [...$local, ...$closed], true))
+            expect($access->allows($action))->toBe(! in_array($action, [...$local, ...$closed, Action::ReactivateRestaurant], true))
                 ->and($access->allows($action, $this->north))->toBe(in_array($action, $local, true))
                 ->and($access->allows($action, $this->south))->toBe(in_array($action, $closed, true));
         }
@@ -92,4 +92,12 @@ it('refuses business changes in read transactions and after withdrawal while all
     ($this->manage)($check, false);
     $this->restaurant->update(['withdrawn_at' => now()]);
     ($this->manage)($check);
+    ($this->manage)(function (DashboardManagement $access) {
+        foreach (Action::cases() as $action) {
+            if (! $action->isRead()) {
+                expect($access->allows($action))->toBe($action === Action::ReactivateRestaurant);
+            }
+        }
+    });
+    ($this->manage)(fn (DashboardManagement $access) => expect($access->allows(Action::ReactivateRestaurant))->toBeFalse(), false);
 });
