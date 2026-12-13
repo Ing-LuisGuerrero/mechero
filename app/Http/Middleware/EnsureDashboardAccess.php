@@ -63,6 +63,7 @@ class EnsureDashboardAccess
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note', 'establishment.index' => false,
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
+                'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',

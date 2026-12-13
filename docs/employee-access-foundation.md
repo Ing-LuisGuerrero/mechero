@@ -34,7 +34,9 @@ The selector, Dashboard and catalog use independent Dashboard authentication. Ac
 
 The result covers any branch in that restaurant, independently of branch-specific terminal/Service grants or navigation preferences. Read-only, Service-only and terminal-only employees, inactive/terminated employment, and pending invitations do not independently satisfy it. The transaction takes the existing restaurant-first shared lock; it changes no employment, assignment, delegation, branch state, session or terminal record and sends no notice. Removing the last non-owner administrator preserves coverage while the owner qualifies.
 
-New branches start pending, including the first headquarters. The active-branch creation command has been removed. Administrative staffing alone cannot establish readiness. Activation and reactivation must check staffing alongside the remaining requirements, without suspending an existing branch or revoking Service access when staffing is missing.
+New branches start pending, including the first headquarters. In Dashboard → Establishment, only the verified owner with active employment can confirm activation or reactivation. `BranchActivation` rechecks staffing, the branch profile, the published menu and every selected service mode under the Dashboard restaurant lock. Changing the menu invalidates an old activation review without invalidating unrelated profile edits. Loss of staffing alone never suspends a branch or revokes Service access.
+
+The current basic catalog publishes the same priced items at every active branch. A published price of zero counts. Takeaway needs no table. Table service, alone or alongside takeaway, requires an active table explicitly applied at this branch. Saving a table draft has no effect on readiness. First activation starts the resource period. Reactivation preserves it and applies no pending changes.
 
 ## Employees can prepare a PIN before their branch becomes active
 

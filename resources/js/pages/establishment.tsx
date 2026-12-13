@@ -33,14 +33,14 @@ import {
     store,
 } from '@/routes/establishment';
 import { show } from '@/routes/menu';
+import BranchService, {
+    type ServiceSetup,
+} from './establishment/branch-service';
 import DetailsDialog, { type Details } from './establishment/details-dialog';
 import HoursDialog, { type WeeklyHours } from './establishment/hours-dialog';
 import RegionDialog, { type Region } from './establishment/region-dialog';
 
-type Branch = {
-    name: string;
-    slug: string;
-    state: 'pending' | 'active' | 'suspended';
+type Branch = ServiceSetup & {
     inherited: boolean;
     headquarters: boolean;
     location: Details | null;
@@ -314,9 +314,7 @@ export default function Establishment({
                                 <p className="min-w-0 text-sm text-muted-foreground sm:max-w-[55%]">
                                     {branch.missing.length
                                         ? `Missing: ${branch.missing.join(', ')}`
-                                        : branch.state === 'pending'
-                                          ? 'Profile complete. The branch still needs activation.'
-                                          : 'Profile complete'}
+                                        : 'Profile complete'}
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                     <Button
@@ -347,6 +345,10 @@ export default function Establishment({
                                     </Button>
                                 </div>
                             </div>
+                            <BranchService
+                                branch={branch}
+                                revision={revision}
+                            />
                         </li>
                     ))}
                 </ul>

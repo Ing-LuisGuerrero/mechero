@@ -227,6 +227,10 @@ it('refuses to configure or designate a closed or foreign branch', function (str
     $this->put("$this->url/branches/$slug/headquarters", $review)->assertStatus($status);
     $this->put("$this->url/branches/$slug/location", $review + ['time_zone' => 'UTC'])->assertStatus($status);
     $this->put("$this->url/branches/$slug/hours", $review)->assertStatus($status);
+    $this->put("$this->url/branches/$slug/modes", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/tables/draft", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/tables/apply", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/activate", $review + ['confirmed' => true])->assertStatus($status);
     $this->patch("$this->url/branches/$slug", $review + ['name' => 'Changed'])->assertStatus($status);
     $this->assertDatabaseMissing('branches', ['name' => 'Changed']);
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id]);
@@ -256,6 +260,10 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->put("$this->url/business", $review + ['legal_name' => 'Changed'])->assertForbidden();
     $this->put("$this->url/branches/east/location", $review + ['time_zone' => 'UTC'])->assertForbidden();
     $this->put("$this->url/branches/east/hours", $review)->assertForbidden();
+    $this->put("$this->url/branches/east/modes", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/draft", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/apply", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/activate", $review + ['confirmed' => true])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();
     $this->patch("$this->url/branches/east", $review + ['name' => 'Changed'])->assertForbidden();
     $this->patch($this->url, $review + ['name' => 'Changed'])->assertForbidden();

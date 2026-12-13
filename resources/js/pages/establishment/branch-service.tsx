@@ -1,0 +1,314 @@
+import { Link, useForm, usePage } from '@inertiajs/react';
+import { Armchair, CircleCheck, ShoppingBag, Utensils } from 'lucide-react';
+import { useState } from 'react';
+import PendingActionButton from '@/components/pending-action-button';
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { activate, modes } from '@/routes/establishment';
+import { index as products } from '@/routes/products';
+import ProfileDialog, { useProfileSubmission } from './profile-dialog';
+import TablesDialog, { type DiningTable } from './tables-dialog';
+
+export type ServiceSetup = {
+    name: string;
+    slug: string;
+    state: 'pending' | 'active' | 'suspended';
+    initialSetup: boolean;
+    tableService: boolean;
+    takeaway: boolean;
+    tables: DiningTable[];
+    blockers: string[];
+    activationRevision: string | null;
+};
+
+export default function BranchService({
+    branch,
+    revision,
+}: {
+    branch: ServiceSetup;
+    revision: string;
+}) {
+    const { currentTeam, dashboard } = usePage().props;
+    const [dialog, setDialog] = useState<'modes' | 'tables' | 'activate'>();
+    const close = () => setDialog(undefined);
+    const editable = branch.initialSetup && !dashboard!.readOnly;
+    const selected = [
+        branch.tableService && 'Table service',
+        branch.takeaway && 'Takeaway',
+    ]
+        .filter(Boolean)
+        .join(' + ');
+    const active = branch.tables.filter(
+        (table) => table.appliedAt && table.active,
+    ).length;
+    const suspended = branch.state === 'suspended';
+    const { blockers } = branch;
+
+    return (
+        <div className="w-full space-y-3 border-t pt-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <p className="font-medium">
+                        {selected ||
+                            (editable
+                                ? 'Select at least one service mode.'
+                                : 'No service modes selected')}
+                    </p>
+                    {(branch.tableService || branch.tables.length > 0) && (
+                        <p className="mt-1 text-muted-foreground">
+                            {active} active {active === 1 ? 'table' : 'tables'}
+                            {branch.tables.some((table) => !table.appliedAt) &&
+                                ' · Unapplied drafts'}
+                        </p>
+                    )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    {editable && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Service modes for ${branch.slug}`}
+                            onClick={() => setDialog('modes')}
+                        >
+                            <Utensils /> Service modes
+                        </Button>
+                    )}
+                    {(editable || branch.tables.length > 0) && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Tables for ${branch.slug}`}
+                            onClick={() => setDialog('tables')}
+                        >
+                            <Armchair /> Tables
+                        </Button>
+                    )}
+                </div>
+            </div>
+            {!dashboard!.readOnly &&
+                blockers.some(
+                    (item) => item !== 'profile' && item !== 'modes',
+                ) && (
+                    <div className="space-y-1 rounded-lg bg-muted/60 px-4 py-3">
+                        <p className="font-medium">
+                            {branch.state === 'active'
+                                ? 'Needs attention'
+                                : suspended
+                                  ? 'Before reactivation'
+                                  : 'Before activation'}
+                        </p>
+                        {blockers.includes('table') && (
+                            <p>
+                                Apply at least one active table in this branch
+                                {editable && ', or choose Takeaway only'}.
+                            </p>
+                        )}
+                        {blockers.includes('menu') && (
+                            <p>
+                                Publish a priced item in{' '}
+                                <Link
+                                    className="font-medium underline underline-offset-2"
+                                    href={products(currentTeam!.slug)}
+                                >
+                                    Products
+                                </Link>
+                                .
+                            </p>
+                        )}
+                        {blockers.includes('staff') && (
+                            <p>This branch needs an active administrator.</p>
+                        )}
+                    </div>
+                )}
+            {branch.activationRevision && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 px-4 py-3 dark:bg-emerald-950/50">
+                    <span className="flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-300">
+                        <CircleCheck className="size-4" /> All requirements met
+                    </span>
+                    <Button size="sm" onClick={() => setDialog('activate')}>
+                        {suspended
+                            ? 'Review reactivation'
+                            : 'Review activation'}
+                    </Button>
+                </div>
+            )}
+            {dialog === 'modes' && editable && (
+                <ModesDialog
+                    branch={branch}
+                    revision={revision}
+                    close={close}
+                />
+            )}
+            {dialog === 'tables' && (
+                <TablesDialog
+                    branch={branch}
+                    revision={revision}
+                    editable={editable}
+                    close={close}
+                />
+            )}
+            {dialog === 'activate' && branch.activationRevision && (
+                <ActivationDialog
+                    branch={branch}
+                    selected={selected}
+                    close={close}
+                />
+            )}
+        </div>
+    );
+}
+
+function ModesDialog({
+    branch,
+    revision,
+    close,
+}: {
+    branch: ServiceSetup;
+    revision: string;
+    close: () => void;
+}) {
+    const { restaurant, options } = useProfileSubmission(close);
+    const form = useForm({
+        revision,
+        table_service: branch.tableService,
+        takeaway: branch.takeaway,
+    });
+    return (
+        <ProfileDialog
+            title="Service modes"
+            description={`Choose one or both for ${branch.name} /${branch.slug}. Saving won’t activate the branch.`}
+            close={close}
+            processing={form.processing}
+            dirty={form.isDirty}
+            submit={() =>
+                form.submit(modes([restaurant, branch.slug]), options)
+            }
+        >
+            {(
+                [
+                    [
+                        'table_service',
+                        'Table service',
+                        'Requires at least one active table applied here.',
+                        Utensils,
+                    ],
+                    [
+                        'takeaway',
+                        'Takeaway',
+                        'No tables or pickup station required.',
+                        ShoppingBag,
+                    ],
+                ] as const
+            ).map(([key, title, hint, Icon]) => (
+                <label
+                    key={key}
+                    className="flex items-start gap-3 rounded-lg border p-4 has-checked:border-primary has-checked:bg-muted/40"
+                >
+                    <Icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                    <span className="flex-1 text-sm">
+                        <span className="block font-medium">{title}</span>
+                        <span className="mt-1 block text-muted-foreground">
+                            {hint}
+                        </span>
+                    </span>
+                    <input
+                        type="checkbox"
+                        aria-label={title}
+                        className="mt-0.5 size-5 shrink-0 accent-primary"
+                        disabled={form.processing}
+                        checked={form.data[key]}
+                        onChange={(event) =>
+                            form.setData(key, event.target.checked)
+                        }
+                    />
+                </label>
+            ))}
+        </ProfileDialog>
+    );
+}
+
+function ActivationDialog({
+    branch,
+    selected,
+    close,
+}: {
+    branch: ServiceSetup;
+    selected: string;
+    close: () => void;
+}) {
+    const { restaurant, options } = useProfileSubmission(close);
+    const form = useForm({
+        revision: branch.activationRevision,
+        confirmed: true,
+    });
+    const suspended = branch.state === 'suspended';
+    const action = suspended ? 'Reactivate branch' : 'Activate branch';
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !form.processing) close();
+            }}
+        >
+            <DialogContent className="max-h-[92dvh] grid-cols-1 overflow-y-auto">
+                <DialogHeader className="text-left">
+                    <DialogTitle>{action}?</DialogTitle>
+                    <DialogDescription>
+                        Customers will see the published menu and authorized
+                        staff can enter Service.
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-1 rounded-lg border bg-muted/40 p-4 text-sm">
+                    <p className="font-semibold wrap-anywhere">
+                        {branch.name} /{branch.slug}
+                    </p>
+                    <p>{selected}</p>
+                    <p className="pt-2 text-muted-foreground">
+                        {suspended ? 'Suspended' : 'Setup pending'} → Active
+                    </p>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                    {suspended
+                        ? 'Reactivation keeps the current resource period. It won’t apply pending changes or restore ended sessions.'
+                        : 'You won’t be able to change service modes after activation.'}
+                    {!suspended &&
+                        branch.tables.some((table) => !table.appliedAt) &&
+                        ' Table drafts will stay unapplied.'}
+                </p>
+                <DialogFooter>
+                    <Button
+                        variant="outline"
+                        disabled={form.processing}
+                        onClick={close}
+                    >
+                        Cancel
+                    </Button>
+                    <PendingActionButton
+                        processing={form.processing}
+                        pendingLabel={suspended ? 'Reactivating' : 'Activating'}
+                        status={
+                            suspended
+                                ? 'Reactivating branch'
+                                : 'Activating branch'
+                        }
+                        onClick={() =>
+                            form.submit(
+                                activate([restaurant, branch.slug]),
+                                options,
+                            )
+                        }
+                    >
+                        {action}
+                    </PendingActionButton>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}

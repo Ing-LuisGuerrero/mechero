@@ -116,6 +116,28 @@ class Team extends Model
         return $this->products()->whereNotNull('currency')->exists();
     }
 
+    /**
+     * Basic products share one published presentation and price across all branches.
+     *
+     * @return array<string, list<array<string, string|null>>>
+     */
+    public function publishedMenu(): array
+    {
+        $menu = array_fill_keys($this->categories()->orderBy('name')->pluck('name')->all(), []);
+        if ($this->currency === null) {
+            return $menu;
+        }
+        $products = $this->products()->where('currency', $this->currency)->whereNotNull('published')
+            ->orderBy('id')->pluck('published')->sortBy('name');
+        foreach ($products as $offer) {
+            if (isset($menu[$offer['category']], $offer['price']) && Product::validPrice($offer['price'], $this->currency)) {
+                $menu[$offer['category']][] = $offer;
+            }
+        }
+
+        return $menu;
+    }
+
     /** @return array{code: string, digits: int}|null */
     public function catalogCurrency(): ?array
     {

@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Enums\ManagementAction;
 use App\Models\Branch;
+use App\Models\DiningTable;
 use App\Models\Team;
 use App\Rules\PermanentSlug;
+use App\Services\BranchActivation;
 use App\Services\DashboardManagement;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
@@ -19,9 +21,11 @@ use Symfony\Component\Intl\Currencies;
 
 class EstablishmentController extends Controller
 {
+    public function __construct(private readonly BranchActivation $activation) {}
+
     public function index(Request $request, Team $current_team): Response
     {
-        $configuration = $this->configuration($current_team, $request->attributes->get('dashboardManagement'));
+        $configuration = $this->configuration($current_team, $request->attributes->get('dashboardManagement'), includeReadiness: true);
 
         unset($configuration['version']);
 
@@ -128,6 +132,54 @@ class EstablishmentController extends Controller
         return $this->saved($current_team, 'Weekly hours saved. Branch status is unchanged.');
     }
 
+    public function modes(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::EditBranchConfiguration, $branch);
+        abort_unless($branch->isInInitialSetup(), 403);
+        $request->validate(['table_service' => ['required', 'boolean'], 'takeaway' => ['required', 'boolean']]);
+        $branch->selectServiceModes($request->boolean('table_service'), $request->boolean('takeaway'));
+
+        return $this->saved($current_team, 'Service modes saved. The branch is still pending.');
+    }
+
+    public function tableDraft(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::ConfigureTables, $branch);
+        abort_unless($branch->isInInitialSetup(), 403);
+        $request->validate(['draft' => ['nullable', 'integer', 'min:1']]);
+        $draft = $request->filled('draft') ? $branch->tables()->whereNull('applied_at')->findOrFail($request->integer('draft')) : null;
+        $unique = Rule::unique('dining_tables', 'name')->where('branch_id', $branch->id);
+        if ($draft) {
+            $unique->ignore($draft);
+        }
+        $data = $request->validate(['name' => ['required', 'string', 'max:255', $unique]], [
+            'name.unique' => 'This branch already has a table or draft with that name or number.',
+        ]);
+        $branch->saveTableDraft($data['name'], $draft);
+
+        return $this->saved($current_team, 'Table draft saved. Review it before applying.');
+    }
+
+    public function applyTable(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::ConfigureTables, $branch);
+        abort_unless($branch->isInInitialSetup(), 403);
+        $request->validate(['draft' => ['required', 'integer', 'min:1'], 'confirmed' => ['accepted']]);
+        $table = $branch->applyInitialTable($request->integer('draft'));
+
+        return $this->saved($current_team, "Table $table->name applied. The branch is still pending.");
+    }
+
+    public function activate(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
+        if (! $this->activation->confirm($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
+            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'Branch readiness changed. Review the latest requirements before confirming again.']);
+        }
+
+        return $this->saved($current_team, "Branch /$branch->slug is active. Its menu is public and authorized staff can enter Service.");
+    }
+
     public function store(Request $request, Team $current_team): RedirectResponse
     {
         $this->checkReview($request, $current_team, ManagementAction::CreateBranches);
@@ -181,20 +233,34 @@ class EstablishmentController extends Controller
     }
 
     /** @return array{branches: list<array<string, mixed>>, region: array<string, mixed>, business: array<string, string|null>|null, revision: string, version: int} */
-    private function configuration(Team $restaurant, DashboardManagement $management): array
+    private function configuration(Team $restaurant, DashboardManagement $management, bool $includeReadiness = false): array
     {
         $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id)->sole();
-        $branches = array_values($management->branchesFor(ManagementAction::ViewBranchConfigurationAndReadiness)
-            ->orderBy('name')->orderBy('slug')->get()->map(fn (Branch $branch) => [
-                'name' => $branch->name, 'slug' => $branch->slug, 'state' => $branch->state()->value,
-                'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
-                'location' => $branch->location, 'timeZone' => $branch->time_zone, 'hours' => $branch->weekly_hours,
-                'missing' => $branch->missingProfileFields($restaurant),
-            ])->all());
+        $locations = $management->branchesFor(ManagementAction::ViewBranchConfigurationAndReadiness)
+            ->whereIn('id', $management->branchesFor(ManagementAction::ViewBranchResources)->select('id'))
+            ->with('tables')->orderBy('name')->orderBy('slug')->get();
+        $branches = array_values($locations->map(fn (Branch $branch) => [
+            'name' => $branch->name, 'slug' => $branch->slug, 'state' => $branch->state()->value,
+            'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
+            'location' => $branch->location, 'timeZone' => $branch->time_zone, 'hours' => $branch->weekly_hours,
+            'initialSetup' => $branch->isInInitialSetup(), 'tableService' => $branch->table_service, 'takeaway' => $branch->takeaway,
+            'tables' => $branch->tables->map(fn (DiningTable $table) => [
+                'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,
+                'appliedAt' => $table->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
+            ])->all(),
+        ])->all());
         $version = $headquarters->version;
         $region = $restaurant->only(['country', 'currency', 'language', 'date_format', 'clock']);
         $business = $restaurant->business_details;
         $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $business, $version, $branches], JSON_THROW_ON_ERROR));
+
+        // Publishing a new menu invalidates activation reviews, not unrelated profile edits.
+        if ($includeReadiness) {
+            $reviews = $this->activation->reviews($restaurant, $locations);
+            foreach ($locations as $index => $branch) {
+                $branches[$index] += $reviews[$branch->id];
+            }
+        }
 
         return compact('branches', 'region', 'business', 'revision', 'version');
     }

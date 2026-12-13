@@ -4,6 +4,7 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
+use App\Models\Branch;
 use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
@@ -29,6 +30,15 @@ User::factory()->create(['email' => 'idle@example.test']);
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'profile@example.test']), 'Casa Lima', 'casa-lima', 'centro');
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'hours@example.test']), 'Casa Miel', 'casa-miel', 'centro');
 User::factory()->create(['email' => 'founder@example.test']);
+
+$launch = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'launch@example.test']), 'Casa Nopal', 'casa-nopal', 'centro');
+$launch->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
+$launch->branches()->sole()->forceFill([
+    'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
+    'weekly_hours' => array_fill_keys(Branch::WEEKDAYS, ['mode' => 'all_day', 'periods' => []]),
+])->save();
+$water = $launch->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $launch->categories()->create(['name' => 'Drinks'])->id]);
+$water->publish($water->draftRevision());
 
 $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);
 app(CreateTeam::class)->handle($manager, 'Casa Azul');

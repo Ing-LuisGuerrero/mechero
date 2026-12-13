@@ -1,5 +1,94 @@
 import { expect, test } from '@playwright/test';
 
+test('a mixed branch stays pending until the owner applies a table and confirms the current modes', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto('/casa-nopal/establishment');
+    await page.getByLabel('Email address').fill('launch@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const modes = page.getByRole('button', {
+        name: 'Service modes for centro',
+    });
+    const review = page.getByRole('button', { name: 'Review activation' });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await modes.click();
+    await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(
+        0,
+    );
+    await dialog.getByLabel('Table service').check();
+    await dialog.getByLabel('Takeaway').check();
+    await save.click();
+    await expect(
+        page.getByText(/Apply at least one active table/),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Tables for centro' }).click();
+    const name = dialog.getByLabel('Table name or number');
+    await name.fill('Terrace 2');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/centro/tables/draft',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await dialog.getByRole('button', { name: 'Save draft' }).click();
+    try {
+        await expect(name).not.toBeEditable();
+        await expect(
+            dialog.getByRole('button', { name: 'Done' }),
+        ).toBeDisabled();
+    } finally {
+        release();
+    }
+    await expect(dialog.getByText('Draft · Not applied')).toBeVisible();
+    await expect(name).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Review' }).click();
+    await expect(dialog).toContainText('Terrace 2');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(review).toHaveCount(0);
+    await page.getByRole('button', { name: 'Tables for centro' }).click();
+    await dialog.getByRole('button', { name: 'Review' }).click();
+    await dialog.getByRole('button', { name: 'Apply now' }).click();
+    await expect(dialog).toContainText(/Active · Applied .*America\/Monterrey/);
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(review).toBeVisible();
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Review activation' }).click();
+    await expect(stale.getByRole('dialog')).toContainText(
+        'Table service + Takeaway',
+    );
+    await modes.click();
+    await dialog.getByLabel('Takeaway').uncheck();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await stale.getByRole('button', { name: 'Activate branch' }).click();
+    await expect(stale.getByRole('alert')).toContainText(
+        'Branch readiness changed',
+    );
+    await stale.goto('/casa-nopal/menu/centro');
+    await expect(stale.getByText(/not available yet/)).toBeVisible();
+    await review.click();
+    await expect(dialog).not.toContainText('Takeaway');
+    await dialog.getByRole('button', { name: 'Activate branch' }).click();
+    await expect(page.getByText('Active', { exact: true })).toBeVisible();
+    await expect(modes).toHaveCount(0);
+    await stale.reload();
+    await expect(stale.getByText('Water')).toBeVisible();
+    await expect(stale.getByText('MXN 0.00')).toBeVisible();
+    await stale.close();
+});
+
 test('an owner must re-enter a price when another tab changes the currency', async ({
     page,
     context,
@@ -137,9 +226,11 @@ test('an owner can complete a branch profile in stages without opening the branc
     } finally {
         release();
     }
+    await expect(page.getByText('Profile complete')).toBeVisible();
     await expect(
-        page.getByText('Profile complete. The branch still needs activation.'),
+        page.getByText('Select at least one service mode.'),
     ).toBeVisible();
+    await expect(page.getByText(/Publish a priced item/)).toBeVisible();
     await expect(page.getByText('Setup pending')).toBeVisible();
     await page.reload();
     await hours.click();
