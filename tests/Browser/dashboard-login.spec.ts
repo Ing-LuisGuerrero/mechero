@@ -1352,6 +1352,7 @@ test('HTTP sign-in offers the same Dashboard destination over HTTPS before colle
         page.getByRole('link', { name: 'Continue with HTTPS' }),
     ).toHaveAttribute('href', 'https://mechero.test/casa-norte/employees');
     await expect(page.locator('#password')).toHaveCount(0);
+    await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('Fortify works without Web Locks and a new sign-in clears abandoned pairing', async ({
