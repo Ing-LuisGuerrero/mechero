@@ -64,6 +64,8 @@ Dashboard sign-in keeps the requested restaurant and section in the current tab.
 
 The selector and Dashboard header listen for trusted clicks, keyboard input, touch starts and wheel events in visible tabs. They report at most once per second, with no delayed heartbeat. Movement and automatic requests do not renew access. A tab hides and disables the document on backgrounding, history restoration or the estimated deadline, then checks server time before revealing it. Activity in another tab can keep the session valid. A failed check returns to sign-in without replay. Physical device sleep and browser process termination still need device testing.
 
+When access changes, a session check returns 412 and Dashboard reloads the current page. If a form is still saving, its own write may have caused that change. Dashboard keeps the old page hidden and checks access again when the save finishes. This preserves the confirmation without replaying the submission or showing stale access.
+
 Sign-out uses the same Web Lock as login. A confirmed end notifies matching tabs through BroadcastChannel; replacement login asks open tabs to recheck. Failed sign-out shows an unconfirmed status and requires an explicit retry. No message grants access or extends time.
 
 ## Fresh authentication fixes the actor and starts both clocks

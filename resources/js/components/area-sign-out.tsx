@@ -1,3 +1,4 @@
+import { router } from '@inertiajs/react';
 import { LogOut } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -61,6 +62,8 @@ export default function AreaSignOut({
         let expiry: number;
         let deadline = 0;
         let lastActivity = -Infinity;
+        let saving = false;
+        let recheckAfterSave = false;
         const channel = new BroadcastChannel(`mechero-${area}`);
 
         async function check(activity = false) {
@@ -71,6 +74,12 @@ export default function AreaSignOut({
                 if (current !== generation || document.hidden) return;
                 if (response.status === 412) {
                     hide();
+                    // The save itself may have changed the revision. Keep the old
+                    // page hidden without discarding the incoming confirmation.
+                    if (saving) {
+                        recheckAfterSave = true;
+                        return;
+                    }
                     // Reopen only the current GET, never replay a form.
                     window.location.reload();
                     return;
@@ -135,6 +144,18 @@ export default function AreaSignOut({
         const restore = (event: PageTransitionEvent) => {
             if (event.persisted) resume();
         };
+        const stopStart = router.on('start', ({ detail: { visit } }) => {
+            if (!visit.async)
+                saving = area === 'dashboard' && visit.method !== 'get';
+        });
+        const stopFinish = router.on('finish', ({ detail: { visit } }) => {
+            if (visit.async || !saving) return;
+            saving = false;
+            if (recheckAfterSave) {
+                recheckAfterSave = false;
+                resume();
+            }
+        });
         window.addEventListener('pagehide', hide);
         window.addEventListener('pageshow', restore);
         window.addEventListener('popstate', resume, true);
@@ -146,6 +167,8 @@ export default function AreaSignOut({
             generation++;
             clearTimeout(expiry);
             channel.close();
+            stopStart();
+            stopFinish();
             window.removeEventListener('pagehide', hide);
             window.removeEventListener('pageshow', restore);
             window.removeEventListener('popstate', resume, true);

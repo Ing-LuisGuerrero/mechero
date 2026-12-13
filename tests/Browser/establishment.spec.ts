@@ -1036,6 +1036,20 @@ test('the owner withdraws the whole restaurant and reviews staff changes before 
     await expect(dialog).toContainText('No roles assigned');
     await expect(password).toHaveValue('');
     await expect(checkbox).not.toBeChecked();
+    // The tab resumes after the write commits, before Inertia receives the new revision.
+    await page.route('**/establishment/reactivate', async (route) => {
+        const response = await route.fetch();
+        const recheck = page.waitForResponse(
+            (result) =>
+                result.url().endsWith('/dashboard-auth/session') &&
+                result.request().method() === 'GET',
+        );
+        await page.evaluate(() =>
+            document.dispatchEvent(new Event('visibilitychange')),
+        );
+        expect((await recheck).status()).toBe(412);
+        await route.fulfill({ response });
+    });
     await confirm('Reactivate restaurant');
     await expect(page.getByText('Service suspended')).toBeVisible();
     await expect(
