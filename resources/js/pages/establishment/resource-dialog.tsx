@@ -19,6 +19,35 @@ import type { DiningTable } from './tables-dialog';
 
 export type AreaSettings = { name: string; active: boolean };
 
+export type PhysicalZone = {
+    id: number;
+    name: string | null;
+    draft: { name: string | null } | null;
+    queued: { name: string | null } | null;
+    canDeleteNow: boolean;
+    canDeleteAtCutoff: boolean;
+    appliedAt: string | null;
+};
+
+export function zoneLabel(
+    branch: ServiceSetup,
+    id: number | null,
+    next = false,
+) {
+    if (id === null) return 'No zone';
+    const zone = branch.zones.find((item) => item.id === id)!;
+    return (
+        (next ? zone.queued?.name : null) ??
+        zone.name ??
+        zone.queued?.name ??
+        `Zone #${id} · Not applied`
+    );
+}
+
+function blockedDeletion(zone: PhysicalZone) {
+    return zone.queued?.name === null && !zone.canDeleteAtCutoff;
+}
+
 type AssignmentChange = { areaId: number | null; valid: boolean };
 
 export type AreaAssignment = {
@@ -46,7 +75,44 @@ export function availability(active: boolean) {
 }
 
 export function hasQueuedTableChange(table: DiningTable) {
-    return table.queuedActive !== null || table.queuedName !== null;
+    return (
+        table.queuedActive !== null ||
+        table.queuedName !== null ||
+        !!table.queuedZone
+    );
+}
+
+export function ChangeTiming({
+    legend,
+    disabled,
+    queue,
+    onChange,
+}: {
+    legend: string;
+    disabled: boolean;
+    queue: boolean;
+    onChange: (queue: boolean) => void;
+}) {
+    return (
+        <fieldset disabled={disabled} className="grid gap-2 sm:grid-cols-2">
+            <legend className="mb-2 font-medium">{legend}</legend>
+            {[false, true].map((later) => (
+                <label
+                    key={String(later)}
+                    className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-muted/40 has-checked:border-primary has-checked:bg-muted/50"
+                >
+                    <input
+                        type="radio"
+                        name="timing"
+                        className="size-4 shrink-0 accent-primary"
+                        checked={queue === later}
+                        onChange={() => onChange(later)}
+                    />
+                    {later ? 'At the next cutoff' : 'Now'}
+                </label>
+            ))}
+        </fieldset>
+    );
 }
 
 export function areaLabel(settings: AreaSettings | null) {
@@ -91,6 +157,7 @@ export function AreaImpact({
 
 function CutoffReview({ branch }: { branch: ServiceSetup }) {
     const tables = branch.tables.filter(hasQueuedTableChange);
+    const zones = branch.zones.filter((zone) => zone.queued);
     const areas = branch.workAreas.filter((area) => area.queued);
     const assignments = branch.areaAssignments.filter((item) => item.queued);
     const losesTableService =
@@ -123,6 +190,35 @@ function CutoffReview({ branch }: { branch: ServiceSetup }) {
                                     : 'Not applied'}{' '}
                                 → {availability(table.queuedActive)}
                             </span>
+                        )}
+                        {table.queuedZone && (
+                            <div className="w-full">
+                                Zone: {zoneLabel(branch, table.zoneId)} →{' '}
+                                {zoneLabel(branch, table.queuedZone.id, true)}
+                                {!table.queuedZone.valid && (
+                                    <p
+                                        role="alert"
+                                        className="text-destructive"
+                                    >
+                                        Cannot apply. Queue the missing table or
+                                        zone, or remove this move.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </li>
+                ))}
+                {zones.map((zone) => (
+                    <li key={`zone-${zone.id}`} className="space-y-1 py-3">
+                        <p className="font-medium">
+                            Physical zone · {zone.name ?? 'Not applied'} →{' '}
+                            {zone.queued!.name ?? 'Delete zone'}
+                        </p>
+                        {blockedDeletion(zone) && (
+                            <p role="alert" className="text-destructive">
+                                Cannot delete this zone. Move all tables out or
+                                remove the queued deletion.
+                            </p>
                         )}
                     </li>
                 ))}
@@ -198,14 +294,16 @@ export default function ResourceDialog({
     const result = usePage().flash.resourceResult;
     const listing = !review && !cancel;
     const tables = branch.tables.filter(hasQueuedTableChange).length;
+    const zones = branch.zones.filter((zone) => zone.queued).length;
     const areas = branch.workAreas.filter((area) => area.queued).length;
     const assignments = branch.areaAssignments.filter(
         (item) => item.queued,
     ).length;
-    const count = tables + areas + assignments;
-    const blocked = review?.areaAssignments.some(
-        (item) => item.queued?.valid === false,
-    );
+    const count = tables + zones + areas + assignments;
+    const blocked =
+        review?.areaAssignments.some((item) => item.queued?.valid === false) ||
+        review?.tables.some((table) => table.queuedZone?.valid === false) ||
+        review?.zones.some(blockedDeletion);
     const heading = review ? 'Review resource cutoff' : title;
 
     function apply() {
@@ -277,6 +375,8 @@ export default function ResourceDialog({
                                 {[
                                     tables &&
                                         `${tables} ${tables === 1 ? 'table' : 'tables'}`,
+                                    zones &&
+                                        `${zones} ${zones === 1 ? 'zone' : 'zones'}`,
                                     areas &&
                                         `${areas} work ${areas === 1 ? 'area' : 'areas'}`,
                                     assignments &&

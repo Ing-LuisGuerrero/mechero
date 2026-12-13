@@ -36,8 +36,9 @@ $dining = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'ta
 $kitchen = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'areas@example.test']), 'Casa Pino', 'casa-pino', 'centro');
 $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assignments@example.test']), 'Casa Cedro', 'casa-cedro', 'centro');
 $patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
+$garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zones@example.test']), 'Casa Roble', 'casa-roble', 'centro');
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
-foreach ([$launch, $dining, $kitchen, $cafe, $patio] as $restaurant) {
+foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
@@ -56,7 +57,7 @@ foreach (['Bar', 'Kitchen'] as $name) {
 foreach (['Café de olla', 'Chilaquiles', 'Horchata'] as $name) {
     $cafe->products()->create(compact('name'));
 }
-foreach ([$dining, $patio] as $restaurant) {
+foreach ([$dining, $patio, $garden] as $restaurant) {
     $diningRoom = $restaurant->branches()->sole();
     $diningRoom->forceFill(['table_service' => true, 'is_active' => true, 'resource_period_started_at' => now()->subDays(2)])->save();
     $diningRoom->tables()->create(['name' => 'Terrace 2'])->forceFill(['is_active' => true, 'applied_at' => now()->subDays(2)])->save();

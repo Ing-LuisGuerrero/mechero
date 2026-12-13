@@ -315,6 +315,135 @@ test('an owner can rename a table immediately or at the next cutoff without appl
     await expect(row).toContainText('Draft name → Courtyard');
 });
 
+test('an owner moves a table into a queued physical zone and must empty it before deletion', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-roble/establishment');
+    await page.getByLabel('Email address').fill('zones@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    const name = dialog.getByLabel('Zone name');
+    const zones = page.getByRole('button', {
+        name: 'Physical zones for centro',
+    });
+    await zones.click();
+    await expect(dialog).toContainText('No physical zones yet');
+    await click('Add zone');
+    await name.fill('Garden');
+    await click('Save draft');
+    await expect(dialog).toContainText('Draft → Garden');
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale
+        .getByRole('button', { name: 'Physical zones for centro' })
+        .click();
+    await stale.getByRole('button', { name: 'Review', exact: true }).click();
+    await click('Edit draft');
+    await name.fill('Courtyard');
+    await click('Save draft');
+    await expect(dialog).toContainText('Draft → Courtyard');
+    await stale.getByRole('button', { name: 'Apply now' }).click();
+    await expect(stale.getByRole('alert')).toContainText(
+        'The establishment changed',
+    );
+    await stale.close();
+    await click('Review');
+    await dialog.getByRole('radio', { name: 'At the next cutoff' }).check();
+    await click('Queue change');
+    await expect(dialog).toContainText('Queued → Courtyard');
+    await click('Tables');
+    await click('Assign zone');
+    const destination = dialog.getByRole('radio', { name: /Courtyard/ });
+    await destination.check();
+    await expect(dialog).toContainText('Next resource cutoff only');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/tables/*/zone/draft',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await click('Save draft');
+    try {
+        await expect(destination).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+    } finally {
+        release();
+    }
+    await click('Review move');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await expect(dialog.getByRole('button', { name: 'Apply now' })).toHaveCount(
+        0,
+    );
+    await click('Queue change');
+    await expect(dialog).toContainText('1 table · 1 zone');
+    await click('Zones');
+    await click('Remove from queue');
+    await expect(dialog).toContainText('will block the cutoff');
+    await click('Remove from queue');
+    await click('Review cutoff (1)');
+    await expect(dialog.getByRole('alert')).toContainText('Cannot apply');
+    await expect(
+        dialog.getByRole('button', { name: 'Apply next-period changes' }),
+    ).toBeDisabled();
+    await click('Cancel');
+    await click('Review');
+    await dialog.getByRole('radio', { name: 'At the next cutoff' }).check();
+    await click('Queue change');
+    await click('Review cutoff (2)');
+    await expect(dialog).toContainText('No zone → Courtyard');
+    await expect(dialog).toContainText(
+        'Physical zone · Not applied → Courtyard',
+    );
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await click('Apply next-period changes');
+    await expect(dialog.getByRole('status')).toContainText(
+        'All queued changes applied',
+    );
+    await expect(dialog.getByRole('listitem')).toContainText('Terrace 2');
+    await click('Delete');
+    await expect(dialog).toContainText('Move all tables out');
+    await expect(
+        dialog.getByRole('button', { name: 'Save draft' }),
+    ).toHaveCount(0);
+    await click('Cancel');
+    await click('Tables');
+    await expect(dialog).toContainText(/Moved .*America\/Monterrey/);
+    await click('Move table');
+    await dialog.getByRole('radio', { name: 'No zone' }).check();
+    await click('Save draft');
+    await click('Review move');
+    await click('Apply now');
+    await expect(dialog).toContainText('No zone · Active');
+    await click('Zones');
+    await click('Delete');
+    await click('Save draft');
+    await click('Review');
+    await click('Delete zone now');
+    await expect(dialog).toContainText('No physical zones yet');
+    await expect(dialog.getByRole('status')).toContainText(
+        /Zone deleted at .*America\/Monterrey/,
+    );
+    await click('Done');
+    await expect(
+        page.getByText('1 active table', { exact: true }),
+    ).toBeVisible();
+});
+
 test('the owner reviews tables and work areas together and can keep a separate draft for the next cutoff', async ({
     page,
     context,

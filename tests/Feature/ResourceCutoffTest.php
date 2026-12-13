@@ -50,6 +50,20 @@ beforeEach(function () {
     $this->confirmName = function (string $timing) {
         $this->post("$this->tableName/confirm", ($this->reviewTable)($this->table) + compact('timing'))->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
+    $this->zones = "$this->index/branches/centro/zones";
+    $this->move = "$this->url/{$this->table->id}/zone";
+    $this->zoneReview = fn (string $timing = 'now') => ($this->review)() + ['confirmed' => true, 'timing' => $timing];
+    $this->addZone = function (string $name, string $timing = 'now') {
+        $this->post("$this->zones/draft", ($this->review)() + compact('name'))->assertSessionHasNoErrors();
+        $zone = $this->branch->zones()->where('draft_name', $name)->sole();
+        $this->post("$this->zones/$zone->id/confirm", ($this->zoneReview)($timing))->assertRedirect($this->index)->assertSessionHasNoErrors();
+
+        return $zone->id;
+    };
+    $this->moveTable = function (?int $zone, string $timing = 'now') {
+        $this->post("$this->move/draft", ($this->review)() + compact('zone'))->assertSessionHasNoErrors();
+        $this->post("$this->move/confirm", ($this->zoneReview)($timing))->assertRedirect($this->index)->assertSessionHasNoErrors();
+    };
     $this->saveArea = function (string $name, bool $active, ?int $id = null) {
         $this->post("$this->areas/draft", ($this->review)() + compact('name', 'active') + ['work_area' => $id])->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
@@ -58,6 +72,139 @@ beforeEach(function () {
         $this->post("$this->assignments/draft", ($this->review)() + ['product' => $this->product->id, 'area' => $area])->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
     $this->assignmentReview = fn () => ['revision' => ($this->view)()['areaAssignments'][0]['revision'], 'confirmed' => true];
+});
+
+it('reserves current, queued and draft zone names only in their own branch', function () {
+    $id = ($this->addZone)('Patio');
+    $draft = "$this->zones/draft";
+    $this->post($draft, ($this->review)() + ['zone' => $id, 'name' => 'Garden'])->assertSessionHasNoErrors();
+    $this->post("$this->zones/$id/confirm", ($this->zoneReview)('cutoff'))->assertSessionHasNoErrors();
+    $this->post($draft, ($this->review)() + ['zone' => $id, 'name' => 'Courtyard'])->assertSessionHasNoErrors();
+    foreach ([' Patio ', 'Garden', 'Courtyard', '  '] as $name) {
+        $this->post($draft, ($this->review)() + compact('name'))->assertSessionHasErrors('name');
+    }
+    $east = $this->restaurant->createPendingBranch('east');
+    $this->post("$this->index/branches/east/zones/draft", ($this->review)() + ['name' => 'Patio'])->assertSessionHasNoErrors();
+    $foreign = $east->zones()->sole();
+    $this->post("$this->zones/$foreign->id/confirm", ($this->zoneReview)())->assertNotFound();
+    $this->post($draft, ($this->review)() + ['zone' => $foreign->id, 'name' => 'Other'])->assertNotFound();
+    $this->post("$this->index/branches/east/zones/$foreign->id/confirm", ($this->zoneReview)())->assertSessionHasNoErrors();
+    $this->post("$this->move/draft", ($this->review)() + ['zone' => $foreign->id])->assertSessionHasErrors('zone');
+    $review = ($this->cutoff)();
+    $this->post("$this->zones/$id/confirm", ($this->zoneReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $review)->assertSessionHasErrors('revision');
+    expect(($this->view)()['zones'][0])->toMatchArray(['name' => 'Courtyard', 'queued' => ['name' => 'Garden'], 'draft' => null]);
+    $this->delete("$this->zones/$id/queue", ($this->zoneReview)())->assertSessionHasNoErrors();
+    expect(($this->view)()['zones'][0])->toMatchArray(['name' => 'Courtyard', 'queued' => null, 'draft' => ['name' => 'Garden']]);
+    $this->delete("$this->zones/$id/draft", ($this->zoneReview)())->assertSessionHasNoErrors();
+    expect(($this->view)()['cutoffRevision'])->toBeNull()->and($foreign->fresh()->name)->toBe('Patio');
+});
+
+it('keeps inactive tables assigned until explicitly moved and deletes an empty zone only after fresh review', function () {
+    $this->table->forceFill(['is_active' => false])->save();
+    $id = ($this->addZone)('Patio');
+    $delete = ['zone' => $id, 'delete' => true];
+    $this->post("$this->zones/draft", ($this->review)() + ['zone' => $id])->assertSessionHasErrors('name');
+    $this->post("$this->zones/draft", ($this->review)() + $delete)->assertSessionHasNoErrors();
+    $stale = ($this->zoneReview)();
+    ($this->moveTable)($id);
+    $confirm = "$this->zones/$id/confirm";
+    $this->post($confirm, $stale)->assertSessionHasErrors('revision');
+    $this->post($confirm, ($this->zoneReview)())->assertSessionHasErrors('revision');
+    $this->delete("$this->zones/$id/draft", ($this->zoneReview)())->assertSessionHasNoErrors();
+    $this->post("$this->zones/draft", ($this->review)() + $delete)->assertSessionHasErrors('revision');
+    $this->post("$this->move/draft", ($this->review)())->assertSessionHasErrors('zone');
+    $this->post("$this->move/draft", ($this->review)() + ['zone' => null])->assertSessionHasNoErrors();
+    $this->post("$this->move/confirm", ($this->review)() + ['confirmed' => true])->assertSessionHasErrors('timing');
+    $row = ($this->view)()['tables'][0];
+    expect($row)->toMatchArray(['zoneId' => $id, 'active' => false, 'draftZone' => ['id' => null, 'valid' => true]])
+        ->and($row['zoneChangedAt'])->toContain('America/Monterrey');
+    $this->post("$this->move/confirm", ($this->zoneReview)())->assertSessionHasNoErrors();
+    $this->post("$this->zones/draft", ($this->review)() + $delete)->assertSessionHasNoErrors();
+    $this->post($confirm, ($this->zoneReview)())->assertSessionHasNoErrors();
+    expect(($this->view)()['zones'])->toBe([])->and($this->table->fresh()->zone_id)->toBeNull()
+        ->and($this->table->fresh()->is_active)->toBeFalse()->and($this->branch->fresh()->resource_period_started_at->equalTo($this->period))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
+it('keeps an explicitly queued unassignment separate from later moves and table availability', function () {
+    $patio = ($this->addZone)('Patio');
+    $garden = ($this->addZone)('Garden');
+    ($this->moveTable)($patio);
+    ($this->moveTable)(null, 'cutoff');
+    $this->post("$this->move/draft", ($this->review)() + ['zone' => $garden])->assertSessionHasNoErrors();
+    $this->post("$this->move/draft", ($this->review)() + ['zone' => $patio])->assertSessionHasNoErrors();
+    expect(($this->view)()['tables'][0])->toMatchArray(['zoneId' => $patio, 'draftZone' => null, 'queuedZone' => ['id' => null, 'valid' => true]]);
+    ($this->moveTable)($garden);
+    ($this->draft)(false);
+    ($this->queue)($this->table);
+    expect($this->table->fresh()->zone_id)->toBe($garden);
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['tables'][0])->toMatchArray(['zoneId' => null, 'queuedZone' => null, 'active' => false, 'zoneChangedAt' => $view['periodStartedAt']])
+        ->and($view['zones'])->toHaveCount(2);
+});
+
+it('blocks the entire cutoff when a queued table or its new zone is removed and allows a fresh review after repair', function (string $removed) {
+    $zone = ($this->addZone)('Patio', 'cutoff');
+    $new = $this->branch->tables()->create(['name' => 'Window']);
+    $move = "$this->url/$new->id/zone";
+    $this->post("$move/draft", ($this->review)() + compact('zone'))->assertSessionHasErrors('zone');
+    ($this->queue)($new);
+    $this->post("$move/draft", ($this->review)() + compact('zone'))->assertSessionHasNoErrors();
+    $this->post("$move/confirm", ($this->zoneReview)())->assertSessionHasErrors('revision');
+    $this->post("$move/confirm", ($this->zoneReview)('cutoff'))->assertSessionHasNoErrors();
+    ($this->saveName)('Window 2');
+    ($this->confirmName)('cutoff');
+    $old = ($this->cutoff)();
+    if ($removed === 'zone') {
+        $this->delete("$this->zones/$zone/queue", ($this->zoneReview)())->assertSessionHasNoErrors();
+        $this->delete("$this->zones/$zone/draft", ($this->zoneReview)())->assertSessionHasErrors('revision');
+    } else {
+        $this->delete("$this->url/$new->id/queue", ($this->reviewTable)($new))->assertSessionHasNoErrors();
+    }
+    expect(($this->view)()['tables'][1]['queuedZone']['valid'])->toBeFalse();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasErrors('revision');
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    expect($new->fresh()->zone_id)->toBeNull()->and($this->table->fresh()->name)->toBe('Terrace');
+    if ($removed === 'zone') {
+        $this->post("$this->zones/$zone/confirm", ($this->zoneReview)('cutoff'))->assertSessionHasNoErrors();
+    } else {
+        ($this->queue)($new);
+    }
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['tables'][1])->toMatchArray(['zoneId' => $zone, 'active' => true, 'zoneChangedAt' => $view['periodStartedAt']])
+        ->and($view['zones'][0]['appliedAt'])->toBe($view['periodStartedAt'])->and($this->table->fresh()->name)->toBe('Window 2');
+})->with(['zone', 'table']);
+
+it('moves the last table out before deleting its zone and preserves newer drafts and previous membership', function () {
+    $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    $old = ($this->addZone)('Terrace');
+    $next = ($this->addZone)('Garden', 'cutoff');
+    ($this->moveTable)($old);
+    ($this->moveTable)($next, 'cutoff');
+    $this->post("$this->zones/draft", ($this->review)() + ['zone' => $old, 'delete' => true])->assertSessionHasNoErrors();
+    $this->post("$this->zones/$old/confirm", ($this->zoneReview)())->assertSessionHasErrors('revision');
+    $this->post("$this->zones/$old/confirm", ($this->zoneReview)('cutoff'))->assertSessionHasNoErrors();
+    $this->delete("$this->move/queue", ($this->zoneReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasErrors('revision');
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->post("$this->move/confirm", ($this->zoneReview)('cutoff'))->assertSessionHasNoErrors();
+    $review = ($this->cutoff)();
+    $this->post("$this->zones/draft", ($this->review)() + ['zone' => $next, 'name' => 'Orchard'])->assertSessionHasNoErrors();
+    $this->post("$this->move/draft", ($this->review)() + ['zone' => null])->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $review)->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $review)->assertSessionHasErrors('revision');
+    $view = ($this->view)();
+    expect($view['state'])->toBe('suspended')->and($view['zones'])->toHaveCount(1)
+        ->and($view['zones'][0])->toMatchArray(['id' => $next, 'name' => 'Garden', 'draft' => ['name' => 'Orchard']])
+        ->and($view['tables'][0])->toMatchArray(['zoneId' => $next, 'active' => true, 'draftZone' => ['id' => null, 'valid' => true]]);
+    $previous = DB::table('branch_resource_periods')->sole();
+    expect(json_decode($previous->physical_zones, true))->toHaveCount(1)
+        ->and(json_decode($previous->physical_zones, true)[0])->toMatchArray(['id' => $old, 'name' => 'Terrace'])
+        ->and(json_decode($previous->tables, true)[0]['zone_id'])->toBe($old);
 });
 
 it('renames an applied table only on fresh confirmation without advancing the period or changing its queued status', function () {

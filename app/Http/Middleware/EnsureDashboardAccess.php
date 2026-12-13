@@ -66,6 +66,8 @@ class EnsureDashboardAccess
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
                 'establishment.confirmTableName', 'establishment.unqueueTableName',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',
+                'establishment.zoneDraft', 'establishment.discardZoneDraft', 'establishment.confirmZone', 'establishment.unqueueZone',
+                'establishment.tableZoneDraft', 'establishment.confirmTableZone', 'establishment.unqueueTableZone',
                 'establishment.workAreaDraft', 'establishment.applyWorkArea', 'establishment.queueWorkArea', 'establishment.unqueueWorkArea',
                 'establishment.areaAssignmentDraft', 'establishment.applyAreaAssignment', 'establishment.queueAreaAssignment', 'establishment.unqueueAreaAssignment',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',

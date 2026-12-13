@@ -4,6 +4,7 @@ import {
     ChefHat,
     CircleAlert,
     CircleCheck,
+    LayoutGrid,
     ListTree,
     ShoppingBag,
     Utensils,
@@ -27,10 +28,12 @@ import ProfileDialog, { useProfileSubmission } from './profile-dialog';
 import {
     type AreaAssignment,
     hasQueuedTableChange,
+    type PhysicalZone,
     type WorkArea,
 } from './resource-dialog';
 import TablesDialog, { type DiningTable } from './tables-dialog';
 import WorkAreasDialog from './work-areas-dialog';
+import ZonesDialog from './zones-dialog';
 
 export type ServiceSetup = {
     name: string;
@@ -42,6 +45,7 @@ export type ServiceSetup = {
     periodStartedAt: string | null;
     cutoffRevision: string | null;
     tables: DiningTable[];
+    zones: PhysicalZone[];
     workAreas: WorkArea[];
     areaAssignments: AreaAssignment[];
     blockers: string[];
@@ -49,7 +53,11 @@ export type ServiceSetup = {
 };
 
 function hasTableDraft(table: DiningTable) {
-    return table.draftActive !== null || table.draftName !== null;
+    return (
+        table.draftActive !== null ||
+        table.draftName !== null ||
+        !!table.draftZone
+    );
 }
 
 export default function BranchService({
@@ -61,7 +69,7 @@ export default function BranchService({
 }) {
     const { currentTeam, dashboard } = usePage().props;
     const [dialog, setDialog] = useState<
-        'modes' | 'tables' | 'areas' | 'assignments' | 'activate'
+        'modes' | 'tables' | 'zones' | 'areas' | 'assignments' | 'activate'
     >();
     const close = () => setDialog(undefined);
     const editable = branch.initialSetup && !dashboard!.readOnly;
@@ -78,6 +86,8 @@ export default function BranchService({
         (item) => item.queued,
     ).length;
     const queued = branch.tables.filter(hasQueuedTableChange).length;
+    const zones = branch.zones.filter((zone) => zone.name !== null).length;
+    const queuedZones = branch.zones.filter((zone) => zone.queued).length;
     const selected = [
         branch.tableService && 'Table service',
         branch.takeaway && 'Takeaway',
@@ -107,6 +117,14 @@ export default function BranchService({
                             {branch.tables.some(hasTableDraft) &&
                                 ' · Unapplied drafts'}
                             {queued > 0 && ` · ${queued} queued`}
+                        </p>
+                    )}
+                    {branch.zones.length > 0 && (
+                        <p className="mt-1 text-muted-foreground">
+                            {zones} physical {zones === 1 ? 'zone' : 'zones'}
+                            {branch.zones.some((zone) => zone.draft) &&
+                                ' · Unapplied drafts'}
+                            {queuedZones > 0 && ` · ${queuedZones} queued`}
                         </p>
                     )}
                     {branch.workAreas.length > 0 && (
@@ -151,6 +169,16 @@ export default function BranchService({
                             onClick={() => setDialog('tables')}
                         >
                             <Armchair /> Tables
+                        </Button>
+                    )}
+                    {(canEditResources || branch.zones.length > 0) && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Physical zones for ${branch.slug}`}
+                            onClick={() => setDialog('zones')}
+                        >
+                            <LayoutGrid /> Physical zones
                         </Button>
                     )}
                     {(canEditResources || branch.workAreas.length > 0) && (
@@ -252,6 +280,14 @@ export default function BranchService({
             )}
             {dialog === 'tables' && (
                 <TablesDialog
+                    branch={branch}
+                    revision={revision}
+                    editable={canEditResources}
+                    close={close}
+                />
+            )}
+            {dialog === 'zones' && (
+                <ZonesDialog
                     branch={branch}
                     revision={revision}
                     editable={canEditResources}
@@ -401,6 +437,9 @@ function ActivationDialog({
                     {!suspended &&
                         branch.tables.some(hasTableDraft) &&
                         ' Table drafts will stay unapplied.'}
+                    {!suspended &&
+                        branch.zones.some((zone) => zone.draft) &&
+                        ' Zone drafts will stay unapplied.'}
                     {!suspended &&
                         branch.workAreas.some((area) => area.draft) &&
                         ' Work area drafts will stay unapplied.'}

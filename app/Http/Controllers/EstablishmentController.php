@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
+use App\Models\PhysicalZone;
 use App\Models\ProductAreaAssignment;
 use App\Models\Team;
 use App\Models\WorkArea;
@@ -170,9 +171,8 @@ class EstablishmentController extends Controller
     public function confirmTableName(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
     {
         $this->checkTableReview($request, $branch, $table);
-        $data = $request->validate(['confirmed' => ['accepted'], 'timing' => ['required', 'in:now,cutoff']]);
-        $queue = $data['timing'] === 'cutoff';
-        abort_unless($table->applied_at && $table->draft_name !== null && (! $queue || $branch->hasResourcePeriod()), 403);
+        $queue = $this->queueAtCutoff($request, $branch);
+        abort_unless($table->applied_at && $table->draft_name !== null, 403);
         if (! $table->confirmName($branch, $queue)) {
             return back()->withErrors(['revision' => 'That table name is no longer available. Review the draft and choose another name.']);
         }
@@ -229,6 +229,112 @@ class EstablishmentController extends Controller
         $request->validate(['revision' => ['required', 'string', Rule::in([$branch->tableRevision($table)])]], [
             'revision.in' => 'The table changed. Review the latest details before trying again.',
         ]);
+    }
+
+    private function checkZoneReview(Request $request, Team $restaurant, Branch $branch): void
+    {
+        $this->checkReview($request, $restaurant, ManagementAction::ConfigurePhysicalZones, $branch);
+        abort_unless($branch->isInInitialSetup() || $branch->hasResourcePeriod(), 403);
+    }
+
+    public function zoneDraft(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $delete = $request->boolean('delete');
+        $data = $request->validate([
+            'delete' => ['sometimes', 'boolean'],
+            'zone' => [Rule::requiredIf($delete), 'nullable', 'integer', 'min:1'],
+            'name' => $delete ? ['prohibited'] : ['required', 'string', 'max:255'],
+        ]);
+        $zone = $request->filled('zone') ? $branch->zones()->findOrFail($request->integer('zone')) : new PhysicalZone;
+        if (! $zone->saveDraft($branch, $delete ? null : $data['name'])) {
+            return $delete || ($zone->is_queued && $zone->queued_name === null)
+                ? back()->withErrors(['revision' => 'Resolve pending changes and move all tables out of this zone before deleting it.'])
+                : back()->withErrors(['name' => 'Another zone at this branch already uses or reserves that name.']);
+        }
+
+        return $this->resourceResult($current_team, $zone->has_draft ? 'Zone draft saved.' : 'Zone draft cleared. The queue is unchanged.');
+    }
+
+    public function discardZoneDraft(Request $request, Team $current_team, Branch $branch, PhysicalZone $zone): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $request->validate(['confirmed' => ['accepted']]);
+        abort_unless($zone->has_draft, 403);
+        if (! $zone->discardDraft($branch)) {
+            return back()->withErrors(['revision' => 'Remove table moves to this zone before discarding it.']);
+        }
+
+        return $this->resourceResult($current_team, 'Zone draft discarded.');
+    }
+
+    private function queueAtCutoff(Request $request, Branch $branch): bool
+    {
+        $data = $request->validate(['confirmed' => ['accepted'], 'timing' => ['required', 'in:now,cutoff']]);
+        $queue = $data['timing'] === 'cutoff';
+        abort_if($queue && ! $branch->hasResourcePeriod(), 403);
+
+        return $queue;
+    }
+
+    public function confirmZone(Request $request, Team $current_team, Branch $branch, PhysicalZone $zone): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $queue = $this->queueAtCutoff($request, $branch);
+        abort_unless($zone->has_draft, 403);
+        if (! $zone->confirmDraft($branch, $queue)) {
+            return back()->withErrors(['revision' => 'Check the zone name and table assignments before confirming again.']);
+        }
+        if (! $zone->exists) {
+            $deletedAt = now($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e');
+
+            return $this->resourceResult($current_team, "Zone deleted at $deletedAt.");
+        }
+
+        return $this->resourceResult($current_team, $queue ? 'Zone change queued.' : 'Zone applied.');
+    }
+
+    public function unqueueZone(Request $request, Team $current_team, Branch $branch, PhysicalZone $zone): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $request->validate(['confirmed' => ['accepted']]);
+        abort_unless($branch->hasResourcePeriod() && $zone->is_queued, 403);
+        $zone->unqueue($branch);
+
+        return $this->resourceResult($current_team, 'Zone change removed from the queue. The draft is still available.');
+    }
+
+    public function tableZoneDraft(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $data = $request->validate(['zone' => ['present', 'nullable', 'integer', 'min:1']]);
+        if (! $table->saveZoneDraft($branch, $data['zone'] === null ? null : $request->integer('zone'))) {
+            return back()->withErrors(['zone' => 'Choose a table and zone that are applied or queued at this branch.']);
+        }
+
+        return $this->resourceResult($current_team, $table->has_zone_draft ? 'Table move saved as a draft.' : 'Move draft cleared. The queue is unchanged.');
+    }
+
+    public function confirmTableZone(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $queue = $this->queueAtCutoff($request, $branch);
+        abort_unless($table->has_zone_draft, 403);
+        if (! $table->confirmZoneDraft($branch, $queue)) {
+            return back()->withErrors(['revision' => 'The table and destination zone must both be available when the move takes effect.']);
+        }
+
+        return $this->resourceResult($current_team, $queue ? 'Table move queued.' : 'Table zone updated.');
+    }
+
+    public function unqueueTableZone(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkZoneReview($request, $current_team, $branch);
+        $request->validate(['confirmed' => ['accepted']]);
+        abort_unless($branch->hasResourcePeriod() && $table->zone_queued, 403);
+        $table->unqueueZone($branch);
+
+        return $this->resourceResult($current_team, 'Table move removed from the queue. The draft is still available.');
     }
 
     public function workAreaDraft(Request $request, Team $current_team, Branch $branch): RedirectResponse
@@ -414,7 +520,7 @@ class EstablishmentController extends Controller
         $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id)->sole();
         $locations = $management->branchesFor(ManagementAction::ViewBranchConfigurationAndReadiness)
             ->whereIn('id', $management->branchesFor(ManagementAction::ViewBranchResources)->select('id'))
-            ->with(['tables', 'workAreas', 'areaAssignments.product:id,name'])->orderBy('name')->orderBy('slug')->get();
+            ->with(['tables', 'zones', 'workAreas', 'areaAssignments.product:id,name'])->orderBy('name')->orderBy('slug')->get();
         $branches = array_values($locations->map(fn (Branch $branch) => [
             'name' => $branch->name, 'slug' => $branch->slug, 'state' => $branch->state()->value,
             'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
@@ -422,6 +528,13 @@ class EstablishmentController extends Controller
             'initialSetup' => $branch->isInInitialSetup(), 'tableService' => $branch->table_service, 'takeaway' => $branch->takeaway,
             'periodStartedAt' => $branch->resource_period_started_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
             'cutoffRevision' => $branch->cutoffRevision(),
+            'zones' => $branch->zones->map(fn (PhysicalZone $zone) => [
+                'id' => $zone->id, 'name' => $zone->name,
+                'draft' => $zone->has_draft ? ['name' => $zone->draft_name] : null,
+                'queued' => $zone->is_queued ? ['name' => $zone->queued_name] : null,
+                'canDeleteNow' => $zone->canDelete($branch, false), 'canDeleteAtCutoff' => $zone->canDelete($branch, true),
+                'appliedAt' => $zone->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
+            ])->all(),
             'workAreas' => $branch->workAreas->map(fn (WorkArea $area) => [
                 'id' => $area->id, 'effective' => $area->effective, 'draft' => $area->draft, 'queued' => $area->queued,
                 'revision' => $area->revision($branch),
@@ -436,6 +549,10 @@ class EstablishmentController extends Controller
             ])->all(),
             'tables' => $branch->tables->map(fn (DiningTable $table) => [
                 'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,
+                'zoneId' => $table->zone_id,
+                'draftZone' => $table->has_zone_draft ? ['id' => $table->draft_zone_id, 'valid' => $table->canMoveTo($branch, $table->draft_zone_id, $branch->hasResourcePeriod())] : null,
+                'queuedZone' => $table->zone_queued ? ['id' => $table->queued_zone_id, 'valid' => $table->canMoveTo($branch, $table->queued_zone_id, true)] : null,
+                'zoneChangedAt' => $table->zone_changed_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
                 'draftName' => $table->draft_name, 'queuedName' => $table->queued_name,
                 'renamedAt' => $table->renamed_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
                 'draftActive' => $table->availabilityDraft(), 'queuedActive' => $table->queued_active,

@@ -37,6 +37,30 @@ beforeEach(function () {
     $this->confirm = fn () => ['revision' => ($this->readiness)()['activationRevision'], 'confirmed' => true];
 });
 
+it('applies physical zones only on confirmation and leaves table moves in drafts at activation', function () {
+    $this->branch->selectServiceModes(true, false);
+    $table = $this->branch->applyInitialTable($this->branch->tables()->create(['name' => '4'])->id);
+    $move = "$this->url/tables/$table->id/zone";
+    $activation = ($this->confirm)();
+    $this->post("$this->url/zones/draft", ($this->review)() + ['name' => ' Patio '])->assertSessionHasNoErrors();
+    $zone = ($this->readiness)()['zones'][0];
+    expect($zone)->toMatchArray(['name' => null, 'draft' => ['name' => 'Patio'], 'queued' => null]);
+    $this->post("$this->url/activate", $activation)->assertSessionHasErrors('revision');
+    $this->post("$move/draft", ($this->review)() + ['zone' => $zone['id']])->assertSessionHasErrors('zone');
+    $confirm = "$this->url/zones/{$zone['id']}/confirm";
+    $this->post($confirm, ($this->review)() + ['timing' => 'now'])->assertSessionHasErrors('confirmed');
+    $this->post($confirm, ($this->review)() + ['confirmed' => true, 'timing' => 'cutoff'])->assertForbidden();
+    $this->post($confirm, ($this->review)() + ['confirmed' => true, 'timing' => 'now'])->assertSessionHasNoErrors();
+    $this->post("$move/draft", ($this->review)() + ['zone' => $zone['id']])->assertSessionHasNoErrors();
+    $this->post("$move/confirm", ($this->review)() + ['confirmed' => true, 'timing' => 'cutoff'])->assertForbidden();
+    $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    $after = ($this->readiness)();
+    expect($after['state'])->toBe('active')->and($after['workAreas'])->toBe([])
+        ->and($after['zones'][0]['name'])->toBe('Patio')->and($after['zones'][0]['appliedAt'])->toContain('America/Monterrey')
+        ->and($after['tables'][0])->toMatchArray(['zoneId' => null, 'draftZone' => ['id' => $zone['id'], 'valid' => true]]);
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
 it('applies only confirmed work areas before activation and keeps inactive areas and drafts optional', function () {
     $this->branch->forceFill(['takeaway' => true])->save();
     $areas = "$this->url/work-areas";

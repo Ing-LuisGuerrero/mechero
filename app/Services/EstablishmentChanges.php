@@ -7,6 +7,7 @@ use App\Enums\BranchState;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
+use App\Models\PhysicalZone;
 use App\Models\Product;
 use App\Models\ProductAreaAssignment;
 use App\Models\Team;
@@ -59,13 +60,17 @@ final readonly class EstablishmentChanges
 
     public function applyResourceCutoff(Team $restaurant, Branch $branch, DashboardManagement $management, string $revision): bool
     {
-        $current = $restaurant->branches()->with(['tables', 'workAreas', 'areaAssignments.product:id,name'])->findOrFail($branch->id);
+        $current = $restaurant->branches()->with(['tables', 'zones', 'workAreas', 'areaAssignments.product:id,name'])->findOrFail($branch->id);
         $management->require(ManagementAction::ViewBranchResources, $current);
         $tables = $current->tables->filter->hasQueuedChange();
+        $zones = $current->zones->where('is_queued', true);
         $areas = $current->workAreas->whereNotNull('queued');
         $assignments = $current->areaAssignments->where('is_queued', true);
-        if ($tables->isNotEmpty()) {
+        if ($tables->contains(fn (DiningTable $table) => $table->queued_active !== null || $table->queued_name !== null)) {
             $management->require(ManagementAction::ConfigureTables, $current);
+        }
+        if ($zones->isNotEmpty() || $tables->contains('zone_queued', true)) {
+            $management->require(ManagementAction::ConfigurePhysicalZones, $current);
         }
         if ($areas->isNotEmpty()) {
             $management->require(ManagementAction::ConfigureWorkAreas, $current);
@@ -76,7 +81,7 @@ final readonly class EstablishmentChanges
         if ($restaurant->withdrawn_at || $current->cutoffRevision() !== $revision) {
             return false;
         }
-        if (! $current->hasValidTableQueue()
+        if (! $current->hasValidTableQueue() || ! $current->hasValidZoneQueue()
             || $areas->contains(fn (WorkArea $area) => ! $area->hasValidQueuedChange())
             || $assignments->contains(fn (ProductAreaAssignment $assignment) => ! $assignment->hasValidQueuedChange($current))) {
             return false;
@@ -84,17 +89,30 @@ final readonly class EstablishmentChanges
 
         $hadTable = $current->hasActiveTable();
         $now = $this->clock->now()->startOfSecond();
-        $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'is_active', 'applied_at']))->values();
+        $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'is_active', 'applied_at', 'zone_id', 'zone_changed_at']))->values();
+        $previousZones = $current->zones->whereNotNull('name')->map(fn (PhysicalZone $zone) => $zone->only(['id', 'name', 'applied_at']))->values();
         $previousAreas = $current->workAreas->whereNotNull('applied_at')->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at']))->values();
         $previousAssignments = $current->areaAssignments->whereNotNull('area_id')
             ->map(fn (ProductAreaAssignment $assignment) => $assignment->only(['product_id', 'area_id', 'applied_at']))->values();
         DB::table('branch_resource_periods')->insert([
             'branch_id' => $current->id, 'started_at' => $current->resource_period_started_at,
             'ended_at' => $now, 'tables' => $previousTables->toJson(), 'work_areas' => $previousAreas->toJson(),
-            'product_assignments' => $previousAssignments->toJson(),
+            'physical_zones' => $previousZones->toJson(), 'product_assignments' => $previousAssignments->toJson(),
         ]);
+        // Move tables out before deleting a zone that becomes empty at this cutoff.
         foreach ($tables as $table) {
             $table->applyQueuedChanges($now);
+        }
+        foreach ($zones as $zone) {
+            if ($zone->queued_name === null) {
+                $zone->delete();
+            } else {
+                $zone->name = $zone->queued_name;
+                $zone->applied_at = $now;
+                $zone->is_queued = false;
+                $zone->queued_name = null;
+                $zone->save();
+            }
         }
         foreach ($areas as $area) {
             $area->effective = $area->queued;

@@ -94,6 +94,13 @@ Route::prefix('{current_team}')
             Route::put('branches/{branch:slug}/tables/{table}/availability', 'tableAvailability')->name('tableAvailability');
             Route::post('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('queueTable');
             Route::delete('branches/{branch:slug}/tables/{table}/queue', 'tableQueue')->name('unqueueTable');
+            Route::post('branches/{branch:slug}/zones/draft', 'zoneDraft')->name('zoneDraft');
+            Route::delete('branches/{branch:slug}/zones/{zone}/draft', 'discardZoneDraft')->name('discardZoneDraft');
+            Route::post('branches/{branch:slug}/zones/{zone}/confirm', 'confirmZone')->name('confirmZone');
+            Route::delete('branches/{branch:slug}/zones/{zone}/queue', 'unqueueZone')->name('unqueueZone');
+            Route::post('branches/{branch:slug}/tables/{table}/zone/draft', 'tableZoneDraft')->name('tableZoneDraft');
+            Route::post('branches/{branch:slug}/tables/{table}/zone/confirm', 'confirmTableZone')->name('confirmTableZone');
+            Route::delete('branches/{branch:slug}/tables/{table}/zone/queue', 'unqueueTableZone')->name('unqueueTableZone');
             Route::post('branches/{branch:slug}/work-areas/draft', 'workAreaDraft')->name('workAreaDraft');
             Route::post('branches/{branch:slug}/work-areas/{workArea}/apply', 'applyWorkArea')->name('applyWorkArea');
             Route::post('branches/{branch:slug}/work-areas/{workArea}/queue', 'workAreaQueue')->name('queueWorkArea');

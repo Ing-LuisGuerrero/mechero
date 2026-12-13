@@ -234,6 +234,7 @@ it('refuses to configure or designate a closed or foreign branch', function (str
     $this->put("$this->url/branches/$slug/modes", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/tables/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/tables/apply", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/zones/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/work-areas/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/area-assignments/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/activate", $review + ['confirmed' => true])->assertStatus($status);
@@ -245,6 +246,8 @@ it('refuses to configure or designate a closed or foreign branch', function (str
 it('blocks all establishment writes after :dataset', function (string $loss) {
     $east = $this->restaurant->createPendingBranch('east');
     $table = $east->tables()->create(['name' => 'Window']);
+    $zone = $east->zones()->make();
+    $zone->saveDraft($east, 'Patio');
     $area = $east->workAreas()->make();
     $area->saveDraft($east, 'Kitchen', true);
     $area->applyInitial($east);
@@ -280,6 +283,13 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->put("$this->url/branches/east/tables/$table->id/availability", $review)->assertForbidden();
     $this->post("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
     $this->delete("$this->url/branches/east/tables/$table->id/queue", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/zones/draft", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/zones/$zone->id/draft", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/zones/$zone->id/confirm", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/zones/$zone->id/queue", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/$table->id/zone/draft", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/tables/$table->id/zone/confirm", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/tables/$table->id/zone/queue", $review)->assertForbidden();
     $this->post("$this->url/branches/east/work-areas/draft", $review)->assertForbidden();
     $this->post("$this->url/branches/east/work-areas/$area->id/apply", $review)->assertForbidden();
     $this->post("$this->url/branches/east/work-areas/$area->id/queue", $review)->assertForbidden();

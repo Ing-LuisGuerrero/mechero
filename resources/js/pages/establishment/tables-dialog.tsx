@@ -17,11 +17,21 @@ import {
 } from '@/routes/establishment';
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
-import ResourceDialog, { availability } from './resource-dialog';
+import ResourceDialog, {
+    availability,
+    ChangeTiming,
+    zoneLabel,
+} from './resource-dialog';
+
+type TableMove = { id: number | null; valid: boolean };
 
 export type DiningTable = {
     id: number;
     name: string;
+    zoneId: number | null;
+    draftZone: TableMove | null;
+    queuedZone: TableMove | null;
+    zoneChangedAt: string | null;
     draftName: string | null;
     queuedName: string | null;
     renamedAt: string | null;
@@ -125,33 +135,17 @@ function TableReview({
                     )}
                 </dl>
                 {!initial && action !== 'removeName' && (
-                    <fieldset
+                    <ChangeTiming
+                        legend="When should the name change?"
                         disabled={processing}
-                        className="grid gap-2 sm:grid-cols-2"
-                    >
-                        <legend className="mb-2 font-medium">
-                            When should the name change?
-                        </legend>
-                        {(['rename', 'queueName'] as const).map((choice) => (
-                            <label
-                                key={choice}
-                                className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-muted/40 has-checked:border-primary has-checked:bg-muted/50"
-                            >
-                                <input
-                                    type="radio"
-                                    name="timing"
-                                    className="size-4 shrink-0 accent-primary"
-                                    checked={action === choice}
-                                    onChange={() =>
-                                        setReview({ action: choice, table })
-                                    }
-                                />
-                                {choice === 'rename'
-                                    ? 'Now'
-                                    : 'At the next cutoff'}
-                            </label>
-                        ))}
-                    </fieldset>
+                        queue={action === 'queueName'}
+                        onChange={(later) =>
+                            setReview({
+                                action: later ? 'queueName' : 'rename',
+                                table,
+                            })
+                        }
+                    />
                 )}
                 <p>
                     {actions[action].timing}{' '}
@@ -204,12 +198,20 @@ function TableReview({
                     The name “{table.queuedName}” stays queued separately.
                 </p>
             )}
+            {action === 'remove' && !table.appliedAt && table.queuedZone && (
+                <p className="text-amber-800 dark:text-amber-300">
+                    A queued zone assignment needs this table. Removing it will
+                    block the cutoff until you queue the table again or remove
+                    the move in Physical zones.
+                </p>
+            )}
         </>
     );
 }
 
 function TableRow({
     table,
+    branch,
     initial,
     editable,
     disabled,
@@ -217,6 +219,7 @@ function TableRow({
     review,
 }: {
     table: DiningTable;
+    branch: ServiceSetup;
     initial: boolean;
     editable: boolean;
     disabled: boolean;
@@ -230,6 +233,17 @@ function TableRow({
         <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-4 last:pb-0">
             <div className="min-w-0 space-y-1 wrap-anywhere">
                 <p className="font-semibold">{table.name}</p>
+                {branch.zones.length > 0 && table.appliedAt && (
+                    <p className="text-muted-foreground">
+                        {zoneLabel(branch, table.zoneId)}
+                    </p>
+                )}
+                {table.queuedZone && (
+                    <p>
+                        Queued zone →{' '}
+                        {zoneLabel(branch, table.queuedZone.id, true)}
+                    </p>
+                )}
                 {table.renamedAt && (
                     <p className="text-xs text-muted-foreground">
                         Renamed {table.renamedAt}
@@ -574,6 +588,7 @@ export default function TablesDialog({
                                     <TableRow
                                         key={table.id}
                                         table={table}
+                                        branch={branch}
                                         initial={initial}
                                         editable={editable}
                                         disabled={processing || form.isDirty}

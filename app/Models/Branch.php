@@ -18,7 +18,7 @@ use LogicException;
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'workAreas', 'areaAssignments'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'zones', 'workAreas', 'areaAssignments'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -37,6 +37,12 @@ class Branch extends Model
     public function tables(): HasMany
     {
         return $this->hasMany(DiningTable::class)->orderBy('id');
+    }
+
+    /** @return HasMany<PhysicalZone, $this> */
+    public function zones(): HasMany
+    {
+        return $this->hasMany(PhysicalZone::class)->orderBy('id');
     }
 
     /** @return HasMany<WorkArea, $this> */
@@ -135,6 +141,9 @@ class Branch extends Model
     {
         $names = array_fill_keys($this->tables->pluck('name')->all(), true);
         foreach ($this->tables as $table) {
+            if ($table->zone_queued && ! $table->canMoveTo($this, $table->queued_zone_id, true)) {
+                return false;
+            }
             if ($table->queued_active !== null && ($table->queued_active === $table->is_active || $table->draft_active !== null)) {
                 return false;
             }
@@ -149,16 +158,37 @@ class Branch extends Model
         return true;
     }
 
+    public function hasValidZoneQueue(): bool
+    {
+        $names = array_fill_keys($this->zones->pluck('name')->filter(fn ($name) => $name !== null)->all(), true);
+        foreach ($this->zones->where('is_queued', true) as $zone) {
+            if ($zone->queued_name === null) {
+                if ($zone->has_draft || ! $zone->canDelete($this, true)) {
+                    return false;
+                }
+            } elseif (blank($zone->queued_name) || isset($names[$zone->queued_name])) {
+                return false;
+            } else {
+                $names[$zone->queued_name] = true;
+            }
+        }
+
+        return true;
+    }
+
     public function cutoffRevision(): ?string
     {
-        if (! $this->hasResourcePeriod() || (! $this->tables->contains->hasQueuedChange()
+        if (! $this->hasResourcePeriod() || (! $this->tables->contains->hasQueuedChange() && ! $this->zones->contains('is_queued', true)
             && $this->workAreas->whereNotNull('queued')->isEmpty() && $this->areaAssignments->where('is_queued', true)->isEmpty())) {
             return null;
         }
 
         // A later draft is outside the review. Removing and re-queueing the same values still changes the version.
         $tables = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->hasQueuedChange())
-            ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'queued_name', 'applied_at', 'is_active', 'queued_active']))->values();
+            ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'queued_name', 'applied_at', 'is_active', 'queued_active',
+                'zone_id', 'zone_changed_at', 'zone_queued', 'queued_zone_id']))->values();
+        $zones = $this->zones->filter(fn (PhysicalZone $zone) => $zone->name !== null || $zone->is_queued)
+            ->map(fn (PhysicalZone $zone) => $zone->only(['id', 'name', 'applied_at', 'is_queued', 'queued_name']))->values();
         $areas = $this->workAreas->filter(fn (WorkArea $area) => $area->effective || $area->queued)
             ->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at', 'queued']))->values();
         $assignments = $this->areaAssignments->filter(fn (ProductAreaAssignment $assignment) => $assignment->area_id || $assignment->is_queued)
@@ -169,7 +199,7 @@ class Branch extends Model
 
         return hash('sha256', json_encode([
             $this->restaurant_id, $this->id, $this->name, $this->state(), $this->time_zone, $this->table_service,
-            $this->resource_period_started_at, $this->resource_queue_version, $tables, $areas, $assignments,
+            $this->resource_period_started_at, $this->resource_queue_version, $tables, $zones, $areas, $assignments,
         ], JSON_THROW_ON_ERROR));
     }
 
