@@ -4,7 +4,6 @@ use App\Actions\Teams\CreateTeam;
 use App\Enums\EmploymentStatus;
 use App\Models\ServiceTerminal;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\EmploymentChanges;
@@ -214,17 +213,16 @@ it('ends active and inactive employment without restarting closed history or aff
     }
     $deadline = DB::table('employment_changes')->where('event', 'terminated')->value('retention_ends_at');
     app(ServicePinStore::class)->replace($member, '047293');
-    foreach ([app(DashboardSessions::class), app(PersonalServiceSessions::class)] as $area) {
-        $login = $area->beginPasswordLogin($employee->email, 'password');
-        $area->completeLogin($login['attempt_id'], $login['credential']);
-    }
+    app(PersonalServiceSessions::class)->authenticateWithPassword($employee->email, 'password');
+    $this->post(route('login.store'), ['email' => $employee->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($employee, 'web');
     $data = deletionReview($employee);
     expect($data['restaurants'])->toBe([['name' => 'Casa Norte', 'status' => 'active'], ['name' => 'deactivated', 'status' => 'inactive']]);
     $this->delete(route('profile.destroy'), $data)->assertSessionHasNoErrors()->assertRedirectToRoute('home');
     $this->assertGuest();
     $this->assertDatabaseCount('departure_owner_notices', 2);
     $this->assertDatabaseHas('employment_changes', ['event' => 'terminated', 'retention_ends_at' => $deadline]);
-    foreach (['dashboard_sessions', 'personal_service_sessions', 'service_pins'] as $table) {
+    foreach (['personal_service_sessions', 'service_pins'] as $table) {
         $this->assertDatabaseEmpty($table);
     }
     expect(DB::table('team_members')->whereNull('user_id')->where('status', 'terminated')->count())->toBe(3)

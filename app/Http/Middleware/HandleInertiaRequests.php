@@ -52,16 +52,18 @@ class HandleInertiaRequests extends Middleware
         // originating session and restaurant may consume catalog feedback.
         $source = $request->session()->get('dashboard_redirect');
         $destination = $request->attributes->get('dashboard')['binding'] ?? null;
-        if ($source !== $destination || $request->routeIs('restaurants', 'dashboard-sign-in', 'service-sign-in', 'service.*')) {
+        $areaPage = $request->routeIs('dashboard-sign-in', 'service-sign-in', 'service.*');
+        if ($source !== $destination || $areaPage || $request->routeIs('restaurants')) {
             Inertia::pullFlashed($request);
             $request->session()->forget('errors');
         }
-        if ($request->routeIs('restaurants')) {
-            return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants'),
-                'dashboardRevision' => $request->attributes->get('dashboardRevision'),
-                'dashboardSession' => $request->attributes->get('dashboardSession')];
+        if ($request->routeIs('login') && $request->boolean('dashboard')) {
+            return [...parent::share($request), 'name' => config('app.name')];
         }
-        if ($request->routeIs('dashboard-sign-in', 'service-sign-in', 'service.*')) {
+        if ($request->routeIs('restaurants')) {
+            return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants')];
+        }
+        if ($areaPage) {
             return ['name' => config('app.name')];
         }
         if ($request->routeIs('dashboard', 'establishment.*', 'employees', 'roles', 'terminal-management', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
@@ -69,7 +71,6 @@ class HandleInertiaRequests extends Middleware
                 ...parent::share($request),
                 'name' => config('app.name'),
                 'dashboard' => $request->attributes->get('dashboard'),
-                'dashboardSession' => $request->attributes->get('dashboardSession'),
                 'currentTeam' => $this->context->restaurant()->only(['id', 'name', 'slug']),
                 'sidebarOpen' => $request->cookie('sidebar_state') !== 'false',
             ];

@@ -2,7 +2,6 @@
 
 use App\Http\Middleware\SelectBrowserMode;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\PersonalServiceSessions;
 use Illuminate\Support\Facades\DB;
 
@@ -46,44 +45,56 @@ it('keeps local HTTP terminal mode and pairing cookies separate from HTTPS', fun
 });
 
 it('ends only this profile’s sessions and incomplete sign-ins even with different people in each area', function () {
-    $other = [];
-    foreach (['dashboard' => app(DashboardSessions::class), 'personal_service' => app(PersonalServiceSessions::class)] as $name => $area) {
-        $employee = User::factory()->create();
-        $local = $area->authenticateWithPassword($employee->email, 'password');
-        $other[] = [$area, $area->authenticateWithPassword($employee->email, 'password'), $employee];
-        $pending = $area->beginPasswordLogin($employee->email, 'password');
-        $challenge = $area->challengePasskeyLogin();
-        $this->withCookies(["__Host-mechero_$name" => $local, "__Host-mechero_{$name}_pending" => $pending['credential'],
-            "__Host-mechero_{$name}_passkey" => $challenge['credential']]);
-    }
+    auth()->guard('web')->forgetUser();
+    $this->post('https://localhost/login', ['email' => $this->account->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($this->account, 'web');
+    $browser = session()->getId();
+    $this->withCookie(config('session.cookie'), $browser)->withHeader('X-CSRF-TOKEN', csrf_token());
+    $employee = User::factory()->create();
+    $service = app(PersonalServiceSessions::class);
+    $otherService = $service->authenticateWithPassword($employee->email, 'password');
+    $this->withCookies([
+        '__Host-mechero_personal_service' => $service->authenticateWithPassword($employee->email, 'password'),
+        '__Host-mechero_personal_service_pending' => $service->beginPasswordLogin($employee->email, 'password')['credential'],
+        '__Host-mechero_personal_service_passkey' => $service->challengePasskeyLogin()['credential'],
+    ]);
     $response = $this->postJson("$this->url/enter", ['confirmed' => true])->assertNoContent();
-    $this->assertGuest();
+    $this->assertGuest('web');
+    expect(session()->getId())->not->toBe($browser);
     $mode = $response->getCookie(SelectBrowserMode::COOKIE);
     expect($mode->isSecure())->toBeTrue()->and($mode->isHttpOnly())->toBeTrue()->and($mode->getDomain())->toBeNull()
         ->and($mode->getPath())->toBe('/')->and($mode->getSameSite())->toBe('lax');
-    foreach (['dashboard', 'personal_service'] as $name) {
-        foreach (['', '_pending', '_passkey'] as $suffix) {
-            $response->assertCookieExpired("__Host-mechero_{$name}{$suffix}");
-        }
-        expect(DB::table("{$name}_sessions")->whereNotNull('ended_at')->count())->toBe(1);
-        foreach (['login_attempts', 'passkey_challenges'] as $table) {
-            expect(DB::table("{$name}_{$table}")->whereNull('completed_at')->count())->toBe(0);
-        }
+    foreach (['', '_pending', '_passkey'] as $suffix) {
+        $response->assertCookieExpired("__Host-mechero_personal_service{$suffix}");
     }
-    foreach ($other as [$area, $credential, $employee]) {
-        expect($area->authenticatedUser($credential)->id)->toBe($employee->id);
+    expect(DB::table('personal_service_sessions')->whereNotNull('ended_at')->count())->toBe(1);
+    foreach (['personal_service_login_attempts', 'personal_service_passkey_challenges'] as $table) {
+        expect(DB::table($table)->whereNull('completed_at')->count())->toBe(0);
     }
+    expect($service->authenticatedUser($otherService)->id)->toBe($employee->id);
     $this->assertDatabaseEmpty('service_terminals');
+});
+
+it('cancels an unfinished Fortify sign-in when entering terminal mode', function () {
+    auth()->guard('web')->forgetUser();
+    $user = User::factory()->withTwoFactor()->create();
+    $this->post('https://localhost/login', ['email' => $user->email, 'password' => 'password'])->assertRedirectToRoute('two-factor.login');
+    $attempt = session('login.attempt');
+    $this->assertDatabaseHas('account_login_attempts', ['id' => $attempt]);
+    $this->withHeader('X-CSRF-TOKEN', csrf_token())->postJson("$this->url/enter", ['confirmed' => true])
+        ->assertNoContent()->assertSessionMissing('login');
+    $this->assertDatabaseMissing('account_login_attempts', ['id' => $attempt]);
+    $this->assertGuest();
 });
 
 it('rejects personal pages, partial payloads and writes before resolving a restaurant or user in terminal mode', function () {
     $this->withCookie(SelectBrowserMode::COOKIE, bin2hex(random_bytes(32)));
-    foreach (['login', 'settings/profile', 'dashboard', 'unknown/employees', 'service', 'dashboard-login', 'service-login', 'dashboard-auth/session', 'service-auth/session'] as $path) {
+    foreach (['login', 'settings/profile', 'dashboard', 'unknown/employees', 'service', 'dashboard-login', 'service-login', 'service-auth/session'] as $path) {
         $this->get("https://localhost/$path")->assertRedirect($this->url)->assertContent('');
         $this->get("https://localhost/$path", ['X-Inertia' => 'true', 'X-Inertia-Partial-Data' => 'auth,teams,employees'])
             ->assertConflict()->assertHeader('X-Inertia-Location', $this->url)->assertContent('');
     }
-    foreach (['login', 'dashboard-auth/password', 'service-auth/password', 'terminal/enter'] as $path) {
+    foreach (['login', 'logout', 'service-auth/password', 'terminal/enter'] as $path) {
         $this->postJson("https://localhost/$path")->assertConflict()->assertContent('');
     }
     $this->get($this->url)->assertInertia(fn ($page) => $page->where('active', true)->missing('auth')->missing('teams'));

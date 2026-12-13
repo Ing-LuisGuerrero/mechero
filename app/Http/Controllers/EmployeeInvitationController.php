@@ -22,7 +22,7 @@ class EmployeeInvitationController extends Controller
 
     public function index(Request $request, Team $current_team, EffectivePermissions $permissions, RoleAdministration $roles): Response
     {
-        $actor = $request->user('dashboard');
+        $actor = $request->user();
         $offers = $permissions->has($current_team, $actor, AccessPermission::ViewInvitations)
             ? $this->invitations->directory($current_team, $actor) : null;
         $issue = $current_team->withdrawn_at === null && $permissions->has($current_team, $actor, AccessPermission::InviteEmployees)
@@ -47,7 +47,7 @@ class EmployeeInvitationController extends Controller
         $redirect = to_route('employee-invitations.index', $current_team);
         try {
             $data = $request->validate(['email' => 'required|string', 'role' => 'required|integer|min:1', 'attempt' => 'required|string']);
-            $this->invitations->issue($current_team, $request->user('dashboard'), $data['email'], $data['role'], $data['attempt']);
+            $this->invitations->issue($current_team, $request->user(), $data['email'], $data['role'], $data['attempt']);
         } catch (ValidationException $error) {
             return $redirect->withErrors($error->errors());
         } catch (DomainException $error) {
@@ -60,7 +60,7 @@ class EmployeeInvitationController extends Controller
 
     public function manage(Request $request, Team $current_team, int $invitation): RedirectResponse
     {
-        $actor = $request->user('dashboard');
+        $actor = $request->user();
         $redirect = to_route($request->attributes->get('dashboard')['invitations'] ? 'employee-invitations.index' : 'dashboard', $current_team);
         try {
             $data = $request->validate(['revision' => 'required|integer|min:1']);

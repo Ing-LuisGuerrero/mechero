@@ -12,19 +12,21 @@ export default function Welcome() {
             <Head title="Welcome" />
             <AuthEntryLayout
                 title={auth.user ? 'Welcome back' : 'Your restaurant workspace'}
-                description="Choose a restaurant for Dashboard work or manage your account separately."
+                description="Choose a restaurant or manage your account settings."
             >
                 <nav
                     aria-label="Get started"
                     className="flex flex-col gap-3 sm:flex-row"
                 >
-                    <Button asChild className="min-h-11">
-                        <a href={restaurants.url()}>Dashboard</a>
-                    </Button>
                     {auth.user ? (
-                        <Button asChild className="min-h-11">
-                            <a href={teams.url()}>Manage teams</a>
-                        </Button>
+                        <>
+                            <Button asChild className="min-h-11">
+                                <a href={restaurants.url()}>Dashboard</a>
+                            </Button>
+                            <Button asChild className="min-h-11">
+                                <a href={teams.url()}>Manage teams</a>
+                            </Button>
+                        </>
                     ) : (
                         <>
                             <Button asChild className="min-h-11">

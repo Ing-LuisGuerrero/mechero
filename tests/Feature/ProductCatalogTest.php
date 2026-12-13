@@ -320,8 +320,8 @@ test('catalog and public branch lookups stay inside the restaurant', function ()
 
     $this->get("/$own->slug/menu/other")->assertNotFound();
     $this->get("/$own->slug/menu/inactive")->assertOk()->assertSee('not available yet')->assertDontSee('Other product');
-    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
-    $this->get("/$own->slug/products")->assertRedirect(route('dashboard-sign-in'));
+    config(['auth.allow_insecure_dashboard' => true]);
+    $this->get("/$own->slug/products")->assertRedirectToRoute('login', ['dashboard' => 1]);
     $this->dashboardAs($user, $own)->get("/$other->slug/products")->assertForbidden();
     $this->get("/$own->slug/products")->assertInertia(fn (Assert $page) => $page->has('categories', 0)->has('products', 0));
     $this->post("/$own->slug/products/$product->id/publish")->assertNotFound();

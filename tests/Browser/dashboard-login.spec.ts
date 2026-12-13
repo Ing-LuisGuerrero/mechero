@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 async function password(page: Page, email: string) {
-    await page.goto('/dashboard-login');
+    await page.goto('/login?dashboard=1');
     await submitPassword(page, email);
 }
 
@@ -28,6 +28,45 @@ async function openEmploymentActions(page: Page, name: string) {
     await profile.getByRole('button', { name: `Actions for ${name}` }).click();
 }
 
+test('Settings and Dashboard share one sign-in page and Service stays separate', async ({
+    page,
+}) => {
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    for (const path of ['/login', '/login?dashboard=1']) {
+        await expect(page).toHaveURL(path);
+        await expect(
+            page.getByRole('heading', { name: 'Sign in', exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole('button', { name: 'Sign in with a passkey' }),
+        ).toBeVisible();
+        await expect(page.getByText('Forgot password?')).toHaveAttribute(
+            'href',
+            '/forgot-password',
+        );
+        await expect(
+            page.getByRole('link', { name: 'Sign up' }),
+        ).toHaveAttribute('href', '/register');
+        await expect(page.getByLabel('Remember me')).toHaveCount(0);
+        if (path === '/login') await page.goto('/dashboard');
+    }
+    await submitPassword(page, 'test@example.com');
+    await expect(page).toHaveURL('/dashboard');
+    expect(
+        (await page.context().cookies()).some((cookie) =>
+            cookie.name.startsWith('remember_web_'),
+        ),
+    ).toBe(false);
+    await page.goto('/login');
+    await expect(page).toHaveURL('/settings/teams');
+    await page.goto('/service');
+    await expect(
+        page.getByRole('heading', { name: 'Sign in to Service' }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Remember me')).toHaveCount(0);
+});
+
 test('an employee directory link survives sign-in when another tab requests a different restaurant', async ({
     page,
     context,
@@ -35,9 +74,25 @@ test('an employee directory link survives sign-in when another tab requests a di
     await page.goto('/casa-norte/employees');
     const other = await context.newPage();
     await other.goto('/casa-verde/roles');
+    const login = page.waitForRequest(
+        (request) =>
+            request.method() === 'POST' &&
+            new URL(request.url()).pathname === '/login',
+    );
     await submitPassword(page, 'directory@example.test');
+    expect(
+        Object.fromEntries(new URL((await login).url()).searchParams),
+    ).toEqual({
+        dashboard: '1',
+        restaurant: 'casa-norte',
+        section: 'employees',
+    });
     await expect(page).toHaveURL(/\/casa-norte\/employees$/);
     await expect(page.getByText('Elena Díaz', { exact: true })).toBeVisible();
+    await other.goto(
+        '/login?dashboard=1&restaurant=casa-norte&section=employees',
+    );
+    await expect(other).toHaveURL('/casa-norte/employees');
     await other.goto('/casa-verde/roles');
     await expect(
         other.getByRole('heading', { name: 'Access unavailable' }),
@@ -200,11 +255,11 @@ test.describe('on a narrow touch screen', () => {
         ).toBeInViewport({ ratio: 1 });
         await page.keyboard.press('Escape');
         const signOut = page.getByRole('button', {
-            name: 'Sign out of Dashboard',
+            name: 'Log out',
         });
-        await expect(signOut).toHaveText('Sign out');
+        await expect(signOut).toHaveText('Log out');
         await signOut.tap();
-        await expect(page).toHaveURL(/\/dashboard-login$/);
+        await expect(page).toHaveURL('/');
     });
 
     test('returning from a full-width employee profile keeps the search and employment status', async ({
@@ -231,7 +286,7 @@ test.describe('on a narrow touch screen', () => {
     });
 });
 
-test('resuming Dashboard hides a revoked directory and refreshes the restaurant list without signing out', async ({
+test('reloading Dashboard hides a revoked directory and refreshes the restaurant list without signing out', async ({
     page,
     context,
     browser,
@@ -273,11 +328,8 @@ test('resuming Dashboard hides a revoked directory and refreshes the restaurant 
         await owner.close();
     }
 
-    for (const tab of [page, picker]) {
-        await tab.evaluate(() =>
-            document.dispatchEvent(new Event('visibilitychange')),
-        );
-    }
+    await page.reload();
+    await picker.reload();
     await expect(
         page.getByRole('heading', { name: 'Access unavailable' }),
     ).toBeVisible();
@@ -719,57 +771,18 @@ test('an owner reviews an edited role and retries a lost confirmation without cr
     ).toHaveCount(1);
 });
 
-test('pending sign-in can be cancelled, restarted and completed with recovery without authenticating the account', async ({
+test('completing Dashboard recovery also signs in to account settings', async ({
     page,
     context,
 }) => {
     await password(page, 'cancel@example.test');
+    await expect(page).toHaveURL('/two-factor-challenge');
+    expect(
+        (await context.cookies()).some(({ name }) =>
+            name.startsWith('__Host-mechero_dashboard'),
+        ),
+    ).toBe(false);
     await expect(page.getByLabel('Authenticator code')).toBeVisible();
-    expect(
-        (await context.cookies()).find(
-            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
-        )?.httpOnly,
-    ).toBe(true);
-    expect(
-        (await context.cookies()).some(
-            (cookie) => cookie.name === '__Host-mechero_dashboard',
-        ),
-    ).toBe(false);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    await page.route(
-        '**/dashboard-auth/pending',
-        async (route) => {
-            await gate;
-            await route.continue();
-        },
-        { times: 1 },
-    );
-    await page
-        .getByRole('button', { name: 'Cancel sign-in', exact: true })
-        .click();
-    try {
-        await expect(
-            page.getByRole('button', { name: 'Verify code', exact: true }),
-        ).toBeDisabled();
-        await expect(page.getByLabel('Authenticator code')).not.toBeEditable();
-        await expect(
-            page.getByText('Cancelling sign-in', { exact: true }).first(),
-        ).toBeVisible();
-    } finally {
-        release();
-    }
-    await expect(page.getByLabel('Email address')).toBeVisible();
-    expect(
-        (await context.cookies()).some(
-            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
-        ),
-    ).toBe(false);
-    await page.getByLabel('Email address').fill('cancel@example.test');
-    await page.locator('#password').fill('password');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page
         .getByRole('button', { name: 'Use a recovery code', exact: true })
         .click();
@@ -777,7 +790,7 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
     await page
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
-    await expect(page.getByRole('alert')).toContainText('Verify your code');
+    await expect(page.getByRole('alert')).toContainText(/recovery code/i);
     await expect(page.getByLabel('Recovery code')).toHaveValue('');
     await page.getByLabel('Recovery code').fill('browser-recovery-code');
     await page
@@ -787,138 +800,13 @@ test('pending sign-in can be cancelled, restarted and completed with recovery wi
         page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
     await expect(page.getByText(/No restaurants are available/)).toBeVisible();
-    const cookies = await context.cookies();
     expect(
-        cookies.find((cookie) => cookie.name === '__Host-mechero_dashboard')
-            ?.httpOnly,
-    ).toBe(true);
-    expect(
-        cookies.some(
-            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
+        (await context.cookies()).some(({ name }) =>
+            name.startsWith('__Host-mechero_dashboard'),
         ),
     ).toBe(false);
     await page.goto('/settings/profile');
-    await expect(page).toHaveURL(/\/login$/);
-});
-
-test('a stale tab cannot cancel the newer tab login or clear its cookie', async ({
-    page,
-    context,
-}) => {
-    await password(page, 'stale@example.test');
-    await expect(page.getByLabel('Authenticator code')).toBeVisible();
-    const newer = await context.newPage();
-    await password(newer, 'ordering@example.test');
-    await expect(newer.getByLabel('Authenticator code')).toBeVisible();
-    await page
-        .getByRole('button', { name: 'Cancel sign-in', exact: true })
-        .click();
-    await expect(page.getByRole('alert')).toContainText('no longer current');
-    await expect(page.getByLabel('Email address')).toBeVisible();
-    expect(
-        (await context.cookies()).some(
-            (cookie) => cookie.name === '__Host-mechero_dashboard_pending',
-        ),
-    ).toBe(true);
-    await newer
-        .getByRole('button', { name: 'Use a recovery code', exact: true })
-        .click();
-    await newer.getByLabel('Recovery code').fill('browser-recovery-code');
-    await newer
-        .getByRole('button', { name: 'Verify code', exact: true })
-        .click();
-    await expect(
-        newer.getByRole('heading', { name: 'Choose a restaurant' }),
-    ).toBeVisible();
-});
-
-test('cookie-changing requests wait across tabs until the earlier response has finished', async ({
-    page,
-    context,
-}) => {
-    await page.goto('/dashboard-login');
-    const other = await context.newPage();
-    await other.goto('/dashboard-login');
-    await page.getByLabel('Email address').fill('ordering@example.test');
-    await page.locator('#password').fill('password');
-    await other.getByLabel('Email address').fill('stale@example.test');
-    await other.locator('#password').fill('password');
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    let held = false;
-    await page.route(
-        '**/dashboard-auth/password',
-        async (route) => {
-            const response = await route.fetch();
-            held = true;
-            await gate;
-            await route.fulfill({ response });
-        },
-        { times: 1 },
-    );
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    try {
-        await expect.poll(() => held).toBe(true);
-        await other
-            .getByRole('button', { name: 'Sign in', exact: true })
-            .click();
-        // Observe the queued Web Lock rather than relying on an arbitrary sleep.
-        await expect
-            .poll(() =>
-                other.evaluate(
-                    async () => (await navigator.locks.query()).pending?.length,
-                ),
-            )
-            .toBe(1);
-        await expect(page.getByLabel('Email address')).not.toBeEditable();
-        await expect(other.getByLabel('Email address')).not.toBeEditable();
-    } finally {
-        release();
-    }
-    await expect(page.getByLabel('Authenticator code')).toBeVisible();
-    await expect(other.getByLabel('Authenticator code')).toBeVisible();
-    await page
-        .getByRole('button', { name: 'Use a recovery code', exact: true })
-        .click();
-    await page.getByLabel('Recovery code').fill('browser-recovery-code');
-    await page
-        .getByRole('button', { name: 'Verify code', exact: true })
-        .click();
-    await expect(page.getByRole('alert')).toContainText('no longer current');
-    await other
-        .getByRole('button', { name: 'Cancel sign-in', exact: true })
-        .click();
-    await expect(other.getByLabel('Email address')).toBeVisible();
-});
-
-test('an uncertain completion is never automatically replayed', async ({
-    page,
-}) => {
-    await password(page, 'uncertain@example.test');
-    await page
-        .getByRole('button', { name: 'Use a recovery code', exact: true })
-        .click();
-    await page.getByLabel('Recovery code').fill('browser-recovery-code');
-    let completions = 0;
-    await page.route('**/dashboard-auth/complete', async (route) => {
-        completions++;
-        const response = await route.fetch();
-        expect(response.status()).toBe(204);
-        await route.abort('connectionreset');
-    });
-    await page
-        .getByRole('button', { name: 'Verify code', exact: true })
-        .click();
-    await expect(page.getByRole('alert')).toContainText(
-        'No request was retried',
-    );
-    await expect(page.getByLabel('Email address')).toBeVisible();
-    expect(completions).toBe(1);
-    await expect(
-        page.getByRole('heading', { name: 'Choose a restaurant' }),
-    ).toHaveCount(0);
+    await expect(page).toHaveURL(/\/settings\/profile$/);
 });
 
 function authenticatorCode() {
@@ -989,10 +877,27 @@ test('the browser signs a real WebAuthn assertion and still requires configured 
         .getByRole('button', { name: 'Verify code', exact: true })
         .click();
     await expect(page).toHaveURL(/\/settings\/teams$/);
-    await page.goto('/dashboard-login');
+    await page.goto('/dashboard');
+    await expect(
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL('/');
+    await page.goto('/dashboard#pair=012345ABCDEF');
+    let sentPairing = false;
+    page.on('request', (request) => {
+        if (
+            request.url().includes('012345ABCDEF') ||
+            request.postData()?.includes('012345ABCDEF')
+        )
+            sentPairing = true;
+    });
+    const assertion = page.waitForRequest('**/passkeys/login?dashboard=1');
     await page
         .getByRole('button', { name: 'Sign in with a passkey', exact: true })
         .click();
+    await assertion;
+    await expect(page).toHaveURL('/two-factor-challenge');
     await expect(page.getByLabel('Authenticator code')).toBeVisible();
     await page
         .getByRole('button', { name: 'Use a recovery code', exact: true })
@@ -1004,92 +909,41 @@ test('the browser signs a real WebAuthn assertion and still requires configured 
     await expect(
         page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
+    const pairing = page.getByText(
+        'Select the restaurant for this shared terminal.',
+    );
+    await expect(pairing).toBeVisible();
+    expect(sentPairing).toBe(false);
+    await page.goto('/dashboard');
+    await expect(
+        page.getByRole('heading', { name: 'Choose a restaurant' }),
+    ).toBeVisible();
+    await expect(pairing).toHaveCount(0);
 });
 
-test('cancelling the browser passkey prompt consumes its server challenge', async ({
+test('blocked account deletion leaves unsaved edits in another tab intact', async ({
     page,
     context,
 }) => {
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('WebAuthn.enable');
-    const { authenticatorId } = await cdp.send(
-        'WebAuthn.addVirtualAuthenticator',
-        {
-            options: {
-                protocol: 'ctap2',
-                transport: 'internal',
-                hasResidentKey: true,
-                hasUserVerification: true,
-                isUserVerified: true,
-                automaticPresenceSimulation: false,
-            },
-        },
-    );
-    const credential = JSON.parse(
-        readFileSync(
-            join(
-                dirname(process.env.MECHERO_BROWSER_DATABASE!),
-                'passkey.json',
-            ),
-            'utf8',
-        ),
-    );
-    await cdp.send('WebAuthn.addCredential', { authenticatorId, credential });
-    await page.goto('/dashboard-login');
-    await page
-        .getByRole('button', { name: 'Sign in with a passkey', exact: true })
-        .click();
-    await expect(
-        page.getByRole('button', {
-            name: 'Cancel passkey sign-in',
-            exact: true,
-        }),
-    ).toBeVisible();
-    const cancelled = page.waitForResponse(
-        (response) =>
-            response.url().endsWith('/dashboard-auth/passkey-challenge') &&
-            response.request().method() === 'DELETE',
-    );
-    await page
-        .getByRole('button', { name: 'Cancel passkey sign-in', exact: true })
-        .click();
-    expect((await cancelled).status()).toBe(204);
-    await expect(page.getByRole('alert')).toContainText(
-        'Passkey sign-in cancelled',
-    );
-    expect(
-        (await context.cookies()).some(
-            (cookie) => cookie.name === '__Host-mechero_dashboard_passkey',
-        ),
-    ).toBe(false);
-    await expect(
-        page.getByRole('button', { name: 'Sign in', exact: true }),
-    ).toBeEnabled();
-});
+    await page.goto('/settings/profile');
+    await submitPassword(page, 'blocked-deletion@example.test');
+    await page.getByRole('button', { name: 'Delete account' }).click();
 
-test('the selector hides at the server deadline and reopening requires fresh sign-in', async ({
-    page,
-}) => {
-    await password(page, 'idle@example.test');
+    const profile = await context.newPage();
+    await profile.goto('/settings/profile');
+    await profile.locator('#email').fill('changed-email@example.test');
+    await profile.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(profile.getByText('Resend verification email')).toBeVisible();
+    await profile.locator('#name').fill('Unsaved name');
+
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('#password').fill('password');
+    await dialog.getByRole('button', { name: 'Delete account' }).click();
     await expect(
-        page.getByRole('button', { name: 'Sign out of Dashboard' }),
+        page.getByRole('heading', { name: 'Verify your email' }),
     ).toBeVisible();
-    // Move only this fixture close to its real database deadline.
-    execFileSync('php', [
-        '-r',
-        `
-        $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
-        $db->exec("UPDATE dashboard_sessions SET idle_expires_at = strftime('%Y-%m-%d %H:%M:%f', 'now', '+2 seconds') WHERE user_id = (SELECT id FROM users WHERE email = 'idle@example.test')");
-    `,
-    ]);
-    await page.reload();
-    await expect(
-        page.getByRole('button', { name: 'Sign out of Dashboard' }),
-    ).toBeVisible();
-    await page.mouse.move(50, 100, { steps: 10 });
-    await expect(page).toHaveURL(/\/dashboard-login$/);
-    await page.goto('/dashboard');
-    await expect(page).toHaveURL(/\/dashboard-login$/);
+    await expect(profile.locator('#name')).toBeEditable();
+    await expect(profile.locator('#name')).toHaveValue('Unsaved name');
 });
 
 test('deleting an account reviews both employments and signs out other browsers', async ({
@@ -1107,6 +961,11 @@ test('deleting an account reviews both employments and signs out other browsers'
         await tab.locator('button[type=submit]').click();
         await expect(tab).toHaveURL(/\/settings\/profile$/);
     }
+    const dashboard = await page.context().newPage();
+    await dashboard.goto('/dashboard');
+    await expect(
+        dashboard.getByRole('heading', { name: 'Choose a restaurant' }),
+    ).toBeVisible();
     const open = page.getByRole('button', { name: 'Delete account' });
     await open.click();
     const dialog = page.getByRole('dialog');
@@ -1121,9 +980,11 @@ test('deleting an account reviews both employments and signs out other browsers'
     await submit.click();
     await expect(dialog.getByRole('alert')).toContainText('Could not verify');
     await expect(dialog.locator('#password')).toHaveValue('');
+    await expect(dashboard).toHaveURL('/dashboard');
     await dialog.locator('#password').fill('password');
     await submit.click();
     await expect(page).toHaveURL('https://localhost:8123/');
+    await expect(dashboard).toHaveURL('/login?dashboard=1');
     await other.reload();
     await expect(other).toHaveURL(/\/login$/);
     await other.close();
@@ -1158,6 +1019,45 @@ test('an inactive employee can leave from account settings while keeping another
     ).toBeVisible();
     await expect(leave).toHaveCount(0);
     await expect(page.getByText('You left Café Sur.')).toBeVisible();
+});
+
+test('restored Dashboard access offers fresh sign-in from Teams and the chooser', async ({
+    page,
+}) => {
+    await password(page, 'directory@example.test');
+    await page.getByRole('link', { name: 'Casa Norte' }).click();
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Ana Cruz');
+    await page.getByRole('link', { name: /Reactivation for Ana Cruz/ }).click();
+    await page.getByRole('checkbox', { name: /People lead/ }).check();
+    await page.getByRole('button', { name: 'Review roles' }).click();
+    await page.getByRole('button', { name: 'Send request' }).click();
+    await expect(page.getByText(/^Expires /)).toBeVisible();
+    await page.goto('/dashboard');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL('/');
+    await password(page, 'ana@example.test');
+    await page.getByRole('link', { name: 'Account and teams' }).click();
+    await page
+        .getByRole('link', { name: 'Review reactivation at Casa Norte' })
+        .click();
+    await page.getByRole('button', { name: 'Accept reactivation' }).click();
+    await expect(page.getByText('Reactivation accepted')).toBeVisible();
+    await page.getByText('Back to teams').click();
+    const restart = page.getByRole('button', {
+        name: 'Log out and sign in again',
+    });
+    await expect(restart).toBeVisible();
+    await expect(
+        page.getByRole('link', { name: /Dashboard.*Casa Norte/ }),
+    ).toHaveCount(0);
+    await page.goto('/dashboard');
+    await expect(page.getByText('Casa Norte')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Casa Norte' })).toHaveCount(0);
+    await restart.click();
+    await expect(page).toHaveURL(/\/login\?/);
+    await submitPassword(page, 'ana@example.test');
+    await expect(page).toHaveURL('/casa-norte/dashboard');
 });
 
 test('an inactive employee can accept replacement roles after a branch closes without extending the deadline', async ({
@@ -1203,13 +1103,14 @@ test('an inactive employee can accept replacement roles after a branch closes wi
     await page.getByRole('button', { name: 'Replace roles' }).click();
     await expect(resend).toBeEnabled();
     await expect(expiry).toHaveText(deadline);
+    await page.goto('/dashboard');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL('/');
     await page.goto('/service');
     await submitPassword(page, 'returning@example.test');
     await expect(page.getByText(/No branches are available/)).toBeVisible();
-    await page.goto('/login');
-    await page.getByLabel('Email address').fill('returning@example.test');
-    await page.locator('#password').fill('password');
-    await page.locator('button[type=submit]').click();
+    await password(page, 'returning@example.test');
+    await page.getByRole('link', { name: 'Account and teams' }).click();
     await page
         .getByRole('link', { name: 'Review reactivation at Café Sur' })
         .click();
@@ -1254,55 +1155,89 @@ test('a recipient reviews the full offer before explicitly accepting in account 
     await expect(page.getByText('Review invitation')).toHaveCount(0);
 });
 
-test('visible input renews Dashboard and sign-out closes its tabs without logging out the account', async ({
+test('Dashboard logout ends the Fortify session across Dashboard and Settings tabs', async ({
     page,
     context,
 }) => {
     await page.goto('/login');
-    await page.getByLabel('Email address').fill('test@example.com');
-    await page.locator('#password').fill('password');
-    await page.locator('button[type=submit]').click();
+    const login = page.waitForRequest('**/login');
+    await submitPassword(page, 'test@example.com');
+    expect((await login).method()).toBe('POST');
     await expect(page).toHaveURL(/\/settings\/teams$/);
-    await password(page, 'test@example.com');
+    await page.goto('/dashboard');
     await page.getByRole('link', { name: 'Test restaurant' }).click();
+    await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
     const other = await context.newPage();
-    await other.goto('/dashboard');
-    await expect(
-        other.getByRole('button', { name: 'Sign out of Dashboard' }),
-    ).toBeVisible();
-    await expect(other.locator('body')).toHaveJSProperty('inert', false);
-    const reports: string[] = [];
-    other.on('request', (request) => {
-        if (request.url().endsWith('/dashboard-auth/session'))
-            reports.push(request.method());
+    await other.addInitScript(() => {
+        Reflect.deleteProperty(Object.getPrototypeOf(navigator), 'locks');
     });
-    await other.mouse.move(30, 100, { steps: 8 });
-    await other.evaluate(() =>
-        document.dispatchEvent(new Event('click', { bubbles: true })),
-    );
-    expect(reports).not.toContain('POST');
-    const report = other.waitForResponse(
-        (response) =>
-            response.url().endsWith('/dashboard-auth/session') &&
-            response.request().method() === 'POST',
-    );
-    await other.keyboard.press('Tab');
-    expect((await report).status()).toBe(200);
-    await other.getByRole('button', { name: 'Sign out of Dashboard' }).click();
-    await expect(other).toHaveURL(/\/dashboard-login$/);
-    await expect(page).toHaveURL(/\/dashboard-login$/);
+    await other.goto('/dashboard');
+    await expect(other.getByRole('button', { name: 'Log out' })).toBeVisible();
+    const settings = await context.newPage();
+    await settings.goto('/settings/profile');
+    await expect(settings.locator('#email')).toHaveValue('test@example.com');
+    const logout = other.waitForRequest('**/logout');
+    await other.getByRole('button', { name: 'Log out' }).click();
+    expect((await logout).method()).toBe('POST');
+    await expect(settings).toHaveURL(/\/login$/);
+    await expect(other).toHaveURL('/');
+    await expect(page).toHaveURL(/\/login\?dashboard=1$/);
     expect(
         (await context.cookies()).some(
             (cookie) => cookie.name === '__Host-mechero_dashboard',
         ),
     ).toBe(false);
     await page.goto('/settings/teams');
-    await expect(page).toHaveURL(/\/settings\/teams$/);
+    await expect(page).toHaveURL(/\/login$/);
     await page.goto('/dashboard');
-    await expect(page).toHaveURL(/\/dashboard-login$/);
+    await expect(page).toHaveURL(/\/login\?dashboard=1$/);
 });
 
-test('a form opened before another tab signs in cannot submit under the replacement session', async ({
+test('verification logout clears an open Settings profile', async ({
+    page,
+    context,
+}) => {
+    await password(page, 'unverified@example.test');
+    await expect(
+        page.getByRole('heading', { name: 'Verify your email' }),
+    ).toBeVisible();
+    const profile = await context.newPage();
+    await profile.goto('/settings/profile');
+    await expect(profile.locator('#email')).toHaveValue(
+        'unverified@example.test',
+    );
+    await page.getByText('Sign out', { exact: true }).click();
+    await expect(page).toHaveURL('/');
+    await expect(profile).toHaveURL('/login');
+});
+
+test('cross-tab logout skips the unsaved edits prompt in an existing product flyout', async ({
+    page,
+    context,
+}) => {
+    await password(page, 'assignments@example.test');
+    await page.getByRole('link', { name: 'Casa Cedro' }).click();
+    await page.getByRole('link', { name: 'Products', exact: true }).click();
+    await page
+        .getByRole('button', { name: 'Chilaquiles', exact: true })
+        .click();
+    const editor = page.getByRole('dialog');
+    await editor.getByLabel('Product name').fill('Discard these edits');
+    await expect(editor.getByText(/Unsaved edits/)).toBeVisible();
+    const prompts: string[] = [];
+    page.on('dialog', async (dialog) => {
+        prompts.push(dialog.type());
+        await dialog.dismiss();
+    });
+    const other = await context.newPage();
+    await other.goto('/dashboard');
+    await other.getByRole('button', { name: 'Log out' }).click();
+    await expect(other).toHaveURL('/');
+    await expect(page).toHaveURL('/login?dashboard=1');
+    expect(prompts).toEqual([]);
+});
+
+test('signing out in another tab discards an open product form before a new sign-in', async ({
     page,
     context,
 }) => {
@@ -1317,40 +1252,96 @@ test('a form opened before another tab signs in cannot submit under the replacem
             submissions.push(request.url());
     });
     const newer = await context.newPage();
+    await newer.goto('/dashboard');
+    await newer.getByRole('button', { name: 'Log out' }).click();
+    await expect(newer).toHaveURL('/');
+    await expect(page).toHaveURL(/\/login\?dashboard=1$/);
+    await expect(page.getByLabel('Product name')).toHaveCount(0);
     await password(newer, 'test@example.com');
     await expect(
         newer.getByRole('link', { name: 'Test restaurant' }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/\/dashboard-login$/);
-    await expect(page.getByLabel('Product name')).toHaveCount(0);
     expect(submissions).toEqual([]);
-    await newer.reload();
-    await expect(
-        newer.getByRole('link', { name: 'Test restaurant' }),
-    ).toBeVisible();
 });
 
-test('accounts without configured MFA complete without another prompt and missing Web Locks disable sign-in', async ({
+test('Dashboard from account settings uses the completed account sign-in', async ({
     page,
     context,
 }) => {
-    await password(page, 'test@example.com');
+    await page.goto('/settings/profile');
+    await page.getByLabel('Email address').fill('test@example.com');
+    await page.locator('#password').fill('password');
+    await page.locator('button[type=submit]').click();
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    const dashboard = page.getByRole('link', {
+        name: 'Dashboard',
+        exact: true,
+    });
+    await dashboard.click();
+    await expect(page).toHaveURL(/\/dashboard$/);
     await expect(
         page.getByRole('heading', { name: 'Choose a restaurant' }),
     ).toBeVisible();
-    const unsupported = await context.newPage();
-    await unsupported.addInitScript(() => {
+    const settings = await context.newPage();
+    await settings.goto('/settings/profile');
+    await settings.locator('[data-test="sidebar-menu-button"]').click();
+    const logout = settings.waitForRequest('**/logout');
+    await settings.locator('[data-test="logout-button"]').click();
+    expect((await logout).method()).toBe('POST');
+    await expect(settings).toHaveURL('/');
+    await expect(page).toHaveURL(/\/login\?dashboard=1$/);
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/login\?dashboard=1$/);
+});
+
+test('HTTP sign-in offers the same Dashboard destination over HTTPS before collecting credentials', async ({
+    page,
+    baseURL,
+}) => {
+    // Serve the built page on a non-loopback origin so Chromium enforces secure-context rules.
+    const origin = 'http://mechero.test';
+    await page.route(`${origin}/**`, async (route) => {
+        const response = await route.fetch({
+            url: route.request().url().replace(origin, baseURL!),
+        });
+        if (route.request().isNavigationRequest()) {
+            await route.fulfill({
+                response,
+                body: (await response.text()).replaceAll(baseURL!, origin),
+            });
+        } else {
+            await route.fulfill({ response });
+        }
+    });
+    await page.goto(
+        `${origin}/login?dashboard=1&restaurant=casa-norte&section=employees`,
+    );
+    await expect(
+        page.getByRole('link', { name: 'Continue with HTTPS' }),
+    ).toHaveAttribute('href', 'https://mechero.test/casa-norte/employees');
+    await expect(page.locator('#password')).toHaveCount(0);
+});
+
+test('Fortify works without Web Locks and a new sign-in clears abandoned pairing', async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
         Reflect.deleteProperty(Object.getPrototypeOf(navigator), 'locks');
     });
-    await unsupported.goto('/dashboard-login');
-    await expect(unsupported.getByRole('alert')).toContainText('Web Locks');
+    await page.goto('/dashboard#pair=012345ABCDEF');
+    await expect(page.getByLabel('Email address')).toBeVisible();
+    await page.goto('/login?dashboard=1#pair=invalid');
     await expect(
-        unsupported.getByRole('button', { name: 'Sign in', exact: true }),
-    ).toBeDisabled();
+        page.getByRole('button', { name: 'Sign in with a passkey' }),
+    ).toBeEnabled();
+    await submitPassword(page, 'test@example.com');
+    await expect(page).toHaveURL('/dashboard');
     await expect(
-        unsupported.getByRole('button', {
-            name: 'Sign in with a passkey',
-            exact: true,
-        }),
+        page.getByRole('link', { name: 'Test restaurant' }),
+    ).toHaveAttribute('href', /\/dashboard$/);
+    await page.goto('/service-login');
+    await expect(page.getByRole('alert')).toContainText('Web Locks');
+    await expect(
+        page.getByRole('button', { name: 'Sign in', exact: true }),
     ).toBeDisabled();
 });

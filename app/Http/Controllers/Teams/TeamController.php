@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Teams;
 
 use App\Actions\Teams\CreateTeam;
-use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Teams\SaveTeamRequest;
 use App\Models\Team;
+use App\Services\DashboardAccess;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -23,7 +23,7 @@ class TeamController extends Controller
     /**
      * Display a listing of the user's teams.
      */
-    public function index(Request $request, DatabaseClock $clock, EffectivePermissions $permissions): Response
+    public function index(Request $request, DatabaseClock $clock, EffectivePermissions $permissions, DashboardAccess $dashboard): Response
     {
         $user = $request->user();
         $email = strtolower($user->email);
@@ -46,7 +46,7 @@ class TeamController extends Controller
                 ->orderBy('offers.expires_at')->get(['offers.id', 'teams.name']),
             'teams' => $user->teams()->get()->map(fn (Team $team) => [
                 ...get_object_vars($user->toUserTeam($team)),
-                'dashboard' => $permissions->has($team, $user, AccessPermission::AccessDashboard),
+                'dashboard' => $dashboard->entry($team, $user)->value,
                 'canManagePin' => $permissions->hasServiceAccessForPinPreparation($team, $user),
                 'serviceBranches' => array_column($permissions->availableServiceBranches($team, $user), 'name'),
             ]),

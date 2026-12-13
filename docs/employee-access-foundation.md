@@ -14,7 +14,7 @@ Fresh schema creation requires `teams.owner_id`, separate from the unique `(team
 
 `team_members` records employment and its status. Each `role_assignments` row links that employment to one immutable role snapshot in the same restaurant. Employees can hold zero or more roles. Only `teams.owner_id` identifies the owner.
 
-Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. Only the active owner can rename a restaurant or manage its branches in the independently authenticated Dashboard. Personal teams are never restaurant destinations.
+Account settings show the signed-in person’s area choices, invitations, reactivation requests and voluntary departure. Only the active owner can rename a restaurant or manage its branches in Dashboard. Personal teams are never restaurant destinations.
 
 Account deletion remains blocked while `owner_id` identifies the user, including soft-deleted restaurants. The owner foreign key also restricts deletion. A verified non-owner can review all affected employments and [delete their account](employee-retention.md). This never transfers ownership.
 
@@ -26,7 +26,7 @@ The middleware reloads the non-personal restaurant and current employment inside
 
 `User::factory()->create()` creates only an account, just like registration. The demo and browser seeders use `CreateTeam` to create a restaurant and its active owner employment explicitly.
 
-The selector, Dashboard and catalog use independent Dashboard authentication. Account team settings and invitation responses remain separate. See [Dashboard sessions](dashboard-sessions.md) for admission, stale-form protection and revocation.
+The selector, Dashboard and catalog share the Settings login. Account team settings and invitation responses have their own permission checks. See [Dashboard sessions](dashboard-sessions.md) for admission, stale-form protection and revocation.
 
 ## The owner can satisfy administrative staffing without a second employee
 
@@ -158,7 +158,7 @@ Owners open a delegation list from Employees. `GET /{current_team}/employees/{me
 
 `catalog` separately requires Dashboard entry and View roles. It returns the three offered templates with permission scope classifications and every restaurant-owned snapshot, including unused and identically named/defined snapshots with distinct IDs. Stored grants retain restaurant/named/all-branches scope modes. Named branches include IDs and names, even after closure. Both pages show “Includes current and future branches.” for all-branches grants. Owner authority is not synthesized as a fourth template or ordinary assignment. Neither read method grants delegation or changes access.
 
-`/{current_team}/employees` and `/{current_team}/roles` use the independent Dashboard session. The Dashboard and sidebar show each link only with its own current grant. Direct requests recheck that grant before sharing any page data. Expanding an assignment shows its stored permissions, not a combined access decision or the latest template definition.
+`/{current_team}/employees` and `/{current_team}/roles` use the same Laravel session as Settings. The Dashboard and sidebar show each link only with its own current grant. Direct requests recheck that grant before sharing any page data. Expanding an assignment shows its stored permissions, not a combined access decision or the latest template definition.
 
 ## Removal previews distinguish overlap from unrelated remaining access
 

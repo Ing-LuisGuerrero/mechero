@@ -21,7 +21,7 @@ class DelegationController extends Controller
     {
         $target = $current_team->memberships()->whereNotNull('user_id')->findOrFail($membership)->user;
         try {
-            $list = $this->roles->delegationList($current_team, $request->user('dashboard'), $target);
+            $list = $this->roles->delegationList($current_team, $request->user(), $target);
         } catch (DomainException) {
             return to_route('employees', $current_team);
         }
@@ -62,7 +62,7 @@ class DelegationController extends Controller
             return $redirect->withErrors(['roles' => 'Only the owner can grant employee administration.']);
         }
         try {
-            $this->roles->setDelegationList($current_team, $request->user('dashboard'), $target, $data['roles'], $data['revision']);
+            $this->roles->setDelegationList($current_team, $request->user(), $target, $data['roles'], $data['revision']);
         } catch (DomainException $error) {
             if ($target->id === $current_team->owner_id || ! $this->permissions->isPersonnelAdministrator($current_team, $target)) {
                 return to_route('employees', $current_team)->withErrors(['delegation' => 'This employee is no longer eligible for a delegation list. No changes were saved.']);

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\DashboardDestination;
 use App\Models\User;
 use App\Services\DatabaseClock;
 use Closure;
@@ -28,6 +29,15 @@ class CoordinateAccountSecurity
             'expires_at' => $this->clock->now()->addMinutes(5)->format('Y-m-d H:i:s.u'),
         ]);
         request()->session()->put('login.attempt', $attempt);
+        request()->session()->put('login.query', DashboardDestination::loginQuery(request()));
+    }
+
+    private function restartLogin(Request $request): string
+    {
+        $query = $request->session()->get('login.query', []);
+        $request->session()->forget('login');
+
+        return route('login', $query);
     }
 
     /** Fortify fires this after consuming recovery but before logging in. */
@@ -36,8 +46,7 @@ class CoordinateAccountSecurity
         $attempt = request()->session()->pull('login.attempt');
         if (! DB::table('account_login_attempts')->where('id', $attempt)
             ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))->delete()) {
-            request()->session()->forget('login');
-            throw new HttpResponseException(response('', 409)->header('X-Inertia-Location', route('login')));
+            throw new HttpResponseException(response('', 409)->header('X-Inertia-Location', $this->restartLogin(request())));
         }
     }
 
@@ -76,9 +85,7 @@ class CoordinateAccountSecurity
                 $proof = DB::table('account_login_attempts')->where('id', $attempt)->where('user_id', $current?->id)->lockForUpdate()->first();
                 if (! $current || ! $proof || ! hash_equals($proof->security_fingerprint, $current->loginFingerprint())
                     || $this->clock->now()->gte($proof->expires_at)) {
-                    $request->session()->forget('login');
-
-                    return to_route('login');
+                    return redirect($this->restartLogin($request));
                 }
             }
 

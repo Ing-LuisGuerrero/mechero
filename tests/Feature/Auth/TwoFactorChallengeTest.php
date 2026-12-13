@@ -71,16 +71,19 @@ it('consumes the current account attempt and recovery code once after a failed v
     expect($user->fresh()->recoveryCodes())->not->toContain($code);
 });
 
-it('rolls back recovery code consumption when account verification finishes at expiry', function () {
+it('rolls back recovery code consumption when account verification finishes at expiry', function (array $query) {
     $user = User::factory()->withTwoFactor()->create();
     $start = CarbonImmutable::parse('2026-12-12 12:00:00.123456', 'UTC');
     $clock = Mockery::mock(DatabaseClock::class);
     $clock->allows('now')->andReturn($start, $start->addMinutes(5)->subMicrosecond(), $start->addMinutes(5));
     $this->app->instance(DatabaseClock::class, $clock);
-    $this->post(route('login'), ['email' => $user->email, 'password' => 'password']);
+    $this->post(route('login', $query), ['email' => $user->email, 'password' => 'password']);
     $code = $user->recoveryCodes()[0];
     $this->post(route('two-factor.login.store'), ['attempt' => session('login.attempt'), 'recovery_code' => $code])
-        ->assertConflict()->assertHeader('X-Inertia-Location', route('login'));
+        ->assertConflict()->assertHeader('X-Inertia-Location', route('login', $query))->assertSessionMissing('login');
     $this->assertGuest();
     expect($user->fresh()->recoveryCodes())->toContain($code);
-});
+})->with([
+    'Settings' => [[]],
+    'Dashboard' => [['dashboard' => 1, 'restaurant' => 'casa', 'section' => 'employees']],
+]);

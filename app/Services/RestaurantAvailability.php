@@ -11,13 +11,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use SensitiveParameter;
 
-/** DashboardSessions holds the account, restaurant and session locks through confirmation. */
+/** DashboardAccess holds the account and restaurant locks through confirmation. */
 final readonly class RestaurantAvailability
 {
     public function __construct(private EmployeeAccessDirectory $directory, private AccountConfirmation $confirmation, private DatabaseClock $clock) {}
 
     /** @return array{revision: string, invitations: int, reactivations: int, employees: list<array<string, mixed>>, closedBranchIds: list<int>} */
-    public function review(Team $restaurant, DashboardManagement $management, int $session): array
+    public function review(Team $restaurant, DashboardManagement $management, string $binding): array
     {
         $owner = $management->require(ManagementAction::ViewRestaurantConfiguration);
         $branches = $restaurant->branches()->orderBy('id')->get();
@@ -32,7 +32,7 @@ final readonly class RestaurantAvailability
             $employees = $this->returningEmployees($restaurant, $owner);
         }
         $revision = hash_hmac('sha256', json_encode([
-            $session, $owner->loginFingerprint(), $restaurant->only(['id', 'name', 'slug', 'owner_id', 'withdrawn_at', 'reactivation_version']),
+            $binding, $owner->loginFingerprint(), $restaurant->only(['id', 'name', 'slug', 'owner_id', 'withdrawn_at', 'reactivation_version']),
             $branches->map(fn (Branch $branch) => [$branch->id, $branch->name, $branch->slug, $branch->state(), $branch->closure_version, $branch->terminal_version]),
             $invitations, $reactivations, $employees,
         ], JSON_THROW_ON_ERROR), config('app.key'));
@@ -65,11 +65,11 @@ final readonly class RestaurantAvailability
     }
 
     public function confirm(
-        Team $restaurant, DashboardManagement $management, int $session, bool $reactivate, string $revision,
+        Team $restaurant, DashboardManagement $management, string $binding, bool $reactivate, string $revision,
         #[SensitiveParameter] string $password, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $recoveryCode,
     ): bool {
         $owner = $management->require($reactivate ? ManagementAction::ReactivateRestaurant : ManagementAction::WithdrawRestaurant);
-        if (! hash_equals($this->review($restaurant, $management, $session)['revision'], $revision)) {
+        if (! hash_equals($this->review($restaurant, $management, $binding)['revision'], $revision)) {
             return false;
         }
         $this->confirmation->verify($owner, 'restaurant-availability', $password, $code, $recoveryCode);

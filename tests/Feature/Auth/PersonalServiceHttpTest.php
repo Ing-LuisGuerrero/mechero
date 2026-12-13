@@ -7,7 +7,6 @@ use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\PersonalServiceSession;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Illuminate\Support\Str;
@@ -23,14 +22,28 @@ beforeEach(function () {
 });
 
 it('requires a separate Service sign-in even when the account and Dashboard are open', function () {
-    $dashboard = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
-    $this->actingAs($this->employee)->withCookie('__Host-mechero_dashboard', $dashboard);
+    $this->post('https://localhost/login', ['email' => $this->employee->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($this->employee, 'web');
+    $this->withCookie(config('session.cookie'), session()->getId())->withHeader('X-CSRF-TOKEN', csrf_token());
+    $this->get('https://localhost/dashboard')->assertOk();
+    Inertia\Inertia::flushShared();
     $this->get('https://localhost/service')->assertRedirect('/service-login');
     $this->get('https://localhost/service-login')->assertHeader('Cache-Control', 'no-store, private')
         ->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-login')->missing('auth')->missing('dashboard')->missing('currentTeam'));
     $this->get('http://localhost/service')->assertBadRequest();
     $this->postJson('https://localhost/service-auth/password', [], ['Origin' => 'https://other.test'])->assertForbidden();
     $this->postJson('https://localhost/service-auth/password', [], ['X-CSRF-TOKEN' => 'wrong'])->assertStatus(419);
+});
+
+it('keeps personal Service available after Fortify logout without restoring the account', function () {
+    $this->post('https://localhost/login', ['email' => $this->employee->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($this->employee, 'web');
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $credential)->withCookie(config('session.cookie'), session()->getId())
+        ->post('https://localhost/logout')->assertRedirect()->assertCookieMissing('__Host-mechero_personal_service');
+    $this->assertGuest('web');
+    $this->get('https://localhost/service')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-branches'));
+    $this->assertGuest('web');
 });
 
 it('signs into personal Service over local HTTP while still checking the origin and page token', function () {
@@ -55,8 +68,8 @@ it('preserves only explicit area destinations in each sign-in page without shari
     $signIn = $this->get('https://localhost'.$url)->assertRedirectToRoute('service-sign-in', ['restaurant' => $this->restaurant->slug, 'branch' => $this->branch->id]);
     $this->get($signIn->headers->get('Location'))->assertInertia(fn (AssertableInertia $page) => $page
         ->where('destination', $url)->missing('restaurants')->missing('currentTeam')->missing('auth'));
-    foreach (['/service-login' => '/service', '/dashboard-login' => '/dashboard'] as $login => $picker) {
-        $this->get('https://localhost'.$login.'?restaurant=//example.test&next=/other')->assertInertia(fn (AssertableInertia $page) => $page->where('destination', $picker));
+    foreach (['/service-login' => '/service', '/login?dashboard=1' => '/dashboard'] as $login => $picker) {
+        $this->get('https://localhost'.$login.(str_contains($login, '?') ? '&' : '?').'restaurant=//example.test&next=/other')->assertInertia(fn (AssertableInertia $page) => $page->where('destination', $picker));
         $this->get('https://localhost'.$login)->assertInertia(fn (AssertableInertia $page) => $page->where('destination', $picker));
     }
     expect(session()->has('url.intended'))->toBeFalse();
@@ -110,7 +123,8 @@ it('issues the Service cookie only after configured MFA and rejects reused proof
     $attempt = ['attempt_id' => $pending->json('attempt_id')];
     $this->postJson('https://localhost/service-auth/complete', $attempt)->assertUnprocessable();
     $this->postJson('https://localhost/service-auth/complete', [...$attempt, 'recovery_code' => 'existing-recovery-code'])
-        ->assertNoContent()->assertCookie('__Host-mechero_personal_service')->assertCookieMissing('__Host-mechero_dashboard');
+        ->assertNoContent()->assertCookie('__Host-mechero_personal_service');
+    $this->assertGuest('web');
     $this->postJson('https://localhost/service-auth/complete', $attempt)->assertConflict();
 });
 

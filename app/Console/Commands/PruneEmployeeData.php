@@ -22,13 +22,11 @@ class PruneEmployeeData extends Command
         DB::table('terminal_pairings')->where('expires_at', '<=', $current)->delete();
         DB::table('terminal_employee_sessions')->where('idle_expires_at', '<=', $current)->orWhere('absolute_expires_at', '<=', $current)->delete();
         DB::table('account_login_attempts')->where('expires_at', '<=', $current)->delete();
-        foreach (['dashboard', 'personal_service'] as $area) {
-            foreach (['login_attempts', 'passkey_challenges'] as $proof) {
-                DB::table("{$area}_{$proof}")->whereNotNull('completed_at')->orWhere('expires_at', '<=', $current)->delete();
-            }
-            DB::table("{$area}_sessions")->whereNotNull('ended_at')->orWhere('idle_expires_at', '<=', $current)
-                ->orWhere('absolute_expires_at', '<=', $current)->delete();
+        foreach (['personal_service_login_attempts', 'personal_service_passkey_challenges'] as $proof) {
+            DB::table($proof)->whereNotNull('completed_at')->orWhere('expires_at', '<=', $current)->delete();
         }
+        DB::table('personal_service_sessions')->whereNotNull('ended_at')->orWhere('idle_expires_at', '<=', $current)
+            ->orWhere('absolute_expires_at', '<=', $current)->delete();
         DB::table('service_terminals')->whereNotNull('credential_hash')->where(fn ($q) => $q
             ->whereNotNull('revoked_at')->orWhere('authorized_at', '<=', $cutoff))->update(['credential_hash' => null]);
         DB::table('service_terminals')->where('revoked_at', '<=', $cutoff)

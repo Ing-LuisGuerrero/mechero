@@ -46,7 +46,7 @@ it('rechecks the original restaurant before renaming it after switching in anoth
     $second = app(CreateTeam::class)->handle($user, 'Second restaurant');
     $first = app(CreateTeam::class)->handle($user, 'First Restaurant');
 
-    $settings = $this->actingAs($user)->dashboardAs($user, $first)->get(route('establishment.index', $first))->assertOk();
+    $settings = $this->dashboardAs($user, $first)->get(route('establishment.index', $first))->assertOk();
     $renameUrl = route('establishment.rename', ['current_team' => $settings->inertiaProps('currentTeam.slug')]);
 
     // Laravel's HTTP test client reuses the application between requests.
@@ -149,7 +149,7 @@ it('keeps employee records and invitations out of account settings even for owne
     $this->delete("$url/members/$employee->id")->assertNotFound();
     $this->post("$url/invitations")->assertNotFound();
     $this->delete("$url/invitations/unknown")->assertNotFound();
-    $this->actingAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->missing('pendingInvitations'));
+    $this->freshAccountAs($employee)->get(route('teams.index'))->assertInertia(fn (Assert $page) => $page->missing('pendingInvitations'));
     $this->post('/invitations/unknown/accept')->assertNotFound();
     $this->delete('/invitations/unknown')->assertNotFound();
     expect($employee->belongsToTeam($restaurant))->toBeTrue();

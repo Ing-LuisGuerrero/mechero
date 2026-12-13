@@ -13,7 +13,8 @@ return new class extends Migration
             $table->string('code', 12)->unique();
             $table->string('identifier', 6);
             $table->timestamp('expires_at', 6)->index();
-            $table->foreignId('dashboard_session_id')->nullable()->constrained()->cascadeOnDelete();
+            $table->foreignId('approved_by')->nullable()->constrained('users')->cascadeOnDelete();
+            $table->char('approval_browser_hash', 64)->nullable()->index();
             $table->foreignId('branch_id')->nullable()->constrained()->cascadeOnDelete();
             $table->string('name')->nullable();
             $table->string('revision', 64)->nullable();

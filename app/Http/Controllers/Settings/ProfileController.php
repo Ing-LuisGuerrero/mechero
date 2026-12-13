@@ -66,6 +66,7 @@ class ProfileController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
         Inertia::clearHistory();
+        Inertia::flash('accountDeleted', true);
 
         return redirect('/');
     }

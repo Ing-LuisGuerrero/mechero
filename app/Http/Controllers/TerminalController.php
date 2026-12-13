@@ -29,7 +29,7 @@ class TerminalController extends Controller
             'factor' => 'nullable|string|digits:6|prohibits:recovery_code', 'recovery_code' => 'nullable|string|max:255|prohibits:factor',
         ]) : [];
 
-        return response()->json($pairing->review($current_team, $request->user(), $request->attributes->get('dashboardSessionId'),
+        return response()->json($pairing->review($current_team, $request->user(),
             $branch, strtoupper($data['code']), $data['name'], $confirmation));
     }
 

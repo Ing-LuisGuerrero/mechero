@@ -14,6 +14,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -36,7 +37,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // any authentication, context resolution or Inertia shared payload.
         $middleware->prependToPriorityList(StartSession::class, SelectBrowserMode::class);
         $middleware->appendToPriorityList(ShareErrorsFromSession::class, ProtectAreaLogin::class);
-        $middleware->appendToPriorityList(ProtectAreaLogin::class, LimitTerminalTraffic::class);
+        $middleware->appendToPriorityList(ProtectAreaLogin::class, AuthenticateSession::class);
+        $middleware->appendToPriorityList(AuthenticateSession::class, LimitTerminalTraffic::class);
         $middleware->appendToPriorityList(LimitTerminalTraffic::class, EnsureDashboardAccess::class);
         $middleware->web(prepend: [SelectBrowserMode::class, ProtectAreaLogin::class], append: [
             HandleAppearance::class,
@@ -69,14 +71,15 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->render(function (AccessDeniedHttpException $exception, Request $request) {
             // Laravel wraps AuthorizationException before render callbacks.
-            if ($request->routeIs('dashboard-login.*', 'service-login.*') && $exception->getPrevious() instanceof AreaLoginUnavailable) {
+            if ($request->routeIs('service-login.*') && $exception->getPrevious() instanceof AreaLoginUnavailable) {
                 return response()->json(['message' => __('This sign-in expired or is no longer current. Start again.')], 409);
             }
         });
 
         $exceptions->render(function (ValidationException $exception, Request $request): void {
             if ($request->routeIs('login.store')) {
-                $exception->redirectTo(route('login'));
+                $query = $request->boolean('dashboard') ? $request->only('dashboard', 'restaurant', 'section') : [];
+                $exception->redirectTo(route('login', $query));
             }
         });
 

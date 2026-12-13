@@ -22,7 +22,7 @@ export default function PasskeyVerify({
     label = 'Sign in with a passkey',
     loadingLabel = 'Verifying passkey',
     separator,
-}: Props = {}) {
+}: Props) {
     const { verify, isLoading, error, isSupported } = usePasskeyVerify({
         ...(routes && {
             routes: {

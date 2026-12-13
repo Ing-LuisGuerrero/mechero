@@ -44,7 +44,7 @@ class EstablishmentController extends Controller
 
         return Inertia::render('establishment', $configuration + [
             'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
-            'availability' => $restaurants->review($current_team, $management, $request->attributes->get('dashboardSessionId')),
+            'availability' => $restaurants->review($current_team, $management, $request->attributes->get('dashboard')['binding']),
             'closedBranches' => $management->branchesFor(ManagementAction::ViewClosedBranches)->orderBy('name')->orderBy('slug')->get()
                 ->map(fn (Branch $branch) => $this->availability->reopeningReview($current_team, $branch)),
             'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
@@ -523,7 +523,7 @@ class EstablishmentController extends Controller
 
         return $this->confirmAvailability($request, $current_team,
             fn (array $data) => $restaurants->confirm(
-                $current_team, $request->attributes->get('dashboardManagement'), $request->attributes->get('dashboardSessionId'),
+                $current_team, $request->attributes->get('dashboardManagement'), $request->attributes->get('dashboard')['binding'],
                 $reactivate, $data['revision'], $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
             ),
             'Restaurant details or access changed. Review the latest information before confirming again.',

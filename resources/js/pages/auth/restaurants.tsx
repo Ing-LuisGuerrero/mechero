@@ -1,21 +1,21 @@
 import { Head } from '@inertiajs/react';
 import { ChevronRight, Store } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
+import DashboardReentry from '@/components/dashboard-reentry';
+import { readLoginPairing, storeLoginPairing } from '@/lib/login-pairing';
 import { dashboard, terminalManagement } from '@/routes';
 import { index } from '@/routes/teams';
 
 export default function Restaurants({
     restaurants,
-    dashboardSession,
-    dashboardRevision,
 }: {
-    restaurants: { name: string; slug: string }[];
-    dashboardSession: string;
-    dashboardRevision: string;
+    restaurants: { name: string; slug: string; requiresLogin: boolean }[];
 }) {
-    const pairing =
-        typeof window !== 'undefined' &&
-        /^#pair=[A-F0-9]{12}$/.test(location.hash);
+    const [pairing] = useState(readLoginPairing);
+    useEffect(() => {
+        storeLoginPairing('');
+    }, []);
     return (
         <>
             <Head title="Choose a restaurant" />
@@ -26,25 +26,37 @@ export default function Restaurants({
             )}
             {restaurants.length ? (
                 <ul className="divide-y rounded-lg border">
-                    {restaurants.map(({ name, slug }) => (
-                        <li key={slug}>
-                            <a
-                                href={
-                                    pairing
-                                        ? terminalManagement.url(slug) +
-                                          location.hash
-                                        : dashboard.url(slug)
-                                }
-                                className="flex items-center gap-3 rounded-lg p-4 hover:bg-accent focus-visible:outline-ring"
-                            >
-                                <Store className="size-5 shrink-0 text-muted-foreground" />
-                                <span className="flex-1 font-medium wrap-anywhere">
+                    {restaurants.map(({ name, slug, requiresLogin }) =>
+                        requiresLogin ? (
+                            <li key={slug} className="space-y-2 p-4">
+                                <p className="font-medium wrap-anywhere">
                                     {name}
-                                </span>
-                                <ChevronRight className="size-4 shrink-0" />
-                            </a>
-                        </li>
-                    ))}
+                                </p>
+                                <DashboardReentry
+                                    slug={slug}
+                                    pairing={pairing}
+                                />
+                            </li>
+                        ) : (
+                            <li key={slug}>
+                                <a
+                                    href={
+                                        pairing
+                                            ? terminalManagement.url(slug) +
+                                              pairing
+                                            : dashboard.url(slug)
+                                    }
+                                    className="flex items-center gap-3 rounded-lg p-4 hover:bg-accent focus-visible:outline-ring"
+                                >
+                                    <Store className="size-5 shrink-0 text-muted-foreground" />
+                                    <span className="flex-1 font-medium wrap-anywhere">
+                                        {name}
+                                    </span>
+                                    <ChevronRight className="size-4 shrink-0" />
+                                </a>
+                            </li>
+                        ),
+                    )}
                 </ul>
             ) : (
                 <p className="text-sm">
@@ -59,11 +71,7 @@ export default function Restaurants({
                 >
                     Account and teams
                 </a>
-                <AreaSignOut
-                    area="dashboard"
-                    session={dashboardSession}
-                    revision={dashboardRevision}
-                />
+                <AreaSignOut area="dashboard" />
             </div>
         </>
     );

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountSessionController;
 use App\Http\Controllers\AreaLoginController;
 use App\Http\Controllers\DelegationController;
 use App\Http\Controllers\EmployeeAccessController;
@@ -42,27 +43,28 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::post('lock', TerminalSessionController::class)->name('lock');
     });
 
-foreach (['dashboard', 'service'] as $area) {
-    Route::get("$area-login", [AreaLoginController::class, 'show'])
-        ->withoutMiddleware(SetTeamUrlDefaults::class)->name("$area-sign-in");
+Route::get('login', [AccountSessionController::class, 'show'])->middleware('auth.session')->withoutMiddleware(SetTeamUrlDefaults::class)->name('login');
+Route::get('service-login', [AreaLoginController::class, 'show'])->withoutMiddleware(SetTeamUrlDefaults::class)->name('service-sign-in');
+Route::get('dashboard-login', fn () => to_route('login', ['dashboard' => 1, ...request()->only('restaurant', 'section')]))
+    ->withoutMiddleware(SetTeamUrlDefaults::class)->name('dashboard-sign-in');
 
-    Route::prefix("$area-auth")->name("$area-login.")
-        ->withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])
-        ->controller(AreaLoginController::class)->group(function () use ($area) {
+Route::withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::class])->group(function () {
+    Route::prefix('service-auth')->name('service-login.')
+        ->controller(AreaLoginController::class)->group(function () {
             Route::get('/', 'bootstrap')->name('bootstrap');
             Route::withoutMiddleware([StartSession::class, ShareErrorsFromSession::class])->group(function () {
                 Route::get('session', 'session')->name('session');
                 Route::post('session', 'session')->name('activity');
                 Route::delete('session', 'destroy')->name('sign-out');
             });
-            Route::post('password', 'password')->middleware("throttle:$area-password")->name('password');
-            Route::post('passkey-challenge', 'passkeyChallenge')->middleware("throttle:$area-passkeys")->name('passkey-challenge');
-            Route::post('passkey', 'passkey')->middleware("throttle:$area-passkeys")->name('passkey');
-            Route::post('complete', 'complete')->middleware("throttle:$area-two-factor")->name('complete');
-            Route::delete('pending', 'cancelPending')->middleware("throttle:$area-cancel")->name('cancel-pending');
-            Route::delete('passkey-challenge', 'cancelPasskey')->middleware("throttle:$area-cancel")->name('cancel-passkey');
+            Route::post('password', 'password')->middleware('throttle:service-password')->name('password');
+            Route::post('passkey-challenge', 'passkeyChallenge')->middleware('throttle:service-passkeys')->name('passkey-challenge');
+            Route::post('passkey', 'passkey')->middleware('throttle:service-passkeys')->name('passkey');
+            Route::post('complete', 'complete')->middleware('throttle:service-two-factor')->name('complete');
+            Route::delete('pending', 'cancelPending')->middleware('throttle:service-cancel')->name('cancel-pending');
+            Route::delete('passkey-challenge', 'cancelPasskey')->middleware('throttle:service-cancel')->name('cancel-passkey');
         });
-}
+});
 
 Route::withoutMiddleware(SetTeamUrlDefaults::class)->group(function () {
     Route::get('service', PersonalServiceController::class)->name('service.index');
@@ -73,10 +75,10 @@ Route::withoutMiddleware(SetTeamUrlDefaults::class)->group(function () {
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');
 
 Route::inertia('dashboard', 'auth/restaurants')
-    ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)->name('restaurants');
+    ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(['auth.session', EnsureDashboardAccess::class])->name('restaurants');
 
 Route::prefix('{current_team}')
-    ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(EnsureDashboardAccess::class)
+    ->withoutMiddleware(SetTeamUrlDefaults::class)->middleware(['auth.session', EnsureDashboardAccess::class])
     ->group(function () {
         Route::inertia('dashboard', 'dashboard')->name('dashboard');
         Route::prefix('establishment')->name('establishment.')->scopeBindings()->controller(EstablishmentController::class)->group(function () {
@@ -178,4 +180,4 @@ Route::prefix('{current_team}')
         });
     });
 
-require __DIR__.'/settings.php';
+Route::middleware('auth.session')->group(__DIR__.'/settings.php');

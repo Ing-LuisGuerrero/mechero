@@ -164,13 +164,14 @@ describe('reactivation', function () {
             ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
             $this->url = route('reactivation-response.show', EmployeeReactivation::sole()->id);
 
-            return $this->actingAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
+            return $this->freshAccountAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
         };
     });
 
     it('rolls back a reactivation that reaches the exact deadline during the write', function () {
         $revision = ($this->send)();
         $this->time = $this->time->addDays(3)->subMicrosecond();
+        $this->freshAccountAs($this->recipient);
         EmployeeReactivation::updated(function () {
             $this->time = $this->time->addMicrosecond();
         });
@@ -215,9 +216,9 @@ describe('reactivation', function () {
         $original = $this->get($this->manage);
         $revision = ($this->send)();
         $this->time = $this->time->addDay();
-        $this->post($this->url, ['decision' => 'decline', 'revision' => $revision])->assertSessionHasNoErrors();
+        $this->freshAccountAs($this->recipient)->post($this->url, ['decision' => 'decline', 'revision' => $revision])->assertSessionHasNoErrors();
         $this->time = $this->time->addDays(30)->subMicrosecond();
-        $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'declined'));
+        $this->freshAccountAs($this->recipient)->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'declined'));
         $this->time = $this->time->addMicrosecond();
         $this->get($this->url)->assertNotFound();
         $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertNotFound();
@@ -238,7 +239,7 @@ describe('reactivation', function () {
         ($this->change)('resend')->assertSessionHasNoErrors();
         ($this->change)('replace', [$this->personnel->id, $this->named->id])->assertSessionHasNoErrors();
         expect(EmployeeReactivation::sole()->expires_at->equalTo($deadline))->toBeTrue();
-        $this->post($this->url, ['decision' => 'accept', 'revision' => $old])->assertSessionHasErrors('decision');
+        $this->freshAccountAs($this->recipient)->post($this->url, ['decision' => 'accept', 'revision' => $old])->assertSessionHasErrors('decision');
         expect($this->member->refresh()->status)->toBe(EmploymentStatus::Inactive);
         $this->recipient->forceFill(['email' => 'changed@example.test', 'email_verified_at' => now()])->save();
         $this->artisan('employees:deliver')->assertSuccessful();
@@ -249,7 +250,7 @@ describe('reactivation', function () {
                 ->and($sent->getOriginalMessage()->getTextBody())->toContain($this->personnel->name, $deadline->format('Y-m-d H:i:s.u'));
         }
         $this->time = $deadline->subMicrosecond();
-        $data = ['decision' => 'accept', 'revision' => $this->get($this->url)->inertiaProps('revision')];
+        $data = ['decision' => 'accept', 'revision' => $this->freshAccountAs($this->recipient)->get($this->url)->inertiaProps('revision')];
         $this->post($this->url, $data)->assertSessionHasNoErrors();
         expect($this->member->refresh()->status)->toBe(EmploymentStatus::Active)
             ->and($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toEqualCanonicalizing([$this->named->id, $this->personnel->id]);
@@ -277,21 +278,23 @@ describe('reactivation', function () {
     it('keeps a request bound to the verified employee and blocks closed scopes until corrected', function () {
         $revision = ($this->send)();
         $data = ['decision' => 'accept', 'revision' => $revision];
-        $this->actingAs($this->owner)->post($this->url, $data)->assertNotFound();
+        $this->freshAccountAs($this->owner)->post($this->url, $data)->assertNotFound();
         $this->recipient->forceFill(['email_verified_at' => null])->save();
-        $this->actingAs($this->recipient)->post($this->url, $data)->assertRedirect(route('verification.notice'));
+        $this->freshAccountAs($this->recipient)->post($this->url, $data)->assertRedirect(route('verification.notice'));
         $this->recipient->markEmailAsVerified();
         $deadline = EmployeeReactivation::sole()->expires_at;
         $this->time = $this->time->addMinute();
-        $this->closeBranch($this->restaurant, $this->branch);
-        $this->post($this->url, $data)->assertSessionHasErrors('decision');
-        $this->reopenBranch($this->restaurant, $this->branch);
+        $this->dashboardAs($this->owner, $this->restaurant)->closeBranch($this->restaurant, $this->branch);
+        $this->freshAccountAs($this->recipient)->post($this->url, $data)->assertSessionHasErrors('decision');
+        $this->dashboardAs($this->owner, $this->restaurant)->reopenBranch($this->restaurant, $this->branch);
         $this->get($this->manage)->assertInertia(fn ($page) => $page->where('pending.needs_replacement', true));
         ($this->change)('resend')->assertSessionHasErrors('roles');
-        $this->post($this->url, $data)->assertSessionHasErrors('decision');
+        $this->freshAccountAs($this->recipient)->post($this->url, $data)->assertSessionHasErrors('decision');
         expect(EmployeeReactivation::sole()->status)->toBe('pending');
+        $this->dashboardAs($this->owner, $this->restaurant);
         ($this->change)('replace', [$this->all->id])->assertSessionHasNoErrors();
         expect(EmployeeReactivation::sole()->expires_at)->toEqual($deadline);
+        $this->freshAccountAs($this->recipient);
         $this->post($this->url, ['decision' => 'accept', 'revision' => $this->get($this->url)->inertiaProps('revision')])->assertSessionHasNoErrors();
         expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->all->id]);
     });
@@ -299,6 +302,7 @@ describe('reactivation', function () {
     it('prevents stale acceptance after :dataset', function (string $reason, string $expected) {
         $revision = ($this->send)();
         if ($reason === 'termination') {
+            $this->dashboardAs($this->owner, $this->restaurant);
             $url = route('termination.review', [$this->restaurant, $this->member->id]);
             $this->post($url, $this->get($url)->inertiaProps('employee') + ['password' => 'password', 'confirmed' => true])->assertSessionHasNoErrors();
         } elseif ($reason === 'departure') {
@@ -315,7 +319,11 @@ describe('reactivation', function () {
             $owner->update(['status' => EmploymentStatus::Inactive]);
             $owner->update(['status' => EmploymentStatus::Active]);
         } else {
+            $this->dashboardAs($this->owner, $this->restaurant);
             ($this->change)('cancel')->assertSessionHasNoErrors();
+        }
+        if (in_array($reason, ['termination', 'expiry', 'cancellation'])) {
+            $this->freshAccountAs($this->recipient);
         }
         $this->post($this->url, ['decision' => 'accept', 'revision' => $revision])->assertRedirect($this->url);
         $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', $expected)->missing('roles'));
@@ -555,7 +563,7 @@ it('requires the invited verified personal account to review or answer an invita
     $this->get($url)->assertNotFound();
     $this->post($url, $answer)->assertNotFound();
     $this->recipient->forceFill(['email_verified_at' => null])->save();
-    $this->actingAs($this->recipient)->get($url)->assertRedirect(route('verification.notice'));
+    $this->freshAccountAs($this->recipient)->get($url)->assertRedirect(route('verification.notice'));
     $this->post($url, $answer)->assertRedirect(route('verification.notice'));
     expect(EmployeeInvitation::find($id)->status)->toBe('pending');
 });
@@ -584,7 +592,7 @@ it('removes declined and expired offers from settings without creating employmen
     $revision = $this->actingAs($this->recipient)->get($url)->inertiaProps('offer.revision');
     if ($status === 'expired') {
         $this->time = $this->time->addDays(3);
-        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->has('employmentOffers', 0));
+        $this->freshAccountAs($this->recipient)->get(route('teams.index'))->assertInertia(fn ($page) => $page->has('employmentOffers', 0));
     } else {
         $this->post($url, ['decision' => 'decline', 'revision' => $revision])->assertRedirect($url);
     }

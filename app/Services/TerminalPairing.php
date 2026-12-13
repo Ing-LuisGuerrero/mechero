@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\AccessPermission;
 use App\Models\Branch;
-use App\Models\DashboardSession;
 use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
@@ -18,7 +17,7 @@ use stdClass;
 
 final class TerminalPairing
 {
-    public function __construct(private DatabaseClock $clock, private EffectivePermissions $permissions, private AccountSecondFactor $factor, private DashboardSessions $sessions) {}
+    public function __construct(private DatabaseClock $clock, private EffectivePermissions $permissions, private AccountSecondFactor $factor) {}
 
     /** @return array{code: string, proof: string}|null Only the winning start sets a provisional cookie. */
     public function start(string $browser): ?array
@@ -60,19 +59,20 @@ final class TerminalPairing
     }
 
     /**
-     * EnsureDashboardAccess holds the account, restaurant and session through this operation.
+     * EnsureDashboardAccess holds the account and restaurant through this operation.
      *
      * @param  array<string, string|null>  $confirmation
      * @return array<string, mixed>
      */
-    public function review(Team $restaurant, User $actor, int $session, int $branchId, string $code, string $name, #[SensitiveParameter] array $confirmation): array
+    public function review(Team $restaurant, User $actor, int $branchId, string $code, string $name, #[SensitiveParameter] array $confirmation): array
     {
         $branch = $restaurant->branches()->whereNull('closed_at')->sharedLock()->findOrFail($branchId);
         $this->authorize($restaurant, $actor, $branch);
         $pair = DB::table('terminal_pairings')->where('code', $code)->lockForUpdate()->first();
         abort_unless($pair && $this->live($pair) && ! $pair->revision, 409);
         $this->source($pair, $branch);
-        $revision = $this->revision($restaurant, $actor, $session, $branch, $pair, $name);
+        $browser = hash('sha256', session()->getId());
+        $revision = $this->revision($restaurant, $actor, $browser, $branch, $pair, $name);
         if (! $confirmation) {
             return ['revision' => $revision, 'requires_mfa' => $actor->hasEnabledTwoFactorAuthentication(),
                 'name' => $name, 'restaurant' => $restaurant->name, 'branch' => $branch->label(), 'code' => $code];
@@ -91,7 +91,7 @@ final class TerminalPairing
         }
         $until = $this->clock->now()->addMinutes(5);
         DB::table('terminal_pairings')->where('code', $code)->update([
-            'branch_id' => $branch->id, 'dashboard_session_id' => $session, 'name' => $name,
+            'branch_id' => $branch->id, 'approved_by' => $actor->id, 'approval_browser_hash' => $browser, 'name' => $name,
             'revision' => $revision, 'confirmed_until' => $until->format('Y-m-d H:i:s.u'),
         ]);
         abort_unless($this->live($pair), 409);
@@ -107,22 +107,19 @@ final class TerminalPairing
             $query = DB::table('terminal_pairings')->where('browser_hash', $browser)->where('code', $code)->where('revision', $revision);
             $hint = (clone $query)->first();
             abort_unless($hint && $this->live($hint) && hash_equals($hint->provisional_hash, hash('sha256', $proof)), 409);
-            $sessionId = (int) $hint->dashboard_session_id;
             $branchId = (int) $hint->branch_id;
-            $actor = User::query()->sharedLock()->findOrFail(DashboardSession::findOrFail($sessionId)->user_id);
+            $actor = User::query()->sharedLock()->findOrFail((int) $hint->approved_by);
             $restaurant = Team::query()->where('is_personal', false)->lockForUpdate()->findOrFail(Branch::findOrFail($branchId)->restaurant_id);
-            $session = DashboardSession::query()->sharedLock()->findOrFail($sessionId);
-            $this->sessions->requireCurrentAccess($restaurant, $actor, $session);
+            abort_unless($actor->hasVerifiedEmail() && $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard), 403);
             $branch = $restaurant->branches()->whereNull('closed_at')->sharedLock()->findOrFail($branchId);
             $this->authorize($restaurant, $actor, $branch);
             $pair = (clone $query)->lockForUpdate()->first();
-            abort_unless($pair && $this->live($pair) && hash_equals($revision, $this->revision($restaurant, $actor, $session->id, $branch, $pair, $pair->name)), 409);
+            abort_unless($pair && $this->live($pair) && hash_equals($revision, $this->revision($restaurant, $actor, $pair->approval_browser_hash, $branch, $pair, $pair->name)), 409);
             $device = $this->source($pair, $branch) ?? new ServiceTerminal;
             $device->forceFill(['browser_hash' => $browser, 'generation' => $code, 'credential_hash' => $pair->provisional_hash,
                 'branch_id' => $branch->id, 'name' => $pair->name, 'authorized_at' => $this->clock->now()])->save();
             DB::table('terminal_employee_sessions')->where('terminal_id', $device->id)->delete();
             $query->delete();
-            $this->sessions->requireCurrentAccess($restaurant, $actor, $session);
             abort_unless($this->live($pair), 409);
         });
     }
@@ -148,9 +145,11 @@ final class TerminalPairing
             && (! $pair->confirmed_until || $now->lt(CarbonImmutable::parse($pair->confirmed_until, 'UTC')));
     }
 
-    private function revision(Team $restaurant, User $actor, int $session, Branch $branch, stdClass $pair, string $name): string
+    private function revision(Team $restaurant, User $actor, string $browser, Branch $branch, stdClass $pair, string $name): string
     {
-        return hash_hmac('sha256', json_encode(['authorize-terminal', $actor->id, $actor->loginFingerprint(), $session,
+        $employment = $this->permissions->activeEmployment($restaurant, $actor);
+
+        return hash_hmac('sha256', json_encode(['authorize-terminal', $actor->id, $actor->loginFingerprint(), $browser, $employment?->id, $employment?->dashboard_entry_version,
             $restaurant->id, $restaurant->name, $restaurant->reactivation_version,
             $branch->id, $branch->name, $branch->label(), $branch->closure_version, $name, $pair->browser_hash,
             $pair->code, $pair->identifier, $pair->expires_at, $pair->source_generation, $pair->provisional_hash], JSON_THROW_ON_ERROR), config('app.key'));

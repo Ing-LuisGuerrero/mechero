@@ -10,7 +10,7 @@ use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** Valid only inside DashboardSessions::withAccess, under its account and restaurant locks. */
+/** Valid only inside DashboardAccess::withAccess, under its account and restaurant locks. */
 final readonly class DashboardManagement
 {
     public function __construct(private Team $restaurant, private User $actor, private bool $writing) {}

@@ -1,11 +1,10 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
-use App\Models\Team;
 use App\Models\User;
-use App\Services\DashboardSessions;
-use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 use PragmaRX\Google2FA\Google2FA;
@@ -110,13 +109,20 @@ test('correct password must be provided to update password', function () {
 
 describe('employee sessions after a password change', function () {
     beforeEach(function () {
-        $this->employee = User::factory()->make();
-        $this->employee->save();
+        $this->employee = User::factory()->create();
         $this->restaurant = app(CreateTeam::class)->handle($this->employee, 'North restaurant');
         $this->otherRestaurant = app(CreateTeam::class)->handle($this->employee, 'South restaurant');
-        $this->sessions = app(DashboardSessions::class);
-        $this->laptop = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
-        $this->phone = $this->sessions->authenticateWithPassword($this->employee->email, 'password');
+        config(['auth.allow_insecure_dashboard' => true]);
+        $login = ['email' => $this->employee->email, 'password' => 'password'];
+        $this->post(route('login.store'), $login)->assertRedirect();
+        $this->phone = session()->getId();
+        $this->withCookie(config('session.cookie'), $this->phone)->get(route('dashboard', $this->otherRestaurant))->assertOk();
+        app()->forgetScopedInstances();
+        session()->flush();
+        Auth::forgetGuards();
+        $this->withCookie(config('session.cookie'), Str::random(40))->post(route('login.store'), $login)->assertRedirect();
+        $this->assertAuthenticatedAs($this->employee, 'web');
+        $this->withCookie(config('session.cookie'), session()->getId());
         $this->employee->forceFill([
             'two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'),
             'two_factor_confirmed_at' => now(),
@@ -127,14 +133,19 @@ describe('employee sessions after a password change', function () {
             'password' => 'new-password',
             'password_confirmation' => 'new-password',
         ];
-        $this->access = fn (Team $restaurant, string $credential) => $this->sessions->withAccess(
-            $restaurant, $credential, false, fn (User $actor) => $actor->id,
-        );
+        $this->visitPhone = function () {
+            app()->forgetScopedInstances();
+            session()->flush();
+            Auth::forgetGuards();
+
+            return $this->withCredentials()->withCookie(config('session.cookie'), $this->phone)
+                ->getJson(route('dashboard', $this->otherRestaurant));
+        };
     });
 
     it('requires current password and configured MFA even with an authenticated account and old confirmation', function (array $input, string $error) {
         $before = $this->employee->fresh();
-        $this->actingAs($this->employee)->withSession(['auth.password_confirmed_at' => time()])
+        $this->withSession(['auth.password_confirmed_at' => time()])
             ->from(route('security.edit'))
             ->put(route('user-password.update'), array_replace($this->input, $input))
             ->assertSessionHasErrors($error)
@@ -144,9 +155,10 @@ describe('employee sessions after a password change', function () {
         $current = $this->employee->fresh();
         expect($current->password)->toBe($before->password)
             ->and($current->employee_session_version)->toBe($before->employee_session_version)
-            ->and($current->recoveryCodes())->toBe(['unused-recovery-code'])
-            ->and(($this->access)($this->restaurant, $this->laptop))->toBe($this->employee->id)
-            ->and(($this->access)($this->otherRestaurant, $this->phone))->toBe($this->employee->id);
+            ->and($current->recoveryCodes())->toBe(['unused-recovery-code']);
+        $this->get(route('dashboard', $this->restaurant))->assertOk();
+        ($this->visitPhone)()->assertOk();
+        $this->assertAuthenticatedAs($this->employee, 'web');
     })->with([
         'missing MFA' => [[], 'code'],
         'invalid authenticator' => [['code' => 'invalid'], 'code'],
@@ -155,47 +167,46 @@ describe('employee sessions after a password change', function () {
         'mismatched new password with valid recovery' => [['password_confirmation' => 'different', 'recovery_code' => 'unused-recovery-code'], 'password'],
     ]);
 
-    it('ends all of the employee Dashboard sessions across devices and restaurants after fresh password and MFA', function (string $factor) {
-        $coworker = User::factory()->make();
-        $coworker->save();
-        $coworkerRestaurant = app(CreateTeam::class)->handle($coworker, 'Coworker restaurant');
-        $coworkerCredential = $this->sessions->authenticateWithPassword($coworker->email, 'password');
-        $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    it('keeps the verified browser signed in but invalidates the other browser after fresh password and MFA', function (string $factor) {
         $proof = $factor === 'recovery'
             ? ['recovery_code' => 'unused-recovery-code']
             : ['code' => (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP')];
 
-        $this->actingAs($this->employee)->from(route('security.edit'))
+        $this->from(route('security.edit'))
             ->put(route('user-password.update'), [...$this->input, ...$proof])
             ->assertSessionHasNoErrors()->assertRedirect(route('security.edit'));
 
         expect(Hash::check('new-password', $this->employee->fresh()->password))->toBeTrue();
-        foreach ([$this->laptop, $this->phone] as $credential) {
-            foreach ([$this->restaurant, $this->otherRestaurant] as $restaurant) {
-                expect(fn () => ($this->access)($restaurant, $credential))->toThrow(AuthorizationException::class);
-            }
-            expect(fn () => $this->sessions->recordActivity($credential))->toThrow(AuthorizationException::class);
-        }
-        expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'unused-recovery-code'))
-            ->toThrow(AuthorizationException::class);
-        expect(($this->access)($coworkerRestaurant, $coworkerCredential))->toBe($coworker->id);
+        $this->withCookie(config('session.cookie'), session()->getId());
+        session()->flush();
+        Auth::forgetGuards();
+        $this->get(route('profile.edit'))->assertOk();
+        $this->get(route('dashboard', $this->restaurant))->assertOk();
         $this->assertAuthenticatedAs($this->employee, 'web');
+        ($this->visitPhone)()->assertUnauthorized();
+        $this->assertGuest('web');
         if ($factor === 'recovery') {
             expect($this->employee->fresh()->recoveryCodes())->not->toContain('unused-recovery-code');
         }
     })->with(['authenticator', 'recovery']);
 
     it('allows fresh Dashboard entry after the password changes without reviving the old sessions', function () {
-        $this->actingAs($this->employee)->put(route('user-password.update'), [
+        $this->put(route('user-password.update'), [
             ...$this->input, 'recovery_code' => 'unused-recovery-code',
         ])->assertSessionHasNoErrors();
 
-        $fresh = $this->sessions->authenticateWithPassword(
-            $this->employee->email, 'new-password',
-            code: (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP'),
-        );
-        expect(($this->access)($this->restaurant, $fresh))->toBe($this->employee->id);
-        expect(fn () => ($this->access)($this->restaurant, $this->laptop))->toThrow(AuthorizationException::class);
+        $this->withCookie(config('session.cookie'), session()->getId())->post(route('logout'))->assertRedirect();
+        $this->assertGuest('web');
+        $this->withCookie(config('session.cookie'), session()->getId())
+            ->post(route('login.store'), ['email' => $this->employee->email, 'password' => 'new-password'])
+            ->assertRedirectToRoute('two-factor.login');
+        $this->post(route('two-factor.login.store'), [
+            'attempt' => session('login.attempt'), 'code' => (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP'),
+        ])->assertRedirectToRoute('teams.index');
+        $this->assertAuthenticatedAs($this->employee, 'web');
+        $this->withCookie(config('session.cookie'), session()->getId())->get(route('dashboard', $this->restaurant))->assertOk();
+        ($this->visitPhone)()->assertUnauthorized();
+        $this->assertGuest('web');
     });
 
     it('checks the persisted password rather than a stale authenticated account model', function () {
@@ -216,14 +227,15 @@ describe('employee sessions after a password change', function () {
             }
         });
 
-        $this->actingAs($this->employee)->put(route('user-password.update'), [
+        $this->put(route('user-password.update'), [
             ...$this->input, 'recovery_code' => 'unused-recovery-code',
         ])->assertServerError();
 
         expect(Hash::check('password', $this->employee->fresh()->password))->toBeTrue()
-            ->and($this->employee->fresh()->recoveryCodes())->toBe(['unused-recovery-code'])
-            ->and(($this->access)($this->restaurant, $this->laptop))->toBe($this->employee->id)
-            ->and(($this->access)($this->otherRestaurant, $this->phone))->toBe($this->employee->id);
+            ->and($this->employee->fresh()->recoveryCodes())->toBe(['unused-recovery-code']);
+        $this->get(route('dashboard', $this->restaurant))->assertOk();
+        ($this->visitPhone)()->assertOk();
+        $this->assertAuthenticatedAs($this->employee, 'web');
     });
 
     it('requires MFA that was enabled after the account guard resolved the user', function () {

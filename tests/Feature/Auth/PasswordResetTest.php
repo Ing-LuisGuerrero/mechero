@@ -1,11 +1,9 @@
 <?php
 
-use App\Actions\Teams\CreateTeam;
 use App\Models\User;
-use App\Services\DashboardSessions;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Events\PasswordReset as PasswordResetEvent;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -83,19 +81,14 @@ test('password cannot be reset with invalid token', function () {
     $response->assertSessionHasErrors('email');
 });
 
-it('ends every Dashboard session and pending login only after a password reset completes', function () {
-    $user = User::factory()->make();
-    $user->save();
-    $restaurant = app(CreateTeam::class)->handle($user, 'Restaurant');
-    $sessions = app(DashboardSessions::class);
-    $laptop = $sessions->authenticateWithPassword($user->email, 'password');
-    $phone = $sessions->authenticateWithPassword($user->email, 'password');
-    $pending = $sessions->beginPasswordLogin($user->email, 'password');
-    $access = fn (string $credential) => $sessions->withAccess($restaurant, $credential, false, fn (User $actor) => $actor->id);
-
-    $coworker = User::factory()->make();
-    $coworker->save();
-    $coworkerCredential = $sessions->authenticateWithPassword($coworker->email, 'password');
+it('invalidates an existing web session only after a password reset completes', function (string $path) {
+    $user = User::factory()->create();
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])->assertRedirect();
+    $this->assertAuthenticatedAs($user, 'web');
+    $browser = session()->getId();
+    $url = 'https://localhost/'.$path;
+    session()->flush();
+    Auth::forgetGuards();
 
     Notification::fake();
     $this->post(route('password.email'), ['email' => $user->email])->assertSessionHasNoErrors();
@@ -104,21 +97,41 @@ it('ends every Dashboard session and pending login only after a password reset c
     $this->get(route('password.reset', $token))->assertOk();
     $this->post(route('password.update'), [...$input, 'token' => 'invalid'])->assertSessionHasErrors('email');
     $this->post(route('password.update'), [...$input, 'password_confirmation' => 'different'])->assertSessionHasErrors('password');
-    expect($access($laptop))->toBe($user->id)->and($access($phone))->toBe($user->id);
+    $resetBrowser = session()->getId();
+    session()->flush();
+    $this->withCookie(config('session.cookie'), $browser)->get($url)->assertOk();
+    $this->assertAuthenticatedAs($user, 'web');
 
+    session()->flush();
+    Auth::forgetGuards();
+    $this->withCookie(config('session.cookie'), $resetBrowser);
     $this->post(route('password.update'), $input)->assertSessionHasNoErrors()->assertRedirect(route('login'));
-    foreach ([$laptop, $phone] as $credential) {
-        expect(fn () => $access($credential))->toThrow(AuthorizationException::class);
-        expect(fn () => $sessions->recordActivity($credential))->toThrow(AuthorizationException::class);
-    }
-    expect(fn () => $sessions->completeLogin($pending['attempt_id'], $pending['credential']))->toThrow(AuthorizationException::class);
-    $sessions->recordActivity($coworkerCredential);
-    $fresh = $sessions->authenticateWithPassword($user->email, 'reset-password');
-    expect($access($fresh))->toBe($user->id);
     $this->post(route('password.update'), $input)->assertSessionHasErrors('email');
-    expect($access($fresh))->toBe($user->id);
     $this->assertGuest('web');
     expect(Password::tokenExists($user, $token))->toBeFalse();
+
+    $this->withCredentials()->withCookie(config('session.cookie'), $browser)->getJson($url)->assertUnauthorized();
+    $this->assertGuest('web');
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'reset-password'])->assertRedirect();
+    $this->assertAuthenticatedAs($user, 'web');
+})->with(['dashboard', 'settings/profile']);
+
+it('rejects a pending Fortify challenge after a password reset without consuming the recovery code', function () {
+    $user = User::factory()->withTwoFactor()->create();
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])->assertRedirectToRoute('two-factor.login');
+    $attempt = session('login.attempt');
+    $browser = session()->getId();
+    session()->flush();
+
+    $this->post(route('password.update'), [
+        'token' => Password::createToken($user), 'email' => $user->email,
+        'password' => 'reset-password', 'password_confirmation' => 'reset-password',
+    ])->assertSessionHasNoErrors()->assertRedirectToRoute('login');
+    $this->withCookie(config('session.cookie'), $browser)->post(route('two-factor.login.store'), [
+        'attempt' => $attempt, 'recovery_code' => 'recovery-code-1',
+    ])->assertRedirectToRoute('login');
+    $this->assertGuest('web');
+    expect($user->fresh()->recoveryCodes())->toBe(['recovery-code-1']);
 });
 
 it('rolls back the password and session revocation when completing a reset fails', function () {

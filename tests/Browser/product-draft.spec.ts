@@ -4,7 +4,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
     page,
     context,
 }) => {
-    await page.goto('/dashboard-login');
+    await page.goto('/login?dashboard=1');
     await page.getByLabel('Email address').fill('test@example.com');
     await page.locator('#password').fill('password');
     await page.locator('button[type=submit]').click();
@@ -81,7 +81,7 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
     context,
 }) => {
     test.setTimeout(90_000);
-    await page.goto('/dashboard-login');
+    await page.goto('/login?dashboard=1');
     await page.getByLabel('Email address').fill('test@example.com');
     await page.locator('#password').fill('password');
     await page.locator('button[type=submit]').click();

@@ -5,12 +5,10 @@ namespace App\Http\Middleware;
 use App\Enums\AccessPermission;
 use App\Enums\DashboardDestination;
 use App\Enums\ManagementAction;
-use App\Http\DashboardCookies;
-use App\Models\DashboardSession;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\DashboardAccess;
 use App\Services\DashboardManagement;
-use App\Services\DashboardSessions;
 use App\Services\EffectivePermissions;
 use App\Tenancy\RestaurantContext;
 use Closure;
@@ -22,14 +20,18 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureDashboardAccess
 {
-    public function __construct(private DashboardCookies $cookies, private DashboardSessions $sessions, private RestaurantContext $context, private EffectivePermissions $permissions) {}
+    public function __construct(private DashboardAccess $access, private RestaurantContext $context, private EffectivePermissions $permissions) {}
 
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
     {
         $destination = DashboardDestination::tryFrom((string) $request->route()?->getName());
-        $credential = $this->cookies->credential($request);
-        if ($credential === null || ! $request->user('dashboard')) {
+        if ($request->user() && ! $request->user()->hasVerifiedEmail()) {
+            abort_unless($request->isMethod('GET') && ! $request->expectsJson(), 403);
+
+            return to_route('verification.notice');
+        }
+        if (! $request->user()) {
             if ($request->routeIs('role-creation.*', 'terminals.*', 'owner-note')) {
                 return response()->json(['message' => 'Sign in to Dashboard again.'], 401);
             }
@@ -39,15 +41,14 @@ class EnsureDashboardAccess
                 $target['section'] = $destination->value;
             }
 
-            return $request->inertia() ? Inertia::location(route('dashboard-sign-in', $target)) : to_route('dashboard-sign-in', $target, 303);
+            $login = route('login', ['dashboard' => 1, ...$target]);
+
+            return $request->inertia() ? Inertia::location($login) : redirect($login, 303);
         }
-        $request->attributes->set('dashboardSession', $this->cookies->sessionBinding($credential));
 
         try {
             if ($request->routeIs('restaurants')) {
-                $restaurants = $this->sessions->availableRestaurants($credential);
-                $request->attributes->set('restaurants', $restaurants);
-                $request->attributes->set('dashboardRevision', $this->sessions->destinationRevision($restaurants));
+                $request->attributes->set('restaurants', $this->access->restaurantChoices($request->user()));
 
                 return $next($request);
             }
@@ -80,10 +81,9 @@ class EnsureDashboardAccess
                 default => abort(403),
             };
 
-            return $this->sessions->withAccess($restaurant, $credential, $write, function (User $actor, Team $current, DashboardManagement $management, DashboardSession $session) use ($request, $next, $write, $credential): Response {
-                $binding = $this->cookies->restaurantBinding($current, $credential);
+            return $this->access->withAccess($restaurant, $request->user(), $write, function (User $actor, Team $current, DashboardManagement $management) use ($request, $next, $write): Response {
+                $binding = $this->access->restaurantBinding($current);
                 $request->setUserResolver(fn () => $actor);
-                $request->attributes->set('dashboardSessionId', $session->id);
                 $owner = $actor->id === $current->owner_id;
                 if ($request->routeIs('products.*')) {
                     $this->authorizeCatalog($request, $management);
@@ -114,7 +114,6 @@ class EnsureDashboardAccess
                 }
                 $this->context->establish($current);
                 $request->attributes->set('dashboard', [
-                    'revision' => $this->sessions->accessRevision($current, $actor, $terminals),
                     'establishment' => $management->allows(ManagementAction::ViewRestaurantConfiguration),
                     'terminalBranches' => $request->routeIs('terminal-management') ? $terminals : [], 'terminals' => $terminals !== [],
                     'catalog' => $management->allows(ManagementAction::ViewSharedCatalog), 'employees' => $employees, 'roles' => $roles, 'invitations' => $invitations,
@@ -126,7 +125,7 @@ class EnsureDashboardAccess
                 }
                 $destination = $request->route('current_team');
                 if ($write && $response->isRedirect() && $destination instanceof Team) {
-                    $request->session()->flash('dashboard_redirect', $this->cookies->restaurantBinding($destination, $credential));
+                    $request->session()->flash('dashboard_redirect', $this->access->restaurantBinding($destination));
                 }
 
                 return $response;

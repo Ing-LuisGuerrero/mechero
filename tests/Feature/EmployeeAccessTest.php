@@ -10,7 +10,7 @@ use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\DashboardSessions;
+use App\Services\DashboardAccess;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
@@ -80,32 +80,31 @@ it('requires fresh personal Service authentication only where the last branch gr
 });
 
 it('shows only current area choices without entering a remembered restaurant or branch', function () {
-    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    config(['auth.allow_insecure_dashboard' => true]);
     $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
-    $page = $this->actingAs($this->employee)->get(route('teams.index'))->assertOk();
+    $page = $this->freshAccountAs($this->employee)->get(route('teams.index'))->assertOk();
     $choices = collect($page->inertiaProps('teams'))->keyBy('id');
-    expect($choices[$this->restaurant->id]['dashboard'])->toBeFalse()
+    expect($choices[$this->restaurant->id]['dashboard'])->toBe('unavailable')
         ->and($choices[$this->restaurant->id]['serviceBranches'])->toBe(['North'])
-        ->and($choices[$other->id]['dashboard'])->toBeTrue()
+        ->and($choices[$other->id]['dashboard'])->toBe('available')
         ->and($choices[$other->id]['serviceBranches'])->toBe([]);
     $this->north->update(['is_active' => false]);
     $choices = collect($this->get(route('teams.index'))->inertiaProps('teams'))->keyBy('id');
     expect($choices[$this->restaurant->id]['serviceBranches'])->toBe([]);
-    $this->get(route('dashboard', $other))->assertRedirectToRoute('dashboard-sign-in', ['restaurant' => $other->slug]);
+    $this->get(route('dashboard', $other))->assertOk();
+    $this->get(route('dashboard', $this->restaurant))->assertForbidden();
 });
 
 it('lets an employee leave once with fresh MFA and notifies both parties without affecting another restaurant', function () {
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
-    $sessions = app(DashboardSessions::class);
-    $credential = $sessions->authenticateWithPassword($this->employee->email, 'password');
     $this->employee->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['one-use']))])->save();
     $url = route('teams.leave', $this->restaurant);
-    $review = $this->actingAs($this->employee)->get($url)->assertInertia(fn ($page) => $page->component('settings/departure')
+    $review = $this->freshAccountAs($this->employee)->get($url)->assertInertia(fn ($page) => $page->component('settings/departure')
         ->where('requiresMfa', true)->where('restaurant.name', 'Mechero')->where('employee.name', $this->employee->name))->inertiaProps('employee');
     $data = $review + ['confirmed' => true, 'password' => 'password'];
     $this->withCookie(config('session.cookie'), session()->getId());
@@ -117,7 +116,7 @@ it('lets an employee leave once with fresh MFA and notifies both parties without
     $this->delete($url, $data)->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
     $this->delete($url, $data)->assertRedirect(route('teams.index'));
     expect($this->employee->refresh()->recoveryCodes())->not->toContain('one-use')
-        ->and($sessions->availableRestaurants($credential))->toBe([$other->only('name', 'slug')]);
+        ->and(app(DashboardAccess::class)->restaurantChoices($this->employee))->toBe([$other->only('name', 'slug') + ['requiresLogin' => false]]);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $review['membership'], 'role_snapshot_id' => $role->id]);
     $this->assertDatabaseCount('employment_changes', 1);
     $this->artisan('employees:deliver')->assertSuccessful();
@@ -170,7 +169,7 @@ it('reveals only the latest change note to the current owner in the original Das
     $this->post($deactivate, $review + ['confirmed' => true, 'reason' => 'Private'])->assertSessionHasNoErrors();
     $this->get($note)->assertExactJson(['note' => 'Private'])->assertHeader('Cache-Control', 'no-store, private');
     $this->withHeader('X-Dashboard-Context', 'old')->get($note)->assertForbidden();
-    $this->actingAs($this->owner)->dashboardAs($admin, $this->restaurant)->get($note)->assertForbidden()->assertDontSee('Private');
+    $this->dashboardAs($admin, $this->restaurant)->get($note)->assertForbidden()->assertDontSee('Private');
     $terminate = route('termination.review', [$this->restaurant, $member->id]);
     $review = $this->dashboardAs($this->owner, $this->restaurant)->get($terminate)->inertiaProps('employee');
     $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
@@ -181,9 +180,10 @@ it('deactivates a personnel administrator once without affecting other restauran
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     $other = app(CreateTeam::class)->handle($this->employee, 'Other restaurant');
-    $sessions = app(DashboardSessions::class);
-    $credential = $sessions->authenticateWithPassword($this->employee->email, 'password');
-    expect($sessions->availableRestaurants($credential))->toHaveCount(2);
+    $access = app(DashboardAccess::class);
+    $this->freshAccountAs($this->employee);
+    $employeeVersions = session('dashboard_entry_versions', []);
+    expect($access->restaurantChoices($this->employee))->toHaveCount(2);
     $membership = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     if ($withdrawn) {
         $this->restaurant->update(['withdrawn_at' => now()]);
@@ -198,8 +198,7 @@ it('deactivates a personnel administrator once without affecting other restauran
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
         ->and($membership->dashboard_entry_version)->toBe(1)
         ->and($this->employee->belongsToTeam($this->restaurant))->toBeFalse()
-        ->and($this->permissions->activeEmployment($this->restaurant, $this->employee))->toBeNull()
-        ->and($sessions->availableRestaurants($credential))->toBe([$other->only('name', 'slug')]);
+        ->and($this->permissions->activeEmployment($this->restaurant, $this->employee))->toBeNull();
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $membership->id, 'role_snapshot_id' => $role->id]);
     $event = DB::table('employment_changes')->sole();
     expect(Crypt::decryptString($event->reason))->toBe($data['reason']);
@@ -209,12 +208,16 @@ it('deactivates a personnel administrator once without affecting other restauran
     $email = Mail::mailer()->getSymfonyTransport()->messages()->sole()->getOriginalMessage();
     expect($email->getTo()[0]->getAddress())->toBe($this->employee->email)
         ->and($email->getTextBody())->toBe('Your employee access at Mechero was deactivated.');
-    $this->actingAs($this->owner)->get(route('teams.index'))->assertInertia(fn ($page) => $page->missing('members'));
-    $this->actingAs($this->employee)->post(route('teams.switch', $this->restaurant))->assertForbidden();
+    $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->missing('members'));
+    $this->actingAs($this->employee)->withSession(['dashboard_entry_versions' => $employeeVersions]);
+    expect($access->restaurantChoices($this->employee))->toBe([$other->only('name', 'slug') + ['requiresLogin' => false]]);
+    $this->freshAccountAs($this->employee)->post(route('teams.switch', $this->restaurant))->assertForbidden();
     $membership->update(['status' => EmploymentStatus::Active]);
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->dashboardAs($this->owner, $this->restaurant)->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->actingAs($this->employee)->withSession(['dashboard_entry_versions' => $employeeVersions]);
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Active)
-        ->and($sessions->availableRestaurants($credential))->toHaveCount(1);
+        ->and(array_column($access->restaurantChoices($this->employee), 'requiresLogin', 'slug'))
+        ->toBe([$this->restaurant->slug => true, $other->slug => false]);
     $this->assertDatabaseCount('employment_changes', 1);
 })->with([false, true]);
 

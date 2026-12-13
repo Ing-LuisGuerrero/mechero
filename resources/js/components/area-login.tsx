@@ -10,6 +10,7 @@ import AuthSubmitButton from '@/components/auth-submit-button';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import PendingActionButton from '@/components/pending-action-button';
+import SecureLoginLink from '@/components/secure-login-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -35,13 +36,7 @@ class LoginRequestError extends Error {
     }
 }
 
-export default function AreaLogin({
-    area,
-    destination,
-}: {
-    area: 'dashboard' | 'service';
-    destination: string;
-}) {
+export default function AreaLogin({ destination }: { destination: string }) {
     async function request<T>(
         path: string,
         method: 'POST' | 'DELETE',
@@ -49,14 +44,14 @@ export default function AreaLogin({
     ): Promise<T> {
         // Hold the browser-profile lock through response-body reading. Do not abort
         // mutations on unmount: a late Set-Cookie must finish before the next write.
-        return navigator.locks.request(`mechero-${area}-login`, async () => {
+        return navigator.locks.request('mechero-service-login', async () => {
             const options = {
                 credentials: 'same-origin',
                 cache: 'no-store',
                 redirect: 'error',
                 headers: { Accept: 'application/json' },
             } satisfies RequestInit;
-            const bootstrap = await fetch(`/${area}-auth`, options);
+            const bootstrap = await fetch('/service-auth', options);
             if (!bootstrap.ok) {
                 throw new Error(
                     'Could not prepare secure sign-in. Start again.',
@@ -65,7 +60,7 @@ export default function AreaLogin({
             const { csrf_token } = (await bootstrap.json()) as {
                 csrf_token: string;
             };
-            const response = await fetch(`/${area}-auth/${path}`, {
+            const response = await fetch(`/service-auth/${path}`, {
                 ...options,
                 method,
                 headers: {
@@ -102,14 +97,14 @@ export default function AreaLogin({
     const [action, setAction] = useState<
         'password' | 'passkey' | 'verify' | 'cancel' | null
     >(null);
-    const [supported, setSupported] = useState(true);
+    const [supported, setSupported] = useState<boolean | null>(null);
     const busy = useRef(false);
     const alive = useRef(true);
     const processing = action !== null;
 
     useEffect(() => {
         alive.current = true;
-        setSupported('locks' in navigator);
+        setSupported(typeof navigator.locks?.request === 'function');
         return () => {
             alive.current = false;
             WebAuthnAbortService.cancelCeremony();
@@ -120,7 +115,7 @@ export default function AreaLogin({
         next: NonNullable<typeof action>,
         operation: () => Promise<void>,
     ) {
-        if (busy.current || !('locks' in navigator)) return;
+        if (busy.current || !supported) return;
         busy.current = true;
         setAction(next);
         setError('');
@@ -164,7 +159,7 @@ export default function AreaLogin({
             attempt_id: login.attempt_id,
             ...factor,
         });
-        const channel = new BroadcastChannel(`mechero-${area}`);
+        const channel = new BroadcastChannel('mechero-service');
         channel.postMessage('recheck');
         channel.close();
         if (alive.current) {
@@ -241,13 +236,18 @@ export default function AreaLogin({
         });
     }
 
+    if (supported === null) return null;
+    if (
+        !supported &&
+        location.protocol === 'http:' &&
+        !window.isSecureContext
+    ) {
+        return <SecureLoginLink destination={destination} />;
+    }
+
     return (
         <>
-            <Head
-                title={
-                    area === 'service' ? 'Service sign-in' : 'Dashboard sign-in'
-                }
-            />
+            <Head title="Service sign-in" />
             {!supported && (
                 <p role="alert">
                     This browser cannot coordinate secure sign-in across tabs.
@@ -332,7 +332,7 @@ export default function AreaLogin({
                         <AuthSubmitButton
                             processing={action === 'verify'}
                             pendingLabel="Verifying code"
-                            data-test={`${area}-verify`}
+                            data-test="service-verify"
                         >
                             Verify code
                         </AuthSubmitButton>
@@ -399,7 +399,7 @@ export default function AreaLogin({
                             <AuthSubmitButton
                                 processing={action === 'password'}
                                 pendingLabel="Signing in"
-                                data-test={`${area}-password`}
+                                data-test="service-password"
                             >
                                 Sign in
                             </AuthSubmitButton>

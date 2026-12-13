@@ -19,8 +19,8 @@ class ChangeAccountPassword
         #[SensitiveParameter] string $password,
         #[SensitiveParameter] ?string $code = null,
         #[SensitiveParameter] ?string $recoveryCode = null,
-    ): void {
-        DB::transaction(function () use ($user, $currentPassword, $password, $code, $recoveryCode): void {
+    ): User {
+        return DB::transaction(function () use ($user, $currentPassword, $password, $code, $recoveryCode): User {
             // The same account lock orders fresh login, protected Dashboard work
             // and password changes. Never verify against the guard's cached user.
             $current = User::query()->lockForUpdate()->findOrFail($user->id);
@@ -32,6 +32,8 @@ class ChangeAccountPassword
                 'password' => $password,
                 'employee_session_version' => $current->employee_session_version + 1,
             ])->save();
+
+            return $current;
         });
     }
 }

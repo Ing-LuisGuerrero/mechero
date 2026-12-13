@@ -5,19 +5,21 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Enums\AreaCookiePurpose;
-use App\Http\DashboardCookies;
+use App\Enums\DashboardDestination;
 use App\Http\Middleware\CoordinateAccountSecurity;
 use App\Http\PersonalServiceCookies;
 use App\Http\Responses\PasskeyLoginResponse;
 use App\Http\Responses\RegisterResponse;
 use App\Http\Responses\TwoFactorLoginResponse;
-use App\Models\DashboardLoginAttempt;
 use App\Models\PersonalServiceLoginAttempt;
 use App\Models\User;
+use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -27,7 +29,6 @@ use Laravel\Fortify\Contracts\RegisterResponse as RegisterResponseContract;
 use Laravel\Fortify\Contracts\TwoFactorLoginResponse as TwoFactorLoginResponseContract;
 use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
 use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
-use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
 use Laravel\Passkeys\Contracts\PasskeyLoginResponse as PasskeyLoginResponseContract;
 use Laravel\Passkeys\Contracts\PasskeyUser;
@@ -55,7 +56,28 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureViews();
         $this->configureRateLimiting();
 
-        Event::listen(Login::class, static fn () => Inertia::flash('signedIn', true));
+        Event::listen(Login::class, static function (Login $event): void {
+            $request = request();
+            if ($event->guard !== 'web' || ! $event->user instanceof User || ! $request->hasSession()) {
+                return;
+            }
+            $session = $request->session();
+            // Restoring a removed grant requires a fresh login for that restaurant only.
+            $session->put('dashboard_entry_versions', $event->user->teamMemberships()
+                ->where('dashboard_entry_version', '>', 0)->pluck('dashboard_entry_version', 'id')->all());
+            Inertia::flash('signedIn', true);
+            $query = $request->routeIs('two-factor.login.store') ? $session->pull('login.query', [])
+                : DashboardDestination::loginQuery($request);
+            $destination = DashboardDestination::fromLogin($query);
+            if ($destination) {
+                $session->put('url.intended', $destination);
+            }
+        });
+        Event::listen([Logout::class, CurrentDeviceLogout::class], static function (Logout|CurrentDeviceLogout $event): void {
+            if ($event->guard === 'web' && request()->hasSession()) {
+                DB::table('terminal_pairings')->where('approval_browser_hash', hash('sha256', request()->session()->getId()))->delete();
+            }
+        });
         Event::listen(TwoFactorAuthenticationChallenged::class, [CoordinateAccountSecurity::class, 'challenged']);
         Event::listen(ValidTwoFactorAuthenticationCodeProvided::class, [CoordinateAccountSecurity::class, 'consumeLogin']);
         Passkeys::authorizeLoginUsing(static function (Request $request, PasskeyUser $user, Passkey $passkey): bool {
@@ -89,11 +111,6 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureViews(): void
     {
-        Fortify::loginView(fn (Request $request) => Inertia::render('auth/login', [
-            'canResetPassword' => Features::enabled(Features::resetPasswords()),
-            'status' => $request->session()->get('status'),
-        ]));
-
         Fortify::resetPasswordView(fn (Request $request) => Inertia::render('auth/reset-password', [
             'email' => $request->email,
             'token' => $request->route('token'),
@@ -139,23 +156,19 @@ class FortifyServiceProvider extends ServiceProvider
             );
         });
 
-        // Inherit the starter kit's current budgets, with area-specific keys.
-        // Wider abuse tuning is separate from this transport integration.
-        foreach (['dashboard' => [DashboardCookies::class, DashboardLoginAttempt::class], 'service' => [PersonalServiceCookies::class, PersonalServiceLoginAttempt::class]] as $area => [$cookies, $attempt]) {
-            RateLimiter::for("$area-password", function (Request $request) {
-                $email = $request->input('email');
+        RateLimiter::for('service-password', function (Request $request) {
+            $email = $request->input('email');
 
-                return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
-            });
-            RateLimiter::for("$area-passkeys", fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
-            RateLimiter::for("$area-cancel", fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
-            RateLimiter::for("$area-two-factor", function (Request $request) use ($cookies, $attempt) {
-                $credential = $this->app->make($cookies)->credential($request, AreaCookiePurpose::PendingLogin);
-                $userId = $credential === null ? null : $attempt::query()
-                    ->where('credential_hash', hash('sha256', $credential))->value('user_id');
+            return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($email) ? $email : '').'|'.$request->ip()));
+        });
+        RateLimiter::for('service-passkeys', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+        RateLimiter::for('service-cancel', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+        RateLimiter::for('service-two-factor', function (Request $request) {
+            $credential = $this->app->make(PersonalServiceCookies::class)->credential($request, AreaCookiePurpose::PendingLogin);
+            $userId = $credential === null ? null : PersonalServiceLoginAttempt::query()
+                ->where('credential_hash', hash('sha256', $credential))->value('user_id');
 
-                return Limit::perMinute(5)->by($userId === null ? 'unknown|'.$request->ip() : 'actor|'.$userId);
-            });
-        }
+            return Limit::perMinute(5)->by($userId === null ? 'unknown|'.$request->ip() : 'actor|'.$userId);
+        });
     }
 }

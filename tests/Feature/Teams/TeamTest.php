@@ -94,14 +94,13 @@ it('keeps the permanent restaurant slug reserved after archival instead of silen
     $this->assertDatabaseCount('teams', 1);
 });
 
-it('requires an independent Dashboard sign-in to manage a restaurant even for the account owner', function () {
+it('lets a signed-in owner manage the restaurant through Dashboard rather than account settings', function () {
     $owner = User::factory()->create();
     $team = app(CreateTeam::class)->handle($owner, 'Original Name');
-    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
+    config(['auth.allow_insecure_dashboard' => true]);
     $this->actingAs($owner)->patch("/settings/teams/$team->slug", ['name' => 'Updated Name'])->assertNotFound();
-    $this->get(route('establishment.index', $team))->assertRedirectToRoute('dashboard-sign-in', [
-        'restaurant' => $team->slug, 'section' => 'establishment.index',
-    ]);
+    $this->get(route('establishment.index', $team))->assertOk();
+    $this->assertAuthenticatedAs($owner, 'web');
     expect($team->fresh()->name)->toBe('Original Name');
 });
 

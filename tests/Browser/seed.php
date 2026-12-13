@@ -27,6 +27,8 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
 
 Team::query()->where('name', 'Test restaurant')->sole()->forceFill(['currency' => 'MXN'])->save();
 User::factory()->create(['email' => 'idle@example.test']);
+User::factory()->create(['email' => 'blocked-deletion@example.test']);
+User::factory()->unverified()->create(['email' => 'unverified@example.test']);
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'profile@example.test']), 'Casa Lima', 'casa-lima', 'centro');
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'hours@example.test']), 'Casa Miel', 'casa-miel', 'centro');
 User::factory()->create(['email' => 'founder@example.test']);
@@ -142,6 +144,7 @@ foreach ([
     $roles->assign($restaurant, $owner, $employee, $role);
 }
 $restaurant->members()->updateExistingPivot($employee, ['status' => 'inactive']);
+$employee->update(['email' => 'ana@example.test']);
 
 $recipient = User::factory()->create(['email' => 'recipient@example.test']);
 $cafe = app(CreateTeam::class)->handle($owner, 'Café Sur');

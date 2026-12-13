@@ -1,10 +1,8 @@
 <?php
 
-use App\Actions\Teams\CreateTeam;
-use App\Models\DashboardLoginAttempt;
-use App\Models\DashboardSession;
+use App\Models\PersonalServiceLoginAttempt;
+use App\Models\PersonalServiceSession;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\PersonalServiceSessions;
 use Carbon\CarbonImmutable;
@@ -19,7 +17,7 @@ beforeEach(function () {
     $clock = Mockery::mock(DatabaseClock::class);
     $clock->allows('now')->andReturnUsing(fn () => $this->time);
     $this->app->instance(DatabaseClock::class, $clock);
-    $this->sessions = app(DashboardSessions::class);
+    $this->sessions = app(PersonalServiceSessions::class);
     $this->employee = User::factory()->make();
     $this->employee->forceFill([
         'two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'),
@@ -28,30 +26,44 @@ beforeEach(function () {
     ])->save();
 });
 
-it('isolates Service cancellation and refuses completion exactly five minutes after password proof', function () {
-    $service = app(PersonalServiceSessions::class);
-    $dashboard = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
-    $proof = $service->beginPasswordLogin($this->employee->email, 'password', $dashboard['credential']);
-    expect(fn () => $service->cancelLogin($dashboard['attempt_id'], $dashboard['credential']))->toThrow(AuthorizationException::class);
-    $this->sessions->cancelLogin($dashboard['attempt_id'], $dashboard['credential']);
-    $this->time = $this->time->addMinutes(5);
-    expect(fn () => $service->completeLogin($proof['attempt_id'], $proof['credential'], recoveryCode: 'existing-recovery-code'))
-        ->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('personal_service_sessions', 0);
-    expect($this->employee->fresh()->recoveryCodes())->toBe(['existing-recovery-code']);
+it('reads database time instead of the application test clock', function () {
+    $before = microtime(true);
+    $time = (new DatabaseClock)->now();
+    $after = microtime(true);
+    expect($time->getTimestamp())->toBeGreaterThanOrEqual((int) $before - 1)->toBeLessThanOrEqual((int) $after + 1);
 });
 
-it('keeps verified primary proof separate from an authenticated Dashboard or account session', function () {
+it('rejects a reused recovery code and invalidates issued Service access on employee session revocation', function () {
+    $login = fn () => $this->sessions->authenticateWithPassword($this->employee->email, 'password', recoveryCode: 'existing-recovery-code');
+    $credential = $login();
+    expect($login)->toThrow(AuthorizationException::class);
+    expect($this->sessions->authenticatedUser($credential)->id)->toBe($this->employee->id);
+    $this->sessions->endAllFor($this->employee);
+    expect(fn () => $this->sessions->authenticatedUser($credential))->toThrow(AuthorizationException::class);
+});
+
+it('cancels only the matching pending Service login', function () {
+    $first = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    $second = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
+    expect(fn () => $this->sessions->cancelLogin($first['attempt_id'], $second['credential']))->toThrow(AuthorizationException::class);
+    $this->sessions->cancelLogin($first['attempt_id'], $first['credential']);
+    expect(fn () => $this->sessions->completeLogin($first['attempt_id'], $first['credential'], recoveryCode: 'existing-recovery-code'))
+        ->toThrow(AuthorizationException::class);
+    $this->sessions->completeLogin($second['attempt_id'], $second['credential'], recoveryCode: 'existing-recovery-code');
+    $this->assertDatabaseCount('personal_service_sessions', 1);
+});
+
+it('keeps verified primary proof separate from an authenticated Service or account session', function () {
     $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
-    $attempt = DashboardLoginAttempt::query()->sole();
+    $attempt = PersonalServiceLoginAttempt::query()->sole();
 
     expect($pending['attempt_id'])->toBe($attempt->id)
         ->and($pending['credential'])->toHaveLength(64)
         ->and($attempt->expires_at->format('H:i:s.u'))->toBe('10:05:00.250000')
         ->and($attempt->toArray())->not->toHaveKeys(['credential_hash', 'security_fingerprint'])
-        ->and(json_encode(DB::table('dashboard_login_attempts')->get()))->not->toContain($pending['credential']);
+        ->and(json_encode(DB::table('personal_service_login_attempts')->get()))->not->toContain($pending['credential']);
     expect(fn () => $this->sessions->recordActivity($pending['credential']))->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
     $this->assertGuest('web');
 });
 
@@ -64,27 +76,26 @@ it('requires fresh verified-account password proof even when the account guard i
     $password = $failure === 'wrong password' ? 'incorrect' : 'password';
 
     expect(fn () => $this->sessions->beginPasswordLogin($email, $password))->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('dashboard_login_attempts', 0);
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_login_attempts', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
 })->with(['unknown account', 'wrong password', 'unverified account']);
 
-it('completes configured MFA with a real TOTP once and starts area clocks at completion', function () {
-    $restaurant = app(CreateTeam::class)->handle($this->employee, 'Mechero');
+it('completes configured MFA with a real TOTP once and starts Service clocks at completion', function () {
     $pending = $this->sessions->beginPasswordLogin($this->employee->email, 'password');
     $this->time = $this->time->addMinutes(4);
     $code = (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP');
     $credential = $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], $code);
-    $session = DashboardSession::query()->sole();
+    $session = PersonalServiceSession::query()->sole();
 
     expect($credential)->not->toBe($pending['credential'])
         ->and($session->user_id)->toBe($this->employee->id)
         ->and($session->authenticated_at->format('H:i:s.u'))->toBe('10:04:00.250000')
         ->and($session->idle_expires_at->format('H:i:s.u'))->toBe('10:34:00.250000')
         ->and($session->absolute_expires_at->format('H:i:s.u'))->toBe('22:04:00.250000')
-        ->and($this->sessions->withAccess($restaurant, $credential, false, fn (User $actor) => $actor->id))->toBe($this->employee->id);
+        ->and($this->sessions->authenticatedUser($credential)->id)->toBe($this->employee->id);
     expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], $code))
         ->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('dashboard_sessions', 1);
+    $this->assertDatabaseCount('personal_service_sessions', 1);
     $this->assertGuest('web');
 });
 
@@ -95,12 +106,12 @@ it('accepts completion just before five full minutes and rejects it at or after 
         $credential = $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code');
         $this->sessions->recordActivity($credential);
         expect($this->employee->fresh()->recoveryCodes())->not->toContain('existing-recovery-code');
-        $this->assertDatabaseCount('dashboard_sessions', 1);
+        $this->assertDatabaseCount('personal_service_sessions', 1);
     } else {
         expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code'))
             ->toThrow(AuthorizationException::class);
         expect($this->employee->fresh()->recoveryCodes())->toContain('existing-recovery-code');
-        $this->assertDatabaseCount('dashboard_sessions', 0);
+        $this->assertDatabaseCount('personal_service_sessions', 0);
     }
 })->with([[299999999, true], [300000000, false], [300000001, false]]);
 
@@ -111,13 +122,13 @@ it('does not consume proof or extend its deadline after missing or incorrect MFA
         expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], $code))
             ->toThrow(AuthorizationException::class);
     }
-    $attempt = DashboardLoginAttempt::query()->sole();
+    $attempt = PersonalServiceLoginAttempt::query()->sole();
     expect($attempt->completed_at)->toBeNull()
         ->and($attempt->expires_at->format('H:i:s.u'))->toBe('10:05:00.250000');
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
     $credential = $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code');
     $this->sessions->recordActivity($credential);
-    $this->assertDatabaseCount('dashboard_sessions', 1);
+    $this->assertDatabaseCount('personal_service_sessions', 1);
 });
 
 it('rejects expired proof after earlier incorrect MFA instead of sliding the five-minute window', function () {
@@ -130,7 +141,7 @@ it('rejects expired proof after earlier incorrect MFA instead of sliding the fiv
     expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code'))
         ->toThrow(AuthorizationException::class);
     expect($this->employee->fresh()->recoveryCodes())->toContain('existing-recovery-code');
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
 });
 
 it('binds completion to both the pending cookie secret and the reviewed challenge', function () {
@@ -142,12 +153,12 @@ it('binds completion to both the pending cookie secret and the reviewed challeng
         expect(fn () => $this->sessions->completeLogin($first['attempt_id'], $credential, recoveryCode: 'existing-recovery-code'))
             ->toThrow(AuthorizationException::class);
     }
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
     $credential = $this->sessions->completeLogin($second['attempt_id'], $second['credential']);
-    expect(DashboardSession::query()->sole()->user_id)->toBe($other->id);
+    expect(PersonalServiceSession::query()->sole()->user_id)->toBe($other->id);
     expect(fn () => $this->sessions->completeLogin($first['attempt_id'], $credential, recoveryCode: 'existing-recovery-code'))
         ->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('dashboard_sessions', 1);
+    $this->assertDatabaseCount('personal_service_sessions', 1);
 });
 
 it('requires new primary proof after an incompatible account security change', function (string $change) {
@@ -164,7 +175,7 @@ it('requires new primary proof after an incompatible account security change', f
     expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code'))
         ->toThrow(AuthorizationException::class);
     expect($this->employee->fresh()->recoveryCodes())->toContain('existing-recovery-code');
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
 })->with(['password changed', 'email changed', 'email unverified', 'MFA disabled', 'MFA replaced', 'employee sessions revoked']);
 
 it('checks recovery codes against the current account instead of accepting the codes present at primary verification', function () {
@@ -176,7 +187,7 @@ it('checks recovery codes against the current account instead of accepting the c
     $credential = $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'new-recovery-code');
     $this->sessions->recordActivity($credential);
     expect($this->employee->fresh()->recoveryCodes())->not->toContain('new-recovery-code');
-    $this->assertDatabaseCount('dashboard_sessions', 1);
+    $this->assertDatabaseCount('personal_service_sessions', 1);
 });
 
 it('rolls back MFA consumption and session issuance when verification reaches the pending deadline', function () {
@@ -189,7 +200,7 @@ it('rolls back MFA consumption and session issuance when verification reaches th
 
     expect(fn () => $this->sessions->completeLogin($pending['attempt_id'], $pending['credential'], recoveryCode: 'existing-recovery-code'))
         ->toThrow(AuthorizationException::class);
-    expect(DashboardLoginAttempt::query()->sole()->completed_at)->toBeNull()
+    expect(PersonalServiceLoginAttempt::query()->sole()->completed_at)->toBeNull()
         ->and($this->employee->fresh()->recoveryCodes())->toContain('existing-recovery-code');
-    $this->assertDatabaseCount('dashboard_sessions', 0);
+    $this->assertDatabaseCount('personal_service_sessions', 0);
 });

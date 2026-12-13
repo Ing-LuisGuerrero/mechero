@@ -7,7 +7,6 @@ use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\Branch;
-use App\Models\DashboardSession;
 use App\Models\PersonalServiceSession;
 use App\Models\ServiceTerminal;
 use App\Models\User;
@@ -488,7 +487,7 @@ describe('after activation', function () {
             expect($sessions->unlock($this->restaurant, $key, $selection($key), '047293'))->toBeTrue();
         }
         $deadlines = fn () => [PersonalServiceSession::sole()->only(['idle_expires_at', 'absolute_expires_at']),
-            DashboardSession::sole()->only(['idle_expires_at', 'absolute_expires_at']), ServiceTerminal::orderBy('id')->pluck('authorized_at')->all()];
+            session()->getId(), ServiceTerminal::orderBy('id')->pluck('authorized_at')->all()];
         $before = $deadlines();
         $unaffected = DB::table('terminal_employee_sessions')->where('terminal_id', $devices['west']->id)->sole();
         $closed = array_fill_keys(Branch::WEEKDAYS, ['mode' => 'closed', 'periods' => []]);

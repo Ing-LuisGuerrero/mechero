@@ -1,6 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
 import CreateTeamModal from '@/components/create-team-modal';
+import DashboardReentry from '@/components/dashboard-reentry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { dashboard } from '@/routes';
@@ -22,7 +23,7 @@ export default function TeamsIndex({
     employmentOffers: { id: number; name: string }[];
     teams: (Team & {
         canManagePin: boolean;
-        dashboard: boolean;
+        dashboard: 'available' | 'requires_login' | 'unavailable';
         serviceBranches: string[];
     })[];
 }) {
@@ -95,7 +96,7 @@ export default function TeamsIndex({
                             Teams
                         </h1>
                         <p className="text-sm text-muted-foreground">
-                            Dashboard and Service require separate sign-ins.
+                            Service requires a separate sign-in.
                         </p>
                     </div>
                     <CreateTeamModal>
@@ -105,7 +106,9 @@ export default function TeamsIndex({
                     </CreateTeamModal>
                 </header>
                 {!teams.some(
-                    (team) => team.dashboard || team.serviceBranches.length > 0,
+                    (team) =>
+                        team.dashboard !== 'unavailable' ||
+                        team.serviceBranches.length > 0,
                 ) && (
                     <p className="rounded-md bg-muted p-4 text-sm">
                         No restaurant areas are available. Ask your restaurant
@@ -138,13 +141,16 @@ export default function TeamsIndex({
                                         </p>
                                     )}
                                     {!team.isPersonal &&
-                                        !team.dashboard &&
+                                        team.dashboard === 'unavailable' &&
                                         !team.serviceBranches.length && (
                                             <p className="text-sm text-muted-foreground">
                                                 No areas available
                                             </p>
                                         )}
                                 </div>
+                                {team.dashboard === 'requires_login' && (
+                                    <DashboardReentry slug={team.slug} />
+                                )}
                                 <div className="flex flex-wrap gap-2">
                                     {team.serviceBranches.length > 0 && (
                                         <Button
@@ -160,7 +166,7 @@ export default function TeamsIndex({
                                             </a>
                                         </Button>
                                     )}
-                                    {team.dashboard && (
+                                    {team.dashboard === 'available' && (
                                         <Button asChild size="sm">
                                             <a href={dashboard.url(team.slug)}>
                                                 Dashboard

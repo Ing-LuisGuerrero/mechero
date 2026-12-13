@@ -15,7 +15,7 @@ use App\Models\Team;
 use Illuminate\Support\Facades\DB;
 use SensitiveParameter;
 
-/** DashboardSessions holds the restaurant lock across the review and the write. */
+/** DashboardAccess holds the restaurant lock across the review and the write. */
 final readonly class BranchAvailability
 {
     public function __construct(private EffectivePermissions $permissions, private AccountConfirmation $confirmation, private DatabaseClock $clock) {}

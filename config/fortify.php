@@ -102,7 +102,7 @@ return [
     |
     */
 
-    'middleware' => ['web', CoordinateAccountSecurity::class],
+    'middleware' => ['web', 'auth.session', CoordinateAccountSecurity::class],
 
     /*
     |--------------------------------------------------------------------------

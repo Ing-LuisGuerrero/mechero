@@ -1039,15 +1039,9 @@ test('the owner withdraws the whole restaurant and reviews staff changes before 
     // The tab resumes after the write commits, before Inertia receives the new revision.
     await page.route('**/establishment/reactivate', async (route) => {
         const response = await route.fetch();
-        const recheck = page.waitForResponse(
-            (result) =>
-                result.url().endsWith('/dashboard-auth/session') &&
-                result.request().method() === 'GET',
-        );
         await page.evaluate(() =>
             document.dispatchEvent(new Event('visibilitychange')),
         );
-        expect((await recheck).status()).toBe(412);
         await route.fulfill({ response });
     });
     await confirm('Reactivate restaurant');
@@ -1099,6 +1093,7 @@ test('the owner confirms closure, reopens for setup and reviews current Service 
     await expect(
         other.getByRole('button', { name: 'Close branch /centro' }),
     ).toBeVisible();
+    await page.bringToFront();
     await password.fill('password');
     await checkbox.check();
     await submit.click();
@@ -1182,6 +1177,7 @@ test('the owner confirms closure, reopens for setup and reviews current Service 
     await expect(dialog).toContainText('Lina Ortiz');
     await expect(activate).toBeDisabled();
     await checkbox.check();
+    await other.bringToFront();
     await other.goto('/casa-mirto/employees');
     await other.getByRole('button', { name: 'Lina Ortiz, employee #' }).click();
     await other
@@ -1189,6 +1185,7 @@ test('the owner confirms closure, reopens for setup and reviews current Service 
         .click();
     await other.getByRole('button', { name: 'Remove role' }).click();
     await expect(other.getByText('Role removed.')).toBeVisible();
+    await page.bringToFront();
     await activate.click();
     await expect(page.getByRole('alert')).toContainText('Service access');
     await review.click();
@@ -1228,9 +1225,6 @@ test('an owner creates pending branches and an older confirmation cannot replace
     ).toBeVisible();
 
     await page.goto('/parrilla/establishment');
-    await page.getByLabel('Email address').fill('founder@example.test');
-    await page.locator('#password').fill('password');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const branches = page.getByRole('region', { name: 'Branches' });
     await expect(branches).toContainText('Headquarters');
     await branches.getByRole('button', { name: 'Add branch' }).click();

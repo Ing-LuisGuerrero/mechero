@@ -1,15 +1,12 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
-use App\Http\DashboardCookies;
 use App\Models\ServiceTerminal;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Carbon\CarbonImmutable;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -22,9 +19,7 @@ beforeEach(function () {
     $this->owner = User::factory()->create();
     $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa');
     $this->branch = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north']);
-    $this->credential = app(DashboardSessions::class)->authenticateWithPassword($this->owner->email, 'password');
-    $this->withCredentials()->withCookie('__Host-mechero_dashboard', $this->credential)->withSession(['_token' => 'csrf'])
-        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($this->restaurant, $this->credential)]);
+    $this->dashboardAs($this->owner, $this->restaurant)->withHeader('Origin', 'https://localhost');
     $this->url = "https://localhost/{$this->restaurant->slug}/branches/{$this->branch->id}/terminals";
     $this->pairing = app(TerminalPairing::class);
     $this->browser = hash('sha256', 'original');
@@ -147,7 +142,7 @@ it('does not authorize a terminal after :dataset', function (string $change, str
         'cancel' => $this->pairing->cancel($this->browser, $data['code']),
         'expiry' => $this->time = $this->time->addMinutes(5),
         'confirmation expiry' => DB::table('terminal_pairings')->update(['confirmed_until' => $this->time->format('Y-m-d H:i:s.u')]),
-        'sign-out' => app(DashboardSessions::class)->end($this->credential),
+        'sign-out' => $this->post('https://localhost/logout')->assertRedirect(),
         'renaming' => $this->branch->update(['name' => 'South']),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
         'closure' => $this->closeBranch($this->restaurant, $this->branch),
@@ -155,7 +150,7 @@ it('does not authorize a terminal after :dataset', function (string $change, str
     expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow($exception);
 })->with([
     ['cancel', HttpException::class], ['expiry', HttpException::class], ['confirmation expiry', HttpException::class],
-    ['renaming', HttpException::class], ['withdrawal', HttpException::class], ['closure', ModelNotFoundException::class], ['sign-out', AuthorizationException::class],
+    ['renaming', HttpException::class], ['withdrawal', HttpException::class], ['closure', ModelNotFoundException::class], ['sign-out', HttpException::class],
 ]);
 
 it('rotates only on committed renewal, never resurrects revoked access and requires fresh pairing to move', function () {

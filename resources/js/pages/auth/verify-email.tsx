@@ -1,6 +1,7 @@
 import { Form, Head } from '@inertiajs/react';
 import AuthSubmitButton from '@/components/auth-submit-button';
 import TextLink from '@/components/text-link';
+import { accountLoggedOut } from '@/lib/browser-mode';
 import { logout } from '@/routes';
 import { send } from '@/routes/verification';
 
@@ -30,7 +31,9 @@ export default function VerifyEmail({ status }: { status?: string }) {
                 )}
             </Form>
             <div className="text-center text-sm">
-                <TextLink href={logout()}>Sign out</TextLink>
+                <TextLink href={logout()} onSuccess={accountLoggedOut}>
+                    Sign out
+                </TextLink>
             </div>
         </>
     );

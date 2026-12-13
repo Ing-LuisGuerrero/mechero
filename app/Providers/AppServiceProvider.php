@@ -2,11 +2,9 @@
 
 namespace App\Providers;
 
-use App\Http\DashboardCookies;
 use App\Http\PersonalServiceCookies;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\PersonalServiceSessions;
 use App\Tenancy\RestaurantContext;
 use Carbon\CarbonImmutable;
@@ -36,20 +34,18 @@ class AppServiceProvider extends ServiceProvider
     {
         Route::model('current_team', Team::class);
 
-        foreach ([DashboardCookies::class => DashboardSessions::class, PersonalServiceCookies::class => PersonalServiceSessions::class] as $cookies => $sessions) {
-            Auth::viaRequest($cookies::AREA, function (Request $request) use ($cookies, $sessions): ?User {
-                $credential = app($cookies)->credential($request);
-                if ($credential === null) {
-                    return null;
-                }
+        Auth::viaRequest(PersonalServiceCookies::AREA, function (Request $request): ?User {
+            $credential = app(PersonalServiceCookies::class)->credential($request);
+            if ($credential === null) {
+                return null;
+            }
 
-                try {
-                    return app($sessions)->authenticatedUser($credential);
-                } catch (AuthorizationException) {
-                    return null;
-                }
-            });
-        }
+            try {
+                return app(PersonalServiceSessions::class)->authenticatedUser($credential);
+            } catch (AuthorizationException) {
+                return null;
+            }
+        });
 
         $this->configureDefaults();
     }

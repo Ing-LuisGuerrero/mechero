@@ -2,25 +2,32 @@
 
 namespace Tests;
 
-use App\Http\DashboardCookies;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\DashboardSessions;
+use App\Services\DashboardAccess;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Fortify\Features;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function freshAccountAs(User $user): static
+    {
+        session()->regenerate(true);
+        session()->forget('password_hash_web');
+        session()->put('dashboard_entry_versions', $user->teamMemberships()->pluck('dashboard_entry_version', 'id')->all());
+
+        return $this->actingAs($user)->withCredentials()->withCookie(config('session.cookie'), session()->getId());
+    }
+
     protected function dashboardAs(User $user, Team $restaurant): static
     {
-        config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
-        $credential = app(DashboardSessions::class)->authenticateWithPassword($user->email, 'password');
+        config(['auth.allow_insecure_dashboard' => true]);
 
-        return $this->withCookie('mechero_dashboard_local', $credential)
+        return $this->freshAccountAs($user)
             ->withSession(['_token' => 'test-csrf'])
             ->withHeaders(['Origin' => url('/'), 'X-CSRF-TOKEN' => 'test-csrf',
-                'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($restaurant->fresh(), $credential)]);
+                'X-Dashboard-Context' => app(DashboardAccess::class)->restaurantBinding($restaurant->fresh())]);
     }
 
     protected function withdrawRestaurant(Team $restaurant): void

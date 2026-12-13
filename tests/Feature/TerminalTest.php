@@ -6,11 +6,9 @@ use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
-use App\Http\DashboardCookies;
 use App\Models\RoleSnapshot;
 use App\Models\ServiceTerminal;
 use App\Models\User;
-use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\RoleAdministration;
 use App\Services\TerminalEmployees;
@@ -149,8 +147,8 @@ it('lists only the authorized branch and distinguishes duplicate names without r
     $other = ($this->terminal)($this->north);
     ($this->terminal)($this->south);
     ($this->grant)(AccessPermission::ViewTerminals);
-    config(['auth.guards.dashboard.allow_insecure_cookies' => true]);
-    $this->actingAs($this->owner)->getJson($this->url)->assertUnauthorized();
+    config(['auth.allow_insecure_dashboard' => true]);
+    $this->getJson($this->url)->assertUnauthorized();
     $devices = $this->dashboardAs($this->employee, $this->restaurant)->getJson($this->url)->assertOk()
         ->assertHeader('Cache-Control', 'no-store, private')->assertJsonCount(2, 'terminals')->json('terminals');
     expect(array_column($devices, 'id'))->toBe([$this->device->id, $other->id])
@@ -167,9 +165,7 @@ it('lists only the authorized branch and distinguishes duplicate names without r
 
 it('allows pairing without list permission and rechecks the administrator’s branch authority at completion', function () {
     $role = ($this->grant)(AccessPermission::AuthorizeTerminals);
-    $credential = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
-    $this->withCookie('__Host-mechero_dashboard', $credential)->withSession(['_token' => 'csrf'])
-        ->withHeaders(['Origin' => secure_url('/'), 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => app(DashboardCookies::class)->restaurantBinding($this->restaurant, $credential)]);
+    $this->dashboardAs($this->employee, $this->restaurant)->withHeader('Origin', secure_url('/'));
     $pairing = app(TerminalPairing::class);
     $browser = hash('sha256', 'terminal');
     $stage = $pairing->start($browser);

@@ -9,21 +9,14 @@ export function AppSidebarHeader({
 }: {
     breadcrumbs?: BreadcrumbItemType[];
 }) {
-    const { dashboardSession, dashboard, currentTeam } = usePage().props;
+    const { dashboard } = usePage().props;
     return (
         <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:px-6">
             <div className="flex items-center gap-2">
                 <SidebarTrigger className="-ml-2 size-11" />
                 <Breadcrumbs breadcrumbs={breadcrumbs} />
             </div>
-            {dashboardSession && dashboard && currentTeam && (
-                <AreaSignOut
-                    area="dashboard"
-                    session={dashboardSession}
-                    revision={dashboard.revision}
-                    restaurant={currentTeam.id}
-                />
-            )}
+            {dashboard && <AreaSignOut area="dashboard" />}
         </header>
     );
 }

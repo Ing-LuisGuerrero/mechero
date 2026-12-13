@@ -31,7 +31,7 @@ class RoleCreationController extends Controller
             'name' => ['sometimes', 'required', 'string'],
         ]);
         try {
-            $review = $this->roles->reviewCreation($current_team, $request->user('dashboard'),
+            $review = $this->roles->reviewCreation($current_team, $request->user(),
                 RoleTemplate::from($data['template']), PermissionScope::from($data['scope']), $data['branches'], $data['name'] ?? null);
         } catch (DomainException|InvalidArgumentException $error) {
             return response()->json(['message' => $error->getMessage()], 422);
@@ -73,7 +73,7 @@ class RoleCreationController extends Controller
         }
         try {
             $definition = new RoleDefinition($current_team->id, $data['name'], $template, $scope, $data['branches']);
-            $role = $this->roles->create($current_team, $request->user('dashboard'), $definition, $data['revision'], $data['attempt']);
+            $role = $this->roles->create($current_team, $request->user(), $definition, $data['revision'], $data['attempt']);
         } catch (DomainException|InvalidArgumentException $error) {
             return response()->json(['message' => $error->getMessage()], 422);
         }

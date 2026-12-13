@@ -7,8 +7,8 @@ use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\DashboardAccess;
 use App\Services\DashboardManagement;
-use App\Services\DashboardSessions;
 use App\Services\EffectivePermissions;
 use App\Services\RoleAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -17,11 +17,10 @@ use Illuminate\Support\Str;
 beforeEach(function () {
     $this->owner = User::factory()->create();
     $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Restaurant');
-    $this->sessions = app(DashboardSessions::class);
-    $this->credential = $this->sessions->authenticateWithPassword($this->owner->email, 'password');
+    $this->freshAccountAs($this->owner);
     $this->north = $this->restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => false]);
     $this->south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
-    $this->manage = fn (Closure $check, bool $write = true) => $this->sessions->withAccess($this->restaurant, $this->credential, $write,
+    $this->manage = fn (Closure $check, bool $write = true) => app(DashboardAccess::class)->withAccess($this->restaurant, auth()->user(), $write,
         fn (User $actor, Team $restaurant, DashboardManagement $management) => $check($management));
 });
 
@@ -60,7 +59,7 @@ it('grants no management actions through all three templates and full delegation
     }
     $roles->setDelegationList($this->restaurant, $this->owner, $employee, $ids,
         $roles->delegationList($this->restaurant, $this->owner, $employee)['revision']);
-    $this->credential = $this->sessions->authenticateWithPassword($employee->email, 'password');
+    $this->freshAccountAs($employee);
     ($this->manage)(function (DashboardManagement $access) {
         foreach (Action::cases() as $action) {
             expect($access->allows($action))->toBeFalse()->and($access->allows($action, $this->south))->toBeFalse();

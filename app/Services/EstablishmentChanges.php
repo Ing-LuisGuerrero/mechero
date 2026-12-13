@@ -14,7 +14,7 @@ use App\Models\Team;
 use App\Models\WorkArea;
 use Illuminate\Support\Facades\DB;
 
-/** DashboardSessions holds the restaurant write lock across the change and its notices. */
+/** DashboardAccess holds the restaurant write lock across the change and its notices. */
 final readonly class EstablishmentChanges
 {
     public function __construct(private DatabaseClock $clock) {}

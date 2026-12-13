@@ -16,7 +16,7 @@ class EmployeeAccessController extends Controller
 
     public function employees(Request $request, Team $current_team, EffectivePermissions $permissions): Response
     {
-        $actor = $request->user('dashboard');
+        $actor = $request->user();
         $employees = $this->directory->employees($current_team, $actor);
         $administrators = [];
         $targets = [];
@@ -49,7 +49,7 @@ class EmployeeAccessController extends Controller
 
     public function roles(Request $request, Team $current_team): Response
     {
-        $actor = $request->user('dashboard');
+        $actor = $request->user();
         $closed = $current_team->closedBranchIds();
         $choices = null;
         if ($current_team->owner_id === $actor->id && $current_team->withdrawn_at === null) {

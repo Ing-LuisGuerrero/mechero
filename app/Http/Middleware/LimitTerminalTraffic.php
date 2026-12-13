@@ -2,7 +2,6 @@
 
 namespace App\Http\Middleware;
 
-use App\Http\DashboardCookies;
 use App\Http\TerminalCookies;
 use App\Services\DatabaseClock;
 use Closure;
@@ -13,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 /** Run before the Dashboard transaction: a rejected review still consumes request capacity. */
 final class LimitTerminalTraffic
 {
-    public function __construct(private TerminalCookies $cookies, private DashboardCookies $dashboard, private DatabaseClock $clock) {}
+    public function __construct(private TerminalCookies $cookies, private DatabaseClock $clock) {}
 
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
@@ -37,7 +36,7 @@ final class LimitTerminalTraffic
         }
 
         $browser = $request->attributes->get('terminalBrowser');
-        $profile = $request->routeIs('terminals.*') ? $this->dashboard->credential($request) : $browser;
+        $profile = $request->routeIs('terminals.*') ? ($request->user() ? $request->session()->getId() : null) : $browser;
         $device = $browser ? $this->cookies->current($request) : null;
         $now = $this->clock->now()->getTimestamp();
         // A shared network is never an employee identity. Paired devices skip the source gate.

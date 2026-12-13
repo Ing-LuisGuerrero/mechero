@@ -3,14 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AreaCookiePurpose;
-use App\Enums\DashboardDestination;
 use App\Exceptions\AreaLoginUnavailable;
-use App\Http\DashboardCookies;
-use App\Http\PersonalAreaCookies;
 use App\Http\PersonalServiceCookies;
 use App\Http\Requests\AreaPasskeyLoginRequest;
-use App\Services\DashboardSessions;
-use App\Services\PersonalAreaSessions;
 use App\Services\PersonalServiceSessions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
@@ -23,16 +18,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AreaLoginController extends Controller
 {
-    private PersonalAreaSessions $sessions;
-
-    private PersonalAreaCookies $cookies;
-
-    public function __construct(Request $request)
-    {
-        [$this->sessions, $this->cookies] = $request->routeIs('service-login.*', 'service-sign-in')
-            ? [app(PersonalServiceSessions::class), app(PersonalServiceCookies::class)]
-            : [app(DashboardSessions::class), app(DashboardCookies::class)];
-    }
+    public function __construct(private PersonalServiceSessions $sessions, private PersonalServiceCookies $cookies) {}
 
     public function show(Request $request): InertiaResponse
     {
@@ -41,13 +27,6 @@ class AreaLoginController extends Controller
         $restaurant = $request->query('restaurant');
         $branch = $request->query('branch');
         $targeted = is_string($restaurant) && preg_match('/\A[\pL\pN_-]+\z/u', $restaurant);
-        if ($request->routeIs('dashboard-sign-in')) {
-            $section = $request->query('section', DashboardDestination::Home->value);
-            $page = is_string($section) ? DashboardDestination::tryFrom($section) : null;
-
-            return Inertia::render('auth/dashboard-login', ['destination' => $targeted && $page
-                ? route($page->value, ['current_team' => $restaurant], false) : route('restaurants', absolute: false)]);
-        }
 
         $destination = match (true) {
             ! $targeted => route('service.index', absolute: false),
@@ -67,13 +46,8 @@ class AreaLoginController extends Controller
     public function session(Request $request): JsonResponse
     {
         $credential = $this->credential($request);
-        if ($this->sessions instanceof PersonalServiceSessions) {
-            $revision = $this->sessions->destinationRevision($this->sessions->destinations($credential));
-            abort_unless(hash_equals($revision, (string) $request->header('X-Service-Destinations')), 412);
-        } elseif ($this->sessions instanceof DashboardSessions) {
-            $revision = $this->sessions->currentRevision($credential, $request->header('X-Dashboard-Restaurant'));
-            abort_unless($revision !== null && hash_equals($revision, (string) $request->header('X-Dashboard-Revision')), 412);
-        }
+        $revision = $this->sessions->destinationRevision($this->sessions->destinations($credential));
+        abort_unless(hash_equals($revision, (string) $request->header('X-Service-Destinations')), 412);
 
         return response()->json(['remaining_ms' => $request->isMethod('POST')
             ? $this->sessions->recordActivity($credential) : $this->sessions->remainingMilliseconds($credential)]);
@@ -91,8 +65,7 @@ class AreaLoginController extends Controller
         $credential = $this->cookies->credential($request);
         abort_if($credential === null, 401);
         // Never renew or clear a replacement cookie on behalf of an older tab.
-        $header = $this->cookies instanceof PersonalServiceCookies ? 'X-Service-Session' : 'X-Dashboard-Session';
-        abort_unless(hash_equals($this->cookies->sessionBinding($credential), (string) $request->header($header)), 409);
+        abort_unless(hash_equals($this->cookies->sessionBinding($credential), (string) $request->header('X-Service-Session')), 409);
 
         return $credential;
     }

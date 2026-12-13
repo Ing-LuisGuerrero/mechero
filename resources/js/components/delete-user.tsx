@@ -16,6 +16,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { accountLoggedOut } from '@/lib/browser-mode';
 
 export type DeletionReview =
     | { blocked: string }
@@ -118,6 +119,9 @@ export default function DeleteUser({ review }: { review: DeletionReview }) {
                             }}
                             resetOnError
                             resetOnSuccess
+                            onSuccess={({ flash }) => {
+                                if (flash.accountDeleted) accountLoggedOut();
+                            }}
                             className="space-y-6"
                         >
                             {({ resetAndClearErrors, processing, errors }) => (

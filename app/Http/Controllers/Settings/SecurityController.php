@@ -9,6 +9,7 @@ use App\Http\Requests\Settings\TwoFactorAuthenticationRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -60,7 +61,7 @@ class SecurityController extends Controller
     public function update(PasswordUpdateRequest $request, ChangeAccountPassword $changePassword): RedirectResponse
     {
         try {
-            $changePassword->handle(
+            $current = $changePassword->handle(
                 $request->user(), $request->validated('current_password'), $request->validated('password'),
                 $request->validated('code'), $request->validated('recovery_code'),
             );
@@ -69,6 +70,10 @@ class SecurityController extends Controller
         } catch (AuthorizationException) {
             throw ValidationException::withMessages(['code' => __('Enter a valid authenticator or unused recovery code.')]);
         }
+
+        // The password change verified this browser's password and configured second factor.
+        Auth::guard('web')->setUser($current);
+        $request->session()->regenerate(true);
 
         return back();
     }

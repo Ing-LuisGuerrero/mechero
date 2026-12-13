@@ -25,7 +25,7 @@ class RoleAssignmentController extends Controller
         if ($employment->status !== EmploymentStatus::Active) {
             return to_route('employees', $current_team);
         }
-        $actor = $request->user('dashboard');
+        $actor = $request->user();
         $employee = $employment->user;
         $choices = $this->roles->assignmentChoices($current_team, $actor, $employee);
         $assigned = $this->permissions->roles($current_team, $employee)->keyBy('id');
@@ -65,9 +65,9 @@ class RoleAssignmentController extends Controller
         $assign = $request->routeIs('assignments.assign');
         try {
             if ($assign) {
-                $this->roles->assign($current_team, $request->user('dashboard'), $employment->user, $snapshot);
+                $this->roles->assign($current_team, $request->user(), $employment->user, $snapshot);
             } else {
-                $this->roles->remove($current_team, $request->user('dashboard'), $employment->user, $snapshot);
+                $this->roles->remove($current_team, $request->user(), $employment->user, $snapshot);
             }
         } catch (DomainException $error) {
             return $redirect->withErrors(['assignment' => $error->getMessage()]);

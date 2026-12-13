@@ -16,12 +16,15 @@ test('switching to a terminal clears personal tabs, history and incomplete sign-
     baseURL,
 }) => {
     const second = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
-    await signIn(second, '/dashboard-login', 'directory@example.test');
+    await signIn(second, '/login?dashboard=1', 'directory@example.test');
     const account = await context.newPage();
     const dashboard = await context.newPage();
     const service = await context.newPage();
-    await signIn(account, '/login', 'leaving@example.test');
-    await signIn(dashboard, '/dashboard-login', 'directory@example.test');
+    await signIn(account, '/login', 'directory@example.test');
+    await dashboard.goto('/dashboard');
+    await expect(
+        dashboard.getByRole('link', { name: 'Casa Norte' }),
+    ).toBeVisible();
     await signIn(service, '/service-login', 'service@example.test');
     await page.goto('/service-login');
     await page.getByRole('link', { name: 'Set up a shared terminal' }).click();
@@ -29,10 +32,10 @@ test('switching to a terminal clears personal tabs, history and incomplete sign-
     await expect(page).toHaveURL(/\/service-login$/);
     for (const tab of [account, dashboard, service]) {
         await tab.reload();
-        await expect(tab).not.toHaveURL(/login$/);
+        await expect(tab).not.toHaveURL(/login(?:\?dashboard=1)?$/);
     }
     const pending = await context.newPage();
-    await signIn(pending, '/dashboard-login', 'stale@example.test');
+    await signIn(pending, '/service-login', 'stale@example.test');
     await expect(pending.getByLabel('Authenticator code')).toBeVisible();
     await page.goto('/terminal');
     await page.getByRole('button', { name: 'Switch to terminal mode' }).click();
@@ -63,7 +66,7 @@ test('switching to a terminal clears personal tabs, history and incomplete sign-
     ).toBeVisible();
     for (const path of ['/settings/profile', '/dashboard', '/service']) {
         await page.goto(path);
-        await expect(page).toHaveURL(/login$/);
+        await expect(page).toHaveURL(/login(?:\?dashboard=1)?$/);
     }
     await second.reload();
     await expect(
@@ -84,6 +87,11 @@ async function approve(
         target.getByRole('img', { name: 'Pairing request QR code' }),
     ).toHaveJSProperty('complete', true);
     if (scan) {
+        const login = admin.waitForRequest(
+            (request) =>
+                request.method() === 'POST' &&
+                request.url().endsWith('/login?dashboard=1'),
+        );
         await signIn(
             admin,
             `/dashboard#pair=${code}`,
@@ -91,6 +99,7 @@ async function approve(
                 ? 'service@example.test'
                 : 'terminal@example.test',
         );
+        expect((await login).postData()).not.toContain(code);
         await admin.getByRole('link', { name: restaurant }).click();
     } else await admin.goto('/casa-verde/terminals');
     await admin.getByRole('button', { name: 'Centro' }).click();

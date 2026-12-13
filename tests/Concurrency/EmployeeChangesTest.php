@@ -10,7 +10,7 @@ use App\Models\Membership;
 use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\DashboardSessions;
+use App\Services\DashboardAccess;
 use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
@@ -165,10 +165,8 @@ it('rejects a competing renewal after :dataset commits first', function (string 
         'generation' => 'original', 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
     $pairing = app(TerminalPairing::class);
     $stage = $pairing->start($browser);
-    $sessions = app(DashboardSessions::class);
-    $credential = $sessions->authenticateWithPassword($this->owner->email, 'password');
-    $revision = $sessions->withAccess($this->team, $credential, true, function ($actor, $restaurant, $management, $session) use ($browser, $pairing, $stage, $branch) {
-        $review = fn ($confirmation) => $pairing->review($restaurant, $actor, $session->id, $branch->id, $stage['code'], 'Desk', $confirmation);
+    $revision = app(DashboardAccess::class)->withAccess($this->team, $this->owner, true, function ($actor, $restaurant) use ($browser, $pairing, $stage, $branch) {
+        $review = fn ($confirmation) => $pairing->review($restaurant, $actor, $branch->id, $stage['code'], 'Desk', $confirmation);
         $revision = $review([])['revision'];
         $review(['identifier' => $pairing->pending($browser)['identifier'], 'password' => 'password', 'revision' => $revision]);
 
@@ -193,7 +191,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
     $this->team->members()->attach($coworker);
     $this->roles->assign($this->team, $this->owner, $coworker, $this->admin);
     $other = app(CreateTeam::class)->handle($coworker, 'Casa Sur');
-    $session = app(DashboardSessions::class)->authenticateWithPassword($coworker->email, 'password');
+    $this->freshAccountAs($coworker);
     $delegate = function (array $ids) use ($coworker) {
         $revision = $this->roles->delegationList($this->team, $this->owner, $coworker)['revision'];
         $this->roles->setDelegationList($this->team, $this->owner, $coworker, $ids, $revision);
@@ -221,7 +219,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
         ->and(DB::table('employee_invitation_notices')->where('event', 'accepted')->count())->toBe($accepted ? 1 : 0);
     $this->assertDatabaseCount('role_assignments', $accepted ? 2 : 1);
     $this->assertDatabaseCount('role_delegations', $change === 'restoration' ? 1 : 0);
-    expect(app(DashboardSessions::class)->withAccess($other, $session, false, fn (User $user) => $user->id))->toBe($coworker->id);
+    expect(app(DashboardAccess::class)->withAccess($other, $coworker, false, fn (User $user) => $user->id))->toBe($coworker->id);
 })->with([
     'loss and restoration of delegation' => ['restoration', 'cancelled'],
     'restaurant withdrawal' => ['withdrawal', 'cancelled'],

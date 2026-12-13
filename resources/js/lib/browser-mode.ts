@@ -1,12 +1,42 @@
 import { router } from '@inertiajs/react';
+import { useEffect } from 'react';
+import { login } from '@/routes';
 
 // A change signal only. The encrypted HttpOnly cookie selects the server context.
 const signal = 'mechero-browser-mode';
 
 function replacePage(path: string) {
+    // Forced sign-out must bypass unsaved-edit prompts before hiding the page.
+    document.body.inert = true;
     document.documentElement.style.visibility = 'hidden';
     router.clearHistory();
     window.location.replace(path);
+}
+
+const accountChannel =
+    typeof window !== 'undefined' && 'BroadcastChannel' in window
+        ? new BroadcastChannel('mechero-dashboard')
+        : null;
+
+export function accountLoggedOut() {
+    router.flushAll();
+    router.clearHistory();
+    accountChannel?.postMessage('logout');
+}
+
+export function useAccountLogout(dashboard = false) {
+    useEffect(() => {
+        function receive(event: MessageEvent) {
+            if (event.data === 'logout')
+                replacePage(
+                    dashboard
+                        ? login.url({ query: { dashboard: 1 } })
+                        : login.url(),
+                );
+        }
+        accountChannel?.addEventListener('message', receive);
+        return () => accountChannel?.removeEventListener('message', receive);
+    }, [dashboard]);
 }
 
 export function watchBrowserMode() {
@@ -35,28 +65,23 @@ export function watchBrowserMode() {
 }
 
 export async function switchBrowserMode(enter: boolean) {
-    // Wait for both area login queues, including outstanding Set-Cookie responses.
-    await navigator.locks.request('mechero-dashboard-login', () =>
-        navigator.locks.request('mechero-service-login', async () => {
-            // Refuse before submission if we cannot invalidate the other tabs.
-            const change = `${enter ? 'terminal' : 'personal'}:${crypto.randomUUID()}`;
-            localStorage.setItem(`${signal}-check`, change);
-            try {
-                const response = await terminalRequest(
-                    enter ? 'enter' : 'leave',
-                    {
-                        confirmed: true,
-                    },
-                );
-                if (!response.ok) throw new Error();
-            } finally {
-                // A lost response may already have ended the personal sessions.
-                localStorage.setItem(signal, change);
-                router.clearHistory();
-            }
-            replacePage(enter ? '/terminal' : '/');
-        }),
-    );
+    // Wait for any outstanding Service login response before switching modes.
+    await navigator.locks.request('mechero-service-login', async () => {
+        // Refuse before submission if we cannot invalidate the other tabs.
+        const change = `${enter ? 'terminal' : 'personal'}:${crypto.randomUUID()}`;
+        localStorage.setItem(`${signal}-check`, change);
+        try {
+            const response = await terminalRequest(enter ? 'enter' : 'leave', {
+                confirmed: true,
+            });
+            if (!response.ok) throw new Error();
+        } finally {
+            // A lost response may already have ended the personal sessions.
+            localStorage.setItem(signal, change);
+            router.clearHistory();
+        }
+        replacePage(enter ? '/terminal' : '/');
+    });
 }
 
 export function terminalRequest(path: string, data?: object) {

@@ -1,9 +1,10 @@
-import { router } from '@inertiajs/react';
+import { Form } from '@inertiajs/react';
 import { LogOut } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { dashboardSignIn, serviceSignIn } from '@/routes';
+import { accountLoggedOut, useAccountLogout } from '@/lib/browser-mode';
+import { logout, serviceSignIn } from '@/routes';
 
 function conceal(hidden: boolean) {
     // Include dialogs rendered outside the React root and block keyboard input.
@@ -11,28 +12,61 @@ function conceal(hidden: boolean) {
     document.body.style.opacity = hidden ? '0' : '';
 }
 
-type Props = { session: string; revision: string } & (
-    | { area: 'dashboard'; restaurant?: number }
-    | { area: 'service'; restaurant?: never }
-);
+type Props =
+    | { area: 'dashboard' }
+    | { area: 'service'; session: string; revision: string };
 
-export default function AreaSignOut({
+export default function AreaSignOut(props: Props) {
+    return props.area === 'service' ? (
+        <ServiceSignOut {...props} />
+    ) : (
+        <DashboardSignOut />
+    );
+}
+
+function DashboardSignOut() {
+    useAccountLogout(true);
+    const compact = useIsMobile();
+    return (
+        <Form
+            {...logout.form()}
+            onSuccess={accountLoggedOut}
+            className="ml-auto text-right"
+        >
+            {({ processing }) => (
+                <Button
+                    type="submit"
+                    variant={compact ? 'ghost' : 'outline'}
+                    className={
+                        compact
+                            ? 'h-11 gap-1.5 text-[13px] has-[>svg]:px-2'
+                            : undefined
+                    }
+                    disabled={processing}
+                >
+                    <LogOut />
+                    {processing ? 'Logging out…' : 'Log out'}
+                </Button>
+            )}
+        </Form>
+    );
+}
+
+function ServiceSignOut({
     session,
-    area,
     revision,
-    restaurant,
-}: Props) {
-    const label = area === 'service' ? 'Service' : 'Dashboard';
+}: {
+    session: string;
+    revision: string;
+}) {
     function leave() {
         conceal(true);
-        window.location.replace(
-            area === 'service' ? serviceSignIn.url() : dashboardSignIn.url(),
-        );
+        window.location.replace(serviceSignIn.url());
     }
 
     function send(method: 'GET' | 'POST' | 'DELETE') {
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
-        return fetch(`/${area}-auth/session`, {
+        return fetch('/service-auth/session', {
             method,
             cache: 'no-store',
             redirect: 'error',
@@ -40,13 +74,8 @@ export default function AreaSignOut({
             headers: {
                 Accept: 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
-                [`X-${label}-Session`]: session,
-                [area === 'service'
-                    ? 'X-Service-Destinations'
-                    : 'X-Dashboard-Revision']: revision,
-                ...(restaurant
-                    ? { 'X-Dashboard-Restaurant': String(restaurant) }
-                    : {}),
+                'X-Service-Session': session,
+                'X-Service-Destinations': revision,
                 'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
             },
         });
@@ -54,17 +83,14 @@ export default function AreaSignOut({
 
     const [pending, setPending] = useState(false);
     const [failed, setFailed] = useState(false);
-    const compact = useIsMobile() && area === 'dashboard';
-    const action = pending ? 'Signing out…' : `Sign out of ${label}`;
+    const action = pending ? 'Signing out…' : 'Sign out of Service';
 
     useLayoutEffect(() => {
         let generation = 0;
         let expiry: number;
         let deadline = 0;
         let lastActivity = -Infinity;
-        let saving = false;
-        let recheckAfterSave = false;
-        const channel = new BroadcastChannel(`mechero-${area}`);
+        const channel = new BroadcastChannel('mechero-service');
 
         async function check(activity = false) {
             const current = ++generation;
@@ -74,12 +100,6 @@ export default function AreaSignOut({
                 if (current !== generation || document.hidden) return;
                 if (response.status === 412) {
                     hide();
-                    // The save itself may have changed the revision. Keep the old
-                    // page hidden without discarding the incoming confirmation.
-                    if (saving) {
-                        recheckAfterSave = true;
-                        return;
-                    }
                     // Reopen only the current GET, never replay a form.
                     window.location.reload();
                     return;
@@ -144,18 +164,6 @@ export default function AreaSignOut({
         const restore = (event: PageTransitionEvent) => {
             if (event.persisted) resume();
         };
-        const stopStart = router.on('start', ({ detail: { visit } }) => {
-            if (!visit.async)
-                saving = area === 'dashboard' && visit.method !== 'get';
-        });
-        const stopFinish = router.on('finish', ({ detail: { visit } }) => {
-            if (visit.async || !saving) return;
-            saving = false;
-            if (recheckAfterSave) {
-                recheckAfterSave = false;
-                resume();
-            }
-        });
         window.addEventListener('pagehide', hide);
         window.addEventListener('pageshow', restore);
         window.addEventListener('popstate', resume, true);
@@ -167,8 +175,6 @@ export default function AreaSignOut({
             generation++;
             clearTimeout(expiry);
             channel.close();
-            stopStart();
-            stopFinish();
             window.removeEventListener('pagehide', hide);
             window.removeEventListener('pageshow', restore);
             window.removeEventListener('popstate', resume, true);
@@ -177,21 +183,21 @@ export default function AreaSignOut({
                 window.removeEventListener(name, activity, true);
             conceal(false);
         };
-    }, [session, area, revision, restaurant]);
+    }, [session, revision]);
 
     async function signOut() {
         setPending(true);
         setFailed(false);
+        async function endSession() {
+            const response = await send('DELETE');
+            if (![204, 401, 409].includes(response.status)) throw new Error();
+            const channel = new BroadcastChannel('mechero-service');
+            channel.postMessage(session);
+            channel.close();
+            leave();
+        }
         try {
-            await navigator.locks.request(`mechero-${area}-login`, async () => {
-                const response = await send('DELETE');
-                if (![204, 401, 409].includes(response.status))
-                    throw new Error();
-                const channel = new BroadcastChannel(`mechero-${area}`);
-                channel.postMessage(session);
-                channel.close();
-                leave();
-            });
+            await navigator.locks.request('mechero-service-login', endSession);
         } catch {
             setFailed(true);
             setPending(false);
@@ -202,18 +208,13 @@ export default function AreaSignOut({
         <div className="ml-auto text-right" data-area-sign-out>
             <Button
                 type="button"
-                variant={compact ? 'ghost' : 'outline'}
-                className={
-                    compact
-                        ? 'h-11 gap-1.5 text-[13px] has-[>svg]:px-2'
-                        : undefined
-                }
+                variant="outline"
                 aria-label={action}
                 disabled={pending}
                 onClick={signOut}
             >
                 <LogOut />
-                {compact && !pending ? 'Sign out' : action}
+                {action}
             </Button>
             {failed && (
                 <p role="alert" className="text-sm text-destructive">

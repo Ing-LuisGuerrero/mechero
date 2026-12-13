@@ -164,9 +164,11 @@ it('shows the owner current assignments and delegation lists without giving admi
 it('lets an employee leave during withdrawal without restoring their membership on return', function () {
     $this->withdrawRestaurant($this->restaurant);
     $url = route('teams.leave', $this->restaurant);
-    $review = $this->actingAs($this->employee)->get($url)->assertOk()->inertiaProps('employee');
-    $this->withCookie(config('session.cookie'), session()->getId())->delete($url, $review + ['confirmed' => true, 'password' => 'password'])
+    $review = $this->freshAccountAs($this->employee)->get($url)->assertOk()->inertiaProps('employee');
+    $this->delete($url, $review + ['confirmed' => true, 'password' => 'password'])
         ->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
+    $this->get($this->index)->assertForbidden();
+    $this->dashboardAs($this->owner, $this->restaurant);
     expect(array_column(($this->review)()['employees'], 'name'))->toBe(['Rosa']);
     ($this->reactivateRestaurant)();
     expect($this->member->fresh()->status)->toBe(EmploymentStatus::Terminated);
