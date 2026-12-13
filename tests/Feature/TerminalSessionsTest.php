@@ -152,10 +152,49 @@ it('caps visible activity at twelve hours from verification even when the idle d
     expect(($this->screen)('first', $screen)['actor'])->toBeNull();
 });
 
+it('ends employee sessions at every branch of the withdrawn restaurant and nowhere else', function () {
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $other = app(CreateTeam::class)->handle($this->user, 'Other');
+    $elsewhere = $other->branches()->sole();
+    $elsewhere->update(['is_active' => true]);
+    $this->pins->replace($other->memberships()->sole(), '829305');
+    foreach (['south' => $south, 'other' => $elsewhere] as $key => $branch) {
+        ServiceTerminal::forceCreate(['branch_id' => $branch->id, 'name' => $key, 'authorized_at' => $this->time, 'credential_hash' => hash('sha256', $key)]);
+    }
+    $selection = $this->sessions->screen($other, 'other')['names'][0]['selection'];
+    expect($this->sessions->unlock($other, 'other', $selection, '829305'))->toBeTrue();
+    $unaffected = DB::table('terminal_employee_sessions')->sole();
+    expect(($this->unlock)())->toBeTrue()->and(($this->unlock)('south', 'Sonia', '731905'))->toBeTrue();
+    $devices = DB::table('service_terminals')->orderBy('id')->get();
+    DB::table('service_pin_retries')->insert(['membership_id' => $this->member->id, 'failures' => 5, 'paused_until' => $this->time->addMinutes(5)]);
+    $pause = DB::table('service_pin_retries')->sole();
+
+    $this->team->update(['withdrawn_at' => $this->time]);
+
+    expect(DB::table('terminal_employee_sessions')->sole())->toEqual($unaffected)
+        ->and(fn () => ($this->screen)('first'))->toThrow(HttpException::class)
+        ->and(fn () => ($this->screen)('south'))->toThrow(HttpException::class)
+        ->and($this->sessions->screen($other, 'other')['actor']['name'])->toBe('Luis')
+        ->and(DB::table('service_terminals')->orderBy('id')->get())->toEqual($devices)
+        ->and(DB::table('service_pin_retries')->sole())->toEqual($pause);
+});
+
+it('rejects a previous employee selection even when the terminal missed the entire restaurant withdrawal', function () {
+    $selection = array_column(($this->screen)()['names'], 'selection', 'name')['Luis'];
+    $restaurant = DB::table('teams')->where('id', $this->team->id);
+    $restaurant->update(['withdrawn_at' => $this->time]);
+    $restaurant->update(['withdrawn_at' => null]);
+
+    expect($this->sessions->unlock($this->team, 'first', $selection, '047293'))->toBeFalse();
+    $this->assertDatabaseEmpty('service_pin_retries');
+    expect(($this->unlock)())->toBeTrue();
+});
+
 it('requires fresh entry even if access returns before the next request after :dataset', function (string $event) {
     expect(($this->unlock)())->toBeTrue();
     match ($event) {
         'a branch suspension' => [DB::table('branches')->update(['is_active' => false]), DB::table('branches')->update(['is_active' => true])],
+        'restaurant withdrawal' => [$this->team->update(['withdrawn_at' => $this->time]), $this->team->update(['withdrawn_at' => null])],
         'employment deactivation' => [$this->member->update(['status' => EmploymentStatus::Inactive]), $this->member->update(['status' => EmploymentStatus::Active])],
         'Service removal' => [$this->roles->remove($this->team, $this->owner, $this->user, $this->role), ($this->assign)()],
         'PIN replacement' => $this->pins->replace($this->member, '834092'),
@@ -163,4 +202,4 @@ it('requires fresh entry even if access returns before the next request after :d
         'missing PIN state' => DB::table('service_pins')->where('membership_id', $this->member->id)->delete(),
     };
     expect(($this->screen)()['actor'])->toBeNull()->and(($this->unlock)('first', 'Sonia', '731905'))->toBeTrue();
-})->with(['a branch suspension', 'employment deactivation', 'Service removal', 'PIN replacement', 'a password change', 'missing PIN state']);
+})->with(['a branch suspension', 'restaurant withdrawal', 'employment deactivation', 'Service removal', 'PIN replacement', 'a password change', 'missing PIN state']);

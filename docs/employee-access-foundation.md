@@ -94,6 +94,8 @@ No new grant can name the closed branch. Existing assignments keep their full sc
 
 Before separate activation, the owner must review everyone who would have Service access. Dashboard uses the terminal picker’s grant rules: active owner and active employees with named or all-branch Service grants, each listed once. Confirmation rechecks the list and readiness together under the restaurant lock. A changed list requires another review. Activation restores the published menu at its original address without reviving ended sessions, expired credentials or removed grants.
 
+When a restaurant’s `withdrawn_at` changes from empty to set, the database ends terminal employee sessions and advances the terminal version for every branch of that restaurant in the same write. A terminal that missed the change cannot reuse a previous employee selection. Device authorizations, PINs, retry pauses and sessions at other restaurants stay intact. Dashboard does not yet offer a restaurant withdrawal or return workflow.
+
 ## Personal Service and Dashboard share code, not credentials
 
 `PersonalAreaSessions` verifies password or signed passkey proof, configured MFA, the five-minute pending deadline and the 30-minute idle and 12-hour absolute deadlines. Each area uses separate challenge, pending and session tables. Laravel resolves `personal_service` only from its own encrypted host-only cookie. Personal Service supports sign-in and branch selection in the browser.
