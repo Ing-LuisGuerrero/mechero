@@ -63,7 +63,7 @@ class Team extends Model
 
         static::updated(function (Team $team) {
             if ($team->wasChanged('name')) {
-                $team->branches()->whereNull('permanently_closed_at')->where('uses_restaurant_name', true)->update(['name' => $team->name]);
+                $team->branches()->whereNull('closed_at')->where('uses_restaurant_name', true)->update(['name' => $team->name]);
             }
             if ($team->wasChanged('withdrawn_at') && $team->withdrawn_at !== null) {
                 EmployeeInvitation::cancelPending($team->id);
@@ -176,7 +176,7 @@ class Team extends Model
     /** @return HasMany<Branch, $this> */
     public function activeBranches(): HasMany
     {
-        return $this->branches()->where('is_active', true)->whereNull('permanently_closed_at');
+        return $this->branches()->where('is_active', true)->whereNull('closed_at');
     }
 
     /** @return array<int, string> */
@@ -228,7 +228,7 @@ class Team extends Model
 
     private function requireConfigurableBranch(Branch $branch): void
     {
-        if ($branch->restaurant_id !== $this->id || $branch->permanently_closed_at !== null || $this->withdrawn_at !== null || $this->is_personal) {
+        if ($branch->restaurant_id !== $this->id || $branch->closed_at !== null || $this->withdrawn_at !== null || $this->is_personal) {
             throw new LogicException('Only a current branch of this restaurant can be configured.');
         }
     }
@@ -236,7 +236,7 @@ class Team extends Model
     /** @return list<int> */
     public function closedBranchIds(): array
     {
-        return array_values($this->branches()->whereNotNull('permanently_closed_at')->pluck('id')->all());
+        return array_values($this->branches()->whereNotNull('closed_at')->pluck('id')->all());
     }
 
     /**

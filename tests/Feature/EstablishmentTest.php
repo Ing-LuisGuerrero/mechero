@@ -106,7 +106,7 @@ it('distinguishes branches sharing a name when selecting access, reviewing grant
 it('identifies same-named public menus by slug and excludes closed branches from the catalog links', function () {
     $this->restaurant->createPendingBranch('north', 'Express')->update(['is_active' => true]);
     $this->restaurant->createPendingBranch('south', 'Express')->update(['is_active' => true]);
-    $this->restaurant->createPendingBranch('old', 'Old')->forceFill(['is_active' => true, 'permanently_closed_at' => now()])->save();
+    $this->restaurant->createPendingBranch('old', 'Old')->forceFill(['is_active' => true, 'closed_at' => now()])->save();
     $this->get('/parrilla/products')->assertInertia(fn ($page) => $page->where('branches', [
         ['name' => 'Express /north', 'slug' => 'north'], ['name' => 'Express /south', 'slug' => 'south'],
     ]));
@@ -117,7 +117,7 @@ it('identifies same-named public menus by slug and excludes closed branches from
 });
 
 it('keeps reserved, malformed and previously used branch links unavailable', function (string $slug) {
-    $this->restaurant->createPendingBranch('former')->forceFill(['permanently_closed_at' => now()])->save();
+    $this->restaurant->createPendingBranch('former')->forceFill(['closed_at' => now()])->save();
     $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => $slug])->assertSessionHasErrors('branch_slug');
     expect($this->restaurant->branches()->count())->toBe(2);
 })->with(['centro', 'former', 'settings', 'north--west', '']);
@@ -139,7 +139,7 @@ it('moves headquarters only once per review and preserves all three branch confi
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id, 'version' => 3]);
 });
 
-it('requires a separate headquarters change and a fresh review before permanently closing that branch', function () {
+it('requires a separate headquarters change and a fresh review before closing that branch', function () {
     $east = $this->restaurant->createPendingBranch('east');
     $this->restaurant->createPendingBranch('west');
     $page = $this->get($this->url)->assertOk();
@@ -153,12 +153,47 @@ it('requires a separate headquarters change and a fresh review before permanentl
     $this->post("$this->url/branches/east/close", $review)->assertSessionHasErrors('revision');
     expect($this->restaurant->closedBranchIds())->toBe([]);
 
-    $this->closeBranchPermanently($this->restaurant, $east);
+    $this->closeBranch($this->restaurant, $east);
     $this->post("$this->url/branches/east/close", $review)->assertForbidden();
     $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => 'east'])->assertSessionHasErrors('branch_slug');
     $this->patch($this->url, ($this->review)() + ['name' => 'Renamed'])->assertSessionHasNoErrors();
     expect($east->fresh()->state())->toBe(BranchState::Closed)->and($east->fresh()->name)->toBe('La Parrilla');
     $this->assertDatabaseHas('restaurant_headquarters', ['branch_id' => $this->first->id]);
+});
+
+it('reopens an unopened branch years later with its original identity, draft and current inherited name', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $east->selectServiceModes(true, false);
+    $draft = $east->tables()->create(['name' => 'Window']);
+    $this->closeBranch($this->restaurant, $east);
+    $east->refresh()->forceFill(['closed_at' => now()->subYears(3)])->save();
+    $old = $this->get($this->url)->assertInertia(fn ($page) => $page->has('branches', 1)->has('closedBranches', 1)
+        ->where('closedBranches.0.reopensAs', 'pending')->missing('closedBranches.0.tables'))->inertiaProps('closedBranches.0');
+    $url = "$this->url/branches/east/reopen";
+    $this->post($url, ['revision' => $old['revision']])->assertSessionHasErrors('confirmed');
+    $this->patch($this->url, ($this->review)() + ['name' => 'New name'])->assertSessionHasNoErrors();
+    $this->post($url, ['revision' => $old['revision'], 'confirmed' => true])->assertSessionHasErrors('revision');
+    $this->reopenBranch($this->restaurant, $east);
+    expect($east->refresh()->isInInitialSetup())->toBeTrue()->and($east->name)->toBe('New name')
+        ->and($east->table_service)->toBeTrue()->and($east->tables()->sole()->id)->toBe($draft->id);
+    $this->get('/parrilla/menu/east')->assertSee('not available yet');
+    $this->get($this->url)->assertInertia(fn ($page) => $page->has('branches', 2)->has('closedBranches', 0));
+    $this->post($url, ['revision' => $old['revision'], 'confirmed' => true])->assertForbidden();
+});
+
+it('binds reopening to the reviewed restaurant, branch and closure even when the same branch closes twice', function () {
+    $east = $this->restaurant->createPendingBranch('east', 'East');
+    $west = $this->restaurant->createPendingBranch('west', 'West');
+    app(CreateTeam::class)->handle($this->owner, 'Other', headquartersSlug: 'outside');
+    $this->closeBranch($this->restaurant, $east);
+    $this->closeBranch($this->restaurant, $west);
+    $review = ['confirmed' => true, 'revision' => $this->get($this->url)->inertiaProps('closedBranches.0.revision')];
+    $this->post("$this->url/branches/outside/reopen", $review)->assertNotFound();
+    $this->post("$this->url/branches/west/reopen", $review)->assertSessionHasErrors('revision');
+    $this->post("$this->url/branches/east/reopen", $review)->assertSessionHasNoErrors();
+    $this->closeBranch($this->restaurant, $east);
+    $this->post("$this->url/branches/east/reopen", $review)->assertSessionHasErrors('revision');
+    expect($this->restaurant->closedBranchIds())->toEqualCanonicalizing([$east->id, $west->id]);
 });
 
 it('checks explicit confirmation and the owner’s current password and second factor only for the reviewed branch', function () {
@@ -182,17 +217,22 @@ it('checks explicit confirmation and the owner’s current password and second f
     expect($this->owner->fresh()->recoveryCodes())->not->toContain('single-use')->and($east->fresh()->state())->toBe(BranchState::Closed);
 });
 
-it('refuses permanent closure when the owner loses :dataset after review', function (string $loss) {
+it('refuses closure and reopening when the owner loses :dataset after review', function (string $loss) {
     $east = $this->restaurant->createPendingBranch('east');
+    $west = $this->restaurant->createPendingBranch('west');
+    $this->closeBranch($this->restaurant, $west);
+    $reopen = $this->get($this->url)->inertiaProps('closedBranches.0.revision');
     $revision = $this->get($this->url)->inertiaProps('branches.1.closureRevision');
     match ($loss) {
         'ownership' => $this->restaurant->update(['owner_id' => User::factory()->create()->id]),
         'active employment' => $this->restaurant->memberships()->sole()->update(['status' => EmploymentStatus::Inactive]),
         'email verification' => $this->owner->forceFill(['email_verified_at' => null])->save(),
+        'restaurant availability' => $this->restaurant->update(['withdrawn_at' => now()]),
     };
     $this->post("$this->url/branches/east/close", compact('revision') + ['password' => 'password', 'confirmed' => true])->assertForbidden();
-    expect($east->fresh()->state())->toBe(BranchState::Pending);
-})->with(['ownership', 'active employment', 'email verification']);
+    $this->post("$this->url/branches/west/reopen", ['revision' => $reopen, 'confirmed' => true])->assertForbidden();
+    expect($east->fresh()->state())->toBe(BranchState::Pending)->and($west->fresh()->state())->toBe(BranchState::Closed);
+})->with(['ownership', 'active employment', 'email verification', 'restaurant availability']);
 
 it('propagates a restaurant rename only to branches following it and restores the current name on request', function () {
     $this->post("$this->url/branches", ($this->review)() + ['branch_slug' => 'east', 'name' => 'East'])->assertSessionHasNoErrors();
@@ -280,7 +320,7 @@ it('rejects malformed contact, location and weekly hours without applying other 
 });
 
 it('refuses to configure or designate a closed or foreign branch', function (string $slug, int $status) {
-    $this->restaurant->createPendingBranch('former')->forceFill(['permanently_closed_at' => now()])->save();
+    $this->restaurant->createPendingBranch('former')->forceFill(['closed_at' => now()])->save();
     app(CreateTeam::class)->handle($this->owner, 'Other', headquartersSlug: 'outside');
     $review = ($this->review)();
     $this->get($this->url)->assertInertia(fn ($p) => $p->has('branches', 1));

@@ -14,7 +14,9 @@ enum ManagementAction
     case ActivateBranches;
     case SuspendBranches;
     case ReactivateBranches;
-    case PermanentlyCloseBranches;
+    case CloseBranches;
+    case ViewClosedBranches;
+    case ReopenBranches;
     case ViewBranchResources;
     case ConfigureTables;
     case ConfigurePhysicalZones;
@@ -54,7 +56,7 @@ enum ManagementAction
             self::DeleteLabels, self::ChangeGlobalProductState, self::WithdrawProductsFromMenu,
             self::DeleteProducts, self::PublishSharedCommercialChanges, self::DiscardSharedCommercialChanges => PermissionScope::Restaurant,
             self::ViewBranchConfigurationAndReadiness, self::EditBranchConfiguration, self::ActivateBranches,
-            self::SuspendBranches, self::ReactivateBranches, self::PermanentlyCloseBranches,
+            self::SuspendBranches, self::ReactivateBranches, self::CloseBranches, self::ViewClosedBranches, self::ReopenBranches,
             self::ViewBranchResources, self::ConfigureTables,
             self::ConfigurePhysicalZones, self::ConfigureWorkAreas, self::AssignProductWorkAreas,
             self::ViewBranchMenuConfiguration, self::EditBranchCatalogPrices, self::SetBranchCatalogEnablement,
@@ -65,7 +67,7 @@ enum ManagementAction
 
     public function isRead(): bool
     {
-        return in_array($this, [self::ViewRestaurantConfiguration, self::ViewBranchConfigurationAndReadiness,
+        return in_array($this, [self::ViewRestaurantConfiguration, self::ViewBranchConfigurationAndReadiness, self::ViewClosedBranches,
             self::ViewBranchResources, self::ViewSharedCatalog, self::ViewBranchMenuConfiguration], true);
     }
 }

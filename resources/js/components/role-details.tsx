@@ -61,7 +61,7 @@ function scopeLabel({ scope, branches }: Grant, closed?: ReadonlySet<number>) {
             return branches
                 .map((branch) =>
                     closed?.has(branch.id)
-                        ? `${branch.name} (permanently closed)`
+                        ? `${branch.name} (closed)`
                         : branch.name,
                 )
                 .join(', ');

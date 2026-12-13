@@ -35,13 +35,13 @@ it('creates exactly one reviewed role per confirmation attempt and allows a deli
     $this->assertDatabaseCount('role_assignments', 0);
 });
 
-it('requires a new review for altered choices, a replaced session or a permanently closed branch', function () {
+it('requires a new review for altered choices, a replaced session or a closed branch', function () {
     $ticket = ['ticket' => $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket')];
     $this->postJson($this->url, $ticket + ['name' => 'Different'])->assertUnprocessable();
     $this->postJson($this->url, ['ticket' => 'invalid'])->assertUnprocessable();
     $this->dashboardAs($this->owner, $this->restaurant)->postJson($this->url, $ticket)->assertUnprocessable();
     $new = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
-    $this->restaurant->branches()->update(['permanently_closed_at' => now(), 'is_active' => false]);
+    $this->restaurant->branches()->update(['closed_at' => now(), 'is_active' => false]);
     $this->get($this->url)->assertInertia(fn ($page) => $page->where('creationBranches', []));
     $this->postJson($this->url, ['ticket' => $new])->assertUnprocessable();
     $this->assertDatabaseCount('role_snapshots', 0);

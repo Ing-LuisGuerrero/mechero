@@ -25,7 +25,7 @@ class PublicMenuController extends Controller
             $notice = match ($location->state()) {
                 BranchState::Pending => 'The menu for this branch is not available yet.',
                 BranchState::Suspended => 'This branch is temporarily out of service.',
-                BranchState::Closed => 'This branch has permanently closed.',
+                BranchState::Closed => 'This branch is closed.',
                 BranchState::Active => null,
             };
             if ($notice !== null) {

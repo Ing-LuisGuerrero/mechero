@@ -27,17 +27,20 @@ beforeEach(function () {
 
 it('grants the active owner exactly the approved shared and local actions without activating a pending branch', function () {
     $local = [Action::ViewBranchConfigurationAndReadiness, Action::EditBranchConfiguration, Action::ActivateBranches,
-        Action::SuspendBranches, Action::ReactivateBranches, Action::PermanentlyCloseBranches,
+        Action::SuspendBranches, Action::ReactivateBranches, Action::CloseBranches,
         Action::ViewBranchResources, Action::ConfigureTables,
         Action::ConfigurePhysicalZones, Action::ConfigureWorkAreas, Action::AssignProductWorkAreas,
         Action::ViewBranchMenuConfiguration, Action::EditBranchCatalogPrices, Action::SetBranchCatalogEnablement,
         Action::EditBranchProductSchedules, Action::ManageBranchSoldOutState, Action::PublishBranchCommercialChanges,
         Action::DiscardBranchCommercialChanges];
-    ($this->manage)(function (DashboardManagement $access) use ($local) {
-        expect(Action::cases())->toHaveCount(38);
+    $closed = [Action::ViewClosedBranches, Action::ReopenBranches];
+    $this->south->forceFill(['is_active' => false, 'closed_at' => now()])->save();
+    ($this->manage)(function (DashboardManagement $access) use ($local, $closed) {
+        expect(Action::cases())->toHaveCount(40);
         foreach (Action::cases() as $action) {
-            expect($access->allows($action))->toBe(! in_array($action, $local, true))
-                ->and($access->allows($action, $this->north))->toBe(in_array($action, $local, true));
+            expect($access->allows($action))->toBe(! in_array($action, [...$local, ...$closed], true))
+                ->and($access->allows($action, $this->north))->toBe(in_array($action, $local, true))
+                ->and($access->allows($action, $this->south))->toBe(in_array($action, $closed, true));
         }
     });
     expect(app(EffectivePermissions::class)->hasAvailableServiceAccess($this->restaurant, $this->owner, $this->north))->toBeFalse();
@@ -73,7 +76,7 @@ it('requires the complete shared and branch review to :dataset commercial change
         $this->restaurant->categories()->create(['name' => 'Would commit']);
     });
     expect(fn () => $review(true, [$this->north, $foreign]))->toThrow(AuthorizationException::class);
-    $this->south->forceFill(['permanently_closed_at' => now()])->save();
+    $this->south->forceFill(['closed_at' => now()])->save();
     expect(fn () => $review(true, [$this->north, $this->south]))->toThrow(AuthorizationException::class);
     $this->assertDatabaseEmpty('categories');
     $review(false, [$this->north]);

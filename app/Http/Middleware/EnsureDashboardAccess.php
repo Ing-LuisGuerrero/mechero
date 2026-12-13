@@ -64,7 +64,7 @@ class EnsureDashboardAccess
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate', 'establishment.suspend',
-                'establishment.closePermanently', 'establishment.confirmTableName', 'establishment.unqueueTableName',
+                'establishment.close', 'establishment.reopen', 'establishment.confirmTableName', 'establishment.unqueueTableName',
                 'establishment.tableCapacityDraft', 'establishment.confirmTableCapacity', 'establishment.unqueueTableCapacity',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',
                 'establishment.zoneDraft', 'establishment.discardZoneDraft', 'establishment.confirmZone', 'establishment.unqueueZone',
@@ -128,7 +128,7 @@ class EnsureDashboardAccess
                 }
 
                 return $response;
-            }, writesAccount: $request->routeIs('termination.store', 'terminals.confirm', 'establishment.closePermanently'));
+            }, writesAccount: $request->routeIs('termination.store', 'terminals.confirm', 'establishment.close'));
         } catch (AuthorizationException) {
             if ($request->routeIs('owner-note')) {
                 return response()->json(['message' => 'Owner note unavailable.'], 403);

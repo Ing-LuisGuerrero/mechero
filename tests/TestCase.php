@@ -22,13 +22,23 @@ abstract class TestCase extends BaseTestCase
                 'X-Dashboard-Context' => hash_hmac('sha256', (string) $restaurant->id, $credential)]);
     }
 
-    protected function closeBranchPermanently(Team $restaurant, Branch $branch): void
+    protected function closeBranch(Team $restaurant, Branch $branch): void
     {
         $index = route('establishment.index', $restaurant);
         $branches = $this->get($index)->assertOk()->inertiaProps('branches');
         $review = collect($branches)->sole('slug', $branch->slug);
-        $this->post(route('establishment.closePermanently', [$restaurant, $branch->slug]), [
+        $this->post(route('establishment.close', [$restaurant, $branch->slug]), [
             'revision' => $review['closureRevision'], 'confirmed' => true, 'password' => 'password',
+        ])->assertRedirect($index)->assertSessionHasNoErrors();
+    }
+
+    protected function reopenBranch(Team $restaurant, Branch $branch): void
+    {
+        $index = route('establishment.index', $restaurant);
+        $closed = $this->get($index)->assertOk()->inertiaProps('closedBranches');
+        $review = collect($closed)->sole('slug', $branch->slug);
+        $this->post(route('establishment.reopen', [$restaurant, $branch->slug]), [
+            'revision' => $review['revision'], 'confirmed' => true,
         ])->assertRedirect($index)->assertSessionHasNoErrors();
     }
 

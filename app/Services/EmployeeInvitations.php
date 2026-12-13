@@ -66,6 +66,7 @@ class EmployeeInvitations
                 throw new DomainException('Choose a different role.');
             }
             $invitation->role_snapshot_id = $roleId;
+            $invitation->needs_replacement = false;
             $invitation->authorizer_id = $actor->id;
             $invitation->authorized_as_owner = $actor->id === $restaurant->owner_id;
             $invitation->revision++;
@@ -84,6 +85,9 @@ class EmployeeInvitations
             $invitation = $this->forAdministrator($restaurant, $actor, $id, $revision);
             if ($invitation->status === 'pending') {
                 $this->requireOffer($restaurant, $actor, $invitation->role_snapshot_id, AccessPermission::AdministerInvitations);
+                if ($invitation->needs_replacement) {
+                    throw new DomainException('The invitation needs a replacement role.');
+                }
                 $this->requireEligibleEmail($restaurant, $invitation->email);
                 $this->notice($invitation, 'resent', $actor, $attempt);
             }
@@ -126,7 +130,7 @@ class EmployeeInvitations
                         'id' => $offer->id, 'email' => $offer->email, 'revision' => $offer->revision,
                         'role' => $offer->role->only('id', 'name'), 'expires_at' => $offer->expires_at,
                         'status' => $status,
-                        'needsReplacement' => $status === 'pending' && $offer->role->namesClosedBranch($closed),
+                        'needsReplacement' => $status === 'pending' && ($offer->needs_replacement || $offer->role->namesClosedBranch($closed)),
                     ];
                 })->all());
         });
@@ -153,7 +157,7 @@ class EmployeeInvitations
                     'grants' => EmployeeAccessDirectory::grantView($role->grants, $restaurant->branchLabels())],
                 'dashboard' => isset($role->grants[AccessPermission::AccessDashboard->value]),
                 'service' => isset($role->grants[AccessPermission::AccessService->value]),
-                'selectable' => $this->permissions->branchesAreSelectable($restaurant, $role->grants),
+                'selectable' => $this->selectable($restaurant, $invitation),
             ];
         });
     }
@@ -172,7 +176,7 @@ class EmployeeInvitations
             }
             if ($accept) {
                 $this->requireEligibleEmail($restaurant, $invitation->email);
-                if (! $this->permissions->branchesAreSelectable($restaurant, $invitation->role->grants)) {
+                if (! $this->selectable($restaurant, $invitation)) {
                     throw new DomainException('The invitation needs a replacement role.');
                 }
                 $employment = $restaurant->memberships()->firstOrNew(['user_id' => $recipient->id]);
@@ -269,8 +273,13 @@ class EmployeeInvitations
     {
         return $invitation->restaurant_id === $restaurant->id
             && $this->currentStatus($restaurant, $invitation) === 'pending'
-            && $this->permissions->branchesAreSelectable($restaurant, $invitation->role->grants)
+            && $this->selectable($restaurant, $invitation)
             && $this->eligibleEmail($restaurant, $invitation->email);
+    }
+
+    private function selectable(Team $restaurant, EmployeeInvitation $invitation): bool
+    {
+        return ! $invitation->needs_replacement && $this->permissions->branchesAreSelectable($restaurant, $invitation->role->grants);
     }
 
     private function eligibleEmail(Team $restaurant, string $email): bool

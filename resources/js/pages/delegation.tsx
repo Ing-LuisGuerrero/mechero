@@ -158,10 +158,10 @@ export default function Delegation({
                                 {role.removalOnly && (
                                     <p className="text-sm">
                                         <strong>Removal only.</strong> A branch
-                                        named in this role has permanently
-                                        closed. You can delegate removal of
-                                        existing assignments, but not new
-                                        assignments or invitations.
+                                        named in this role is closed. You can
+                                        delegate removal of existing
+                                        assignments, but not new assignments or
+                                        invitations.
                                     </p>
                                 )}
                                 <PermissionList role={role} />

@@ -211,7 +211,7 @@ class DeliverEmployeeNotices extends Command
         if (! $restaurant) {
             return null;
         }
-        $branch = $restaurant->branches()->whereNull('permanently_closed_at')->whereKey($notice->branch_id)->first();
+        $branch = $restaurant->branches()->whereNull('closed_at')->whereKey($notice->branch_id)->first();
         $owner = $restaurant->owner()->first();
         if (! $branch || ! $owner?->hasVerifiedEmail() || ! $permissions->activeEmployment($restaurant, $owner)) {
             return null;

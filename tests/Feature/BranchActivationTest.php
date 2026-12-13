@@ -354,6 +354,53 @@ it('allows employee and PIN preparation but denies both Service entry modes whil
         ->and($sessions->unlock($this->restaurant, 'desk', $names['Lina'], '047293'))->toBeTrue();
 })->with(['pending' => false, 'suspended' => true]);
 
+it('requires a fresh review of the current Service roster before :dataset', function (bool $operated) {
+    $west = $this->restaurant->createPendingBranch('west', 'West');
+    $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
+    $this->branch->selectServiceModes(false, true);
+    if ($operated) {
+        $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    }
+    $period = $this->branch->fresh()->resource_period_started_at;
+    $roles = app(RoleAdministration::class);
+    $create = function (string $name, array $ids) use ($roles) {
+        $definition = new RoleDefinition($this->restaurant->id, $name, RoleTemplate::ServiceAccess, $ids ? PermissionScope::NamedBranches : PermissionScope::AllBranches, $ids);
+
+        return $roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    };
+    $all = $create('All', []);
+    $named = $create('Floor', [$this->branch->id]);
+    $other = $create('West', [$west->id]);
+    foreach (['Lina' => [$named], 'Eva' => [$all], 'Sol' => [$all, $named], 'Luis' => [$other], 'Inactive' => [$all], 'Removed' => [$named]] as $name => $grants) {
+        $people[$name] = User::factory()->create(compact('name'));
+        $members[$name] = $this->restaurant->memberships()->create(['user_id' => $people[$name]->id]);
+        foreach ($grants as $role) {
+            $roles->assign($this->restaurant, $this->owner, $people[$name], $role);
+        }
+    }
+    $this->closeBranch($this->restaurant, $this->branch);
+    $members['Inactive']->update(['status' => EmploymentStatus::Inactive]);
+    $roles->remove($this->restaurant, $this->owner, $people['Removed'], $named);
+    $this->reopenBranch($this->restaurant, $this->branch);
+    $review = ($this->readiness)();
+    expect($review['state'])->toBe($operated ? 'suspended' : 'pending')
+        ->and($review['initialSetup'])->toBe(! $operated)
+        ->and($this->branch->fresh()->resource_period_started_at)->toEqual($period)
+        ->and(array_column($review['serviceRoster'], 'name'))->toEqualCanonicalizing([$this->owner->name, 'Lina', 'Eva', 'Sol'])
+        ->and(collect($review['serviceRoster'])->sole('owner', true)['name'])->toBe($this->owner->name);
+    $this->get('/parrilla/menu/centro')->assertDontSee('Water');
+    $confirm = ['confirmed' => true, 'revision' => $review['activationRevision']];
+    $this->post("$this->url/activate", $confirm)->assertSessionHasErrors('revision');
+    $roles->remove($this->restaurant, $this->owner, $people['Lina'], $named);
+    $this->post("$this->url/activate", $confirm + ['access_reviewed' => true])->assertSessionHasErrors('revision');
+    $this->get('/parrilla/menu/centro')->assertDontSee('Water');
+    expect(array_column(($this->readiness)()['serviceRoster'], 'name'))->toEqualCanonicalizing([$this->owner->name, 'Eva', 'Sol']);
+    $this->post("$this->url/activate", ($this->confirm)() + ['access_reviewed' => true])->assertSessionHasNoErrors();
+    expect(($this->readiness)()['serviceRoster'])->toBeNull()
+        ->and(app(EffectivePermissions::class)->hasAvailableServiceAccess($this->restaurant, $people['Lina'], $this->branch))->toBeFalse();
+    $this->get('/parrilla/menu/centro')->assertSee('Water');
+})->with(['first activation after reopening' => false, 'reactivation after reopening' => true]);
+
 describe('after activation', function () {
     beforeEach(function () {
         $this->branch->selectServiceModes(false, true);
@@ -396,7 +443,7 @@ describe('after activation', function () {
         $this->get('/parrilla/menu/centro')->assertSee('temporarily out of service');
     });
 
-    it('rejects an old closure review after suspension and reactivation and never reopens a closed branch', function () {
+    it('rejects stale closure and activation reviews across suspension, closure and reopening', function () {
         $west = $this->restaurant->createPendingBranch('west', 'West');
         $west->update(['is_active' => true]);
         $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
@@ -408,15 +455,21 @@ describe('after activation', function () {
         $this->get('/parrilla/menu/centro')->assertSee('Water');
         $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
         $reactivate = ($this->confirm)();
-        $this->closeBranchPermanently($this->restaurant, $this->branch);
+        $this->closeBranch($this->restaurant, $this->branch);
         $this->post("$this->url/activate", $reactivate)->assertForbidden();
-        $this->get('/parrilla/menu/centro')->assertOk()->assertSee('permanently closed')->assertSee('/parrilla/menu/west')
+        $this->get('/parrilla/menu/centro')->assertOk()->assertSee('closed')->assertSee('/parrilla/menu/west')
             ->assertDontSee('Water')->assertDontSee('MXN');
         $this->get('/parrilla/menu/west')->assertSee('Water');
         expect($this->branch->fresh()->state())->toBe(BranchState::Closed);
+        $this->reopenBranch($this->restaurant, $this->branch);
+        $this->post("$this->url/activate", $reactivate + ['access_reviewed' => true])->assertSessionHasErrors('revision');
+        $review = ($this->confirm)() + ['access_reviewed' => true];
+        ($this->withdraw)();
+        $this->post("$this->url/activate", $review)->assertSessionHasErrors('revision');
+        expect(($this->readiness)())->toMatchArray(['state' => 'suspended', 'blockers' => ['menu']]);
     });
 
-    it('ends only the affected terminal sessions and preserves unrelated access and deadlines on :dataset', function (bool $permanent) {
+    it('ends only the affected terminal sessions and preserves unrelated access and deadlines on :dataset', function (bool $closure) {
         $employee = User::factory()->create(['name' => 'Lina']);
         $west = $this->restaurant->createPendingBranch('west', 'West');
         $west->update(['is_active' => true]);
@@ -445,8 +498,8 @@ describe('after activation', function () {
         $this->put("$this->url/hours", ($this->review)() + ['hours' => $this->profile['weekly_hours']])->assertSessionHasNoErrors();
 
         DB::table('service_pin_retries')->insert(['membership_id' => $member->id, 'failures' => 4]);
-        if ($permanent) {
-            $this->closeBranchPermanently($this->restaurant, $this->branch);
+        if ($closure) {
+            $this->closeBranch($this->restaurant, $this->branch);
         } else {
             $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
         }
@@ -457,20 +510,21 @@ describe('after activation', function () {
         $this->get("/service/parrilla/branches/$west->id")->assertInertia(fn ($page) => $page->where('branch', 'West'));
         $this->get("/service/other/branches/$elsewhere->id")->assertInertia(fn ($page) => $page->where('restaurant', 'Other'));
         $this->get('/parrilla/dashboard')->assertOk();
-        if (! $permanent) {
-            $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
-            $this->get($personal)->assertOk();
-            expect($screen('desk')['actor'])->toBeNull()->and($screen('bar')['actor'])->toBeNull();
+        if ($closure) {
+            $this->reopenBranch($this->restaurant, $this->branch);
+            $this->get($personal)->assertRedirect('/service?unavailable=1');
+            expect(fn () => $screen('desk'))->toThrow(HttpException::class);
         }
+        $this->post("$this->url/activate", ($this->confirm)() + ['access_reviewed' => $closure])->assertSessionHasNoErrors();
+        $this->get($personal)->assertOk();
+        expect($screen('desk')['actor'])->toBeNull()->and($screen('bar')['actor'])->toBeNull();
         expect(DB::table('terminal_employee_sessions')->sole())->toEqual($unaffected)
             ->and($deadlines())->toEqual($before);
         $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 4]);
-        if (! $permanent) {
-            expect($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeTrue();
-        }
-    })->with(['suspension' => false, 'permanent closure' => true]);
+        expect($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeTrue();
+    })->with(['suspension' => false, 'closure' => true]);
 
-    it('keeps a PIN pause and rejects a terminal whose authorization expired during suspension', function () {
+    it('keeps a PIN pause and rejects a terminal whose authorization expired during :dataset', function (bool $closure) {
         $this->time = app(DatabaseClock::class)->now();
         $clock = Mockery::mock(DatabaseClock::class);
         $clock->allows('now')->andReturnUsing(fn () => $this->time);
@@ -487,9 +541,18 @@ describe('after activation', function () {
             expect($sessions->unlock($this->restaurant, 'desk', $desk, '999999'))->toBeFalse();
         }
         $pause = DB::table('service_pin_retries')->sole();
-        $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        if ($closure) {
+            $this->restaurant->createPendingBranch('west');
+            $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
+            $this->closeBranch($this->restaurant, $this->branch);
+        } else {
+            $this->post("$this->url/suspend", ($this->suspension)())->assertSessionHasNoErrors();
+        }
         $this->time = $this->time->addMinute();
-        $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+        if ($closure) {
+            $this->reopenBranch($this->restaurant, $this->branch);
+        }
+        $this->post("$this->url/activate", ($this->confirm)() + ['access_reviewed' => $closure])->assertSessionHasNoErrors();
         expect(fn () => $sessions->unlock($this->restaurant, 'bar', $old, '047293'))->toThrow(HttpException::class)
             ->and($selection('desk'))->not->toBe($desk)
             ->and($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeFalse()
@@ -497,7 +560,7 @@ describe('after activation', function () {
         $this->time = $this->time->addMinutes(4);
         expect($sessions->unlock($this->restaurant, 'desk', $desk, '047293'))->toBeFalse()
             ->and($sessions->unlock($this->restaurant, 'desk', $selection('desk'), '047293'))->toBeTrue();
-    });
+    })->with(['suspension' => false, 'closure' => true]);
 
     it('emails the owner once per loss of the last priced item and clears the warning silently on recovery', function () {
         $tea = $this->restaurant->products()->create(['name' => 'Tea', 'price' => '12', 'currency' => 'MXN', 'category_id' => $this->product->category_id]);
@@ -548,7 +611,7 @@ describe('after activation', function () {
     it('notifies only for active branches of the restaurant that lost its published menu', function () {
         $this->restaurant->createPendingBranch('east')->update(['is_active' => true]);
         $this->restaurant->createPendingBranch('west')->forceFill(['suspended_at' => now()])->save();
-        $this->restaurant->createPendingBranch('old')->forceFill(['is_active' => true, 'permanently_closed_at' => now()])->save();
+        $this->restaurant->createPendingBranch('old')->forceFill(['is_active' => true, 'closed_at' => now()])->save();
         $other = app(CreateTeam::class)->handle($this->owner, 'Other');
         $other->branches()->update(['is_active' => true]);
         ($this->withdraw)();
@@ -627,7 +690,7 @@ describe('after activation', function () {
             'the owner is unverified' => $this->owner->forceFill(['email_verified_at' => null])->save(),
             'the owner is inactive' => $this->restaurant->memberships()->update(['status' => 'inactive']),
             'the restaurant has withdrawn' => $this->restaurant->update(['withdrawn_at' => now()]),
-            'the branch has closed' => $this->branch->forceFill(['permanently_closed_at' => now()])->save(),
+            'the branch has closed' => $this->branch->forceFill(['closed_at' => now()])->save(),
             'the notice has expired' => DB::table('branch_readiness_notices')->update(['created_at' => now()->subDays(31)]),
         };
         $this->artisan('employees:deliver')->assertSuccessful();

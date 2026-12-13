@@ -28,7 +28,12 @@ final readonly class DashboardManagement
             throw new AuthorizationException;
         }
 
-        return $this->restaurant->branches()->whereNull('permanently_closed_at');
+        $branches = $this->restaurant->branches();
+
+        return match ($action) {
+            Action::ViewClosedBranches, Action::ReopenBranches => $branches->whereNotNull('closed_at'),
+            default => $branches->whereNull('closed_at'),
+        };
     }
 
     public function allows(Action $action, ?Branch $branch = null): bool

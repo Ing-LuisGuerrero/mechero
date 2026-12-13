@@ -2,11 +2,9 @@
 
 namespace App\Services;
 
-use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Models\Branch;
 use App\Models\Membership;
-use App\Models\RoleSnapshot;
 use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
@@ -23,15 +21,10 @@ class TerminalEmployees
     {
         return DB::transaction(function () use ($restaurant, $credential) {
             [$current, $device, $branch] = $this->context($restaurant, $credential);
-            $roleIds = RoleSnapshot::query()->where('restaurant_id', $current->id)->get()
-                ->filter(fn (RoleSnapshot $role) => $this->permissions->grants($role, AccessPermission::AccessService, $branch))->modelKeys();
-            $assigned = DB::table('role_assignments')->where('restaurant_id', $current->id)->whereIn('role_snapshot_id', $roleIds)->select('membership_id');
             $versions = DB::table('service_entry_versions')->where('branch_id', $branch->id)->pluck('version', 'membership_id');
-            $names = $current->memberships()->where('status', EmploymentStatus::Active)
-                ->where(fn ($query) => $query->where('user_id', $current->owner_id)->orWhereIn('id', $assigned))
-                ->with('user:id,name')->orderBy('id')->get()->map(fn (Membership $member) => [
-                    'name' => $member->user->name, 'selection' => $this->selection($member, $device, $branch, $versions->get($member->id)),
-                ])->sortBy('name')->all();
+            $names = $this->permissions->serviceEmployees($current, $branch)->map(fn (Membership $member) => [
+                'name' => $member->user->name, 'selection' => $this->selection($member, $device, $branch, $versions->get($member->id)),
+            ])->sortBy('name')->all();
             abort_unless($device->status($this->clock->now()) === 'authorized', 403);
 
             return array_values($names);
@@ -72,7 +65,7 @@ class TerminalEmployees
         $device = ServiceTerminal::query()->where('credential_hash', hash('sha256', $credential))
             ->whereIn('branch_id', $current->branches()->select('id'))->lock($write)->first();
         abort_unless($device && $device->status($this->clock->now()) === 'authorized', 403);
-        $branch = $current->branches()->where('is_active', true)->whereNull('permanently_closed_at')->sharedLock()->find($device->branch_id);
+        $branch = $current->branches()->where('is_active', true)->whereNull('closed_at')->sharedLock()->find($device->branch_id);
         abort_unless($branch !== null, 403);
 
         return [$current, $device, $branch];

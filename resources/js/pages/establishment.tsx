@@ -1,6 +1,5 @@
 import { Head, useForm, usePage } from '@inertiajs/react';
 import {
-    Archive,
     ArrowUpRight,
     Building2,
     ChevronRight,
@@ -11,6 +10,7 @@ import {
     MapPin,
     Pencil,
     Plus,
+    Store,
 } from 'lucide-react';
 import { useState } from 'react';
 import InputError from '@/components/input-error';
@@ -39,6 +39,9 @@ import BranchService, {
     type ServiceSetup,
 } from './establishment/branch-service';
 import CloseBranchDialog from './establishment/close-branch-dialog';
+import ClosedBranches, {
+    type ClosedBranch,
+} from './establishment/closed-branches';
 import DetailsDialog, { type Details } from './establishment/details-dialog';
 import HoursDialog, { type WeeklyHours } from './establishment/hours-dialog';
 import RegionDialog, { type Region } from './establishment/region-dialog';
@@ -65,6 +68,7 @@ const states = {
 
 export default function Establishment({
     branches,
+    closedBranches,
     requiresMfa,
     revision,
     region,
@@ -77,6 +81,7 @@ export default function Establishment({
     weekdays,
 }: {
     branches: Branch[];
+    closedBranches: ClosedBranch[];
     requiresMfa: boolean;
     revision: string;
     region: Region;
@@ -336,10 +341,10 @@ export default function Establishment({
                                             variant="ghost"
                                             size="sm"
                                             className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                            aria-label={`Close /${branch.slug} permanently`}
+                                            aria-label={`Close branch /${branch.slug}`}
                                             onClick={() => setClosing(branch)}
                                         >
-                                            <Archive /> Close permanently
+                                            <Store /> Close branch
                                         </Button>
                                     )}
                                 </div>
@@ -393,6 +398,9 @@ export default function Establishment({
                         ' To close headquarters, first make another branch headquarters.'}
                 </p>
             </section>
+            {closedBranches.length > 0 && (
+                <ClosedBranches branches={closedBranches} />
+            )}
             {closing && writable && (
                 <CloseBranchDialog
                     branch={closing}

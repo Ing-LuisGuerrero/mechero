@@ -143,7 +143,7 @@ it('shows the requested branch without menu data when :dataset', function (strin
     $branch = $restaurant->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
     $restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     $restaurant->branches()->create(['name' => 'Not ready', 'slug' => 'other']);
-    $restaurant->branches()->create(['name' => 'Former site', 'slug' => 'former', 'is_active' => true])->forceFill(['permanently_closed_at' => now()])->save();
+    $restaurant->branches()->create(['name' => 'Former site', 'slug' => 'former', 'is_active' => true])->forceFill(['closed_at' => now()])->save();
     $other = Team::factory()->create();
     $other->branches()->create(['name' => 'Elsewhere', 'slug' => 'north', 'is_active' => true]);
     $category = $restaurant->categories()->create(['name' => 'Drinks']);
@@ -159,7 +159,7 @@ it('shows the requested branch without menu data when :dataset', function (strin
         $branch->forceFill(['suspended_at' => now()])->save();
     }
     if (in_array($state, ['closed', 'withdrawn-closed'])) {
-        $branch->forceFill(['permanently_closed_at' => now()])->save();
+        $branch->forceFill(['closed_at' => now()])->save();
     }
     if (str_starts_with($state, 'withdrawn')) {
         $restaurant->update(['withdrawn_at' => now()]);
@@ -179,7 +179,7 @@ it('shows the requested branch without menu data when :dataset', function (strin
 })->with([
     'setup is pending' => ['pending', 'The menu for this branch is not available yet.'],
     'the branch is suspended' => ['suspended', 'This branch is temporarily out of service.'],
-    'the branch permanently closed' => ['closed', 'This branch has permanently closed.'],
+    'the branch closed' => ['closed', 'This branch is closed.'],
     'an active restaurant branch loses its public menu on withdrawal' => ['withdrawn', 'This restaurant is unavailable.'],
     'withdrawal overrides the closed branch picker' => ['withdrawn-closed', 'This restaurant is unavailable.'],
 ]);

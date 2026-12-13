@@ -18,7 +18,7 @@ use LogicException;
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'zones', 'workAreas', 'areaAssignments'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'closure_version', 'requires_access_review', 'tables', 'zones', 'workAreas', 'areaAssignments'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -29,6 +29,7 @@ class Branch extends Model
     {
         return [
             'location' => 'array', 'weekly_hours' => 'array',
+            'requires_access_review' => 'boolean',
             'table_service' => 'boolean', 'takeaway' => 'boolean', 'resource_period_started_at' => 'immutable_datetime',
         ];
     }
@@ -113,7 +114,7 @@ class Branch extends Model
 
     public function tableRevision(DiningTable $table): string
     {
-        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->time_zone, $this->resource_queue_version, $table], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->time_zone, $this->closure_version, $this->resource_queue_version, $table], JSON_THROW_ON_ERROR));
     }
 
     public function saveAvailabilityDraft(DiningTable $table, bool $active): void
@@ -216,7 +217,7 @@ class Branch extends Model
 
         return hash('sha256', json_encode([
             $this->restaurant_id, $this->id, $this->name, $this->state(), $this->time_zone, $this->table_service,
-            $this->resource_period_started_at, $this->resource_queue_version, $tables, $zones, $areas, $assignments,
+            $this->resource_period_started_at, $this->closure_version, $this->resource_queue_version, $tables, $zones, $areas, $assignments,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -285,7 +286,7 @@ class Branch extends Model
     public function state(): BranchState
     {
         return match (true) {
-            $this->permanently_closed_at !== null => BranchState::Closed,
+            $this->closed_at !== null => BranchState::Closed,
             (bool) $this->is_active => BranchState::Active,
             $this->suspended_at !== null => BranchState::Suspended,
             default => BranchState::Pending,

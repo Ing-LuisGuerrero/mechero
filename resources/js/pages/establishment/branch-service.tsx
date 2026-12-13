@@ -52,6 +52,7 @@ export type ServiceSetup = {
     blockers: string[];
     activationRevision: string | null;
     suspensionRevision: string | null;
+    serviceRoster: { id: number; name: string; owner: boolean }[] | null;
 };
 
 function hasTableDraft(table: DiningTable) {
@@ -262,6 +263,15 @@ export default function BranchService({
                         )}
                     </div>
                 )}
+            {branch.serviceRoster && !branch.activationRevision && (
+                <details className="space-y-2 border-t pt-3">
+                    <summary className="cursor-pointer font-medium">
+                        Service access after activation (
+                        {branch.serviceRoster.length})
+                    </summary>
+                    <ServiceRoster employees={branch.serviceRoster} />
+                </details>
+            )}
             {branch.suspensionRevision && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
                     <p className="flex items-center gap-2 font-medium">
@@ -430,6 +440,30 @@ function ModesDialog({
     );
 }
 
+function ServiceRoster({
+    employees,
+}: {
+    employees: NonNullable<ServiceSetup['serviceRoster']>;
+}) {
+    return (
+        <ul className="divide-y rounded-lg border px-3 text-sm">
+            {employees.map((employee) => (
+                <li
+                    key={employee.id}
+                    className="flex flex-wrap items-center justify-between gap-x-3 py-2"
+                >
+                    <span className="font-medium wrap-anywhere">
+                        {employee.name}
+                    </span>
+                    <span className="text-muted-foreground">
+                        {employee.owner ? 'Owner' : `Employee #${employee.id}`}
+                    </span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 function AvailabilityDialog({
     branch,
     selected,
@@ -443,6 +477,7 @@ function AvailabilityDialog({
     const form = useForm({
         revision: branch.suspensionRevision ?? branch.activationRevision,
         confirmed: true,
+        access_reviewed: false,
     });
     const suspending = branch.state === 'active';
     const initial = branch.state === 'pending';
@@ -490,6 +525,30 @@ function AvailabilityDialog({
                     <p>{selected}</p>
                     <p className="pt-2 text-muted-foreground">{transition}</p>
                 </div>
+                {branch.serviceRoster && (
+                    <section className="space-y-2 text-sm">
+                        <h3 className="font-semibold">
+                            Service access after activation (
+                            {branch.serviceRoster.length})
+                        </h3>
+                        <ServiceRoster employees={branch.serviceRoster} />
+                        <label className="flex items-start gap-2 pt-1 font-medium">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5 size-4 shrink-0 accent-primary"
+                                checked={form.data.access_reviewed}
+                                disabled={form.processing}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'access_reviewed',
+                                        event.target.checked,
+                                    )
+                                }
+                            />
+                            I reviewed who can enter Service at this branch.
+                        </label>
+                    </section>
+                )}
                 <p className="text-sm text-muted-foreground">
                     {note}
                     {initial &&
@@ -515,6 +574,9 @@ function AvailabilityDialog({
                     </Button>
                     <PendingActionButton
                         variant={suspending ? 'destructive' : 'default'}
+                        disabled={
+                            !!branch.serviceRoster && !form.data.access_reviewed
+                        }
                         processing={form.processing}
                         pendingLabel={pending}
                         status={`${pending} branch`}

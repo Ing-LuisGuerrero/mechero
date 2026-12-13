@@ -34,7 +34,7 @@ class ReactivationController extends Controller
             'employee' => $member->user->name, 'membership' => $membership, 'previous' => $this->previous($member),
             'catalog' => $directory->catalog($current_team, $request->user())['roles'],
             'closedBranchIds' => $current_team->closedBranchIds(),
-            'status' => $visible ? $status : null, 'pending' => $status === 'pending' ? $last->only('role_ids', 'expires_at') : null,
+            'status' => $visible ? $status : null, 'pending' => $status === 'pending' ? $last->only('role_ids', 'expires_at', 'needs_replacement') : null,
             'revision' => $this->revision($member, $last, $status), 'attempt' => (string) Str::uuid(),
         ]);
     }
@@ -79,6 +79,7 @@ class ReactivationController extends Controller
                         return $back->withErrors(['roles' => 'Select a different set or resend the existing request.']);
                     }
                     $offer->revision++;
+                    $offer->needs_replacement = false;
                 }
                 $offer->role_ids = $ids;
             }

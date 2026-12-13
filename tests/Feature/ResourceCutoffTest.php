@@ -802,6 +802,23 @@ it('keeps the reviewed queue separate from reactivation and never reopens a susp
     $this->assertDatabaseEmpty('branch_readiness_notices');
 });
 
+it('keeps the resource period and queue across reopening but requires a fresh cutoff review', function () {
+    $this->restaurant->createPendingBranch('west');
+    $this->put("$this->index/branches/west/headquarters", ($this->review)())->assertSessionHasNoErrors();
+    ($this->saveCapacity)(4);
+    ($this->queueCapacity)();
+    $this->post("$this->index/branches/centro/suspend", ['revision' => ($this->view)()['suspensionRevision'], 'confirmed' => true])->assertSessionHasNoErrors();
+    $old = ($this->cutoff)();
+    $this->closeBranch($this->restaurant, $this->branch);
+    $this->reopenBranch($this->restaurant, $this->branch);
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    expect($this->branch->refresh()->resource_period_started_at->equalTo($this->period))->toBeTrue()
+        ->and($this->table->fresh()->queued_capacity)->toBe(['people' => 4])->and($this->table->fresh()->capacity)->toBeNull();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    expect($this->table->fresh()->capacity)->toBe(4)->and($this->branch->fresh()->state())->toBe(BranchState::Suspended);
+});
+
 it('leaves the complete queue untouched if :dataset before cutoff confirmation', function (string $change) {
     ($this->saveCapacity)(4);
     ($this->queueCapacity)();
@@ -812,7 +829,7 @@ it('leaves the complete queue untouched if :dataset before cutoff confirmation',
         'ownership changes' => $this->restaurant->update(['owner_id' => User::factory()->create()->id]),
         'the owner loses verification' => $this->owner->forceFill(['email_verified_at' => null])->save(),
         'employment ends' => $this->restaurant->memberships()->update(['status' => 'inactive']),
-        'the branch closes' => $this->branch->forceFill(['permanently_closed_at' => now()])->save(),
+        'the branch closes' => $this->branch->forceFill(['closed_at' => now()])->save(),
         'the restaurant withdraws' => $this->restaurant->update(['withdrawn_at' => now()]),
     };
     $this->post($this->cutoffUrl, $review)->assertForbidden();

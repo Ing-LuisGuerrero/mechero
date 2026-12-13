@@ -134,7 +134,7 @@ it('denies a waiting terminal unlock when the owner :dataset the branch first', 
     expect($result)->toBe('unavailable');
     $this->assertDatabaseEmpty('terminal_employee_sessions');
     $this->assertDatabaseEmpty('service_pin_retries');
-})->with(['suspends' => ['suspend', 'suspensionRevision'], 'permanently closes' => ['closePermanently', 'closureRevision']]);
+})->with(['suspends' => ['suspend', 'suspensionRevision'], 'closes' => ['close', 'closureRevision']]);
 
 it('rejects a correct PIN on a second terminal when the fifth failure commits first', function () {
     $key = base64_encode(random_bytes(32));

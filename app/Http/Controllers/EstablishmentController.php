@@ -43,6 +43,8 @@ class EstablishmentController extends Controller
 
         return Inertia::render('establishment', $configuration + [
             'requiresMfa' => $request->user()->hasEnabledTwoFactorAuthentication(),
+            'closedBranches' => $management->branchesFor(ManagementAction::ViewClosedBranches)->orderBy('name')->orderBy('slug')->get()
+                ->map(fn (Branch $branch) => $this->availability->reopeningReview($current_team, $branch)),
             'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'countries' => Countries::getNames('en'),
             'currencies' => $this->currencies(),
@@ -493,9 +495,11 @@ class EstablishmentController extends Controller
 
     public function activate(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
-        $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
-        if (! $this->availability->activate($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
-            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'Branch readiness changed. Review the latest requirements before confirming again.']);
+        $data = $request->validate([
+            'revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted'], 'access_reviewed' => ['sometimes', 'boolean'],
+        ]);
+        if (! $this->availability->activate($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'], $request->boolean('access_reviewed'))) {
+            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'Branch readiness changed. Review the latest requirements and Service access before confirming again.']);
         }
 
         return $this->saved($current_team, "Branch /$branch->slug is active. Its menu is public and authorized staff can enter Service.");
@@ -511,7 +515,7 @@ class EstablishmentController extends Controller
         return $this->saved($current_team, "Branch /$branch->slug is suspended. Its menu and Service are temporarily unavailable.");
     }
 
-    public function closePermanently(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    public function close(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
         $back = to_route('establishment.index', $current_team);
         $validator = Validator::make($request->all(), [
@@ -523,7 +527,7 @@ class EstablishmentController extends Controller
 
         $data = $validator->validated();
         try {
-            $closed = $this->availability->closePermanently(
+            $closed = $this->availability->close(
                 $current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'],
                 $data['password'], $data['code'] ?? null, $data['recovery_code'] ?? null,
             );
@@ -534,7 +538,17 @@ class EstablishmentController extends Controller
             return $back->withErrors(['revision' => 'Review the latest branch details. To close headquarters, first make another branch headquarters.']);
         }
 
-        return $this->saved($current_team, "Branch /$branch->slug closed permanently. Its history and menu link are preserved.");
+        return $this->saved($current_team, "Branch /$branch->slug closed. You can reopen it under Closed branches.");
+    }
+
+    public function reopen(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
+        if (! $this->availability->reopen($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
+            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'Review the latest branch details before reopening.']);
+        }
+
+        return $this->saved($current_team, "Branch /$branch->slug reopened for setup. Service stays off until activation.");
     }
 
     public function store(Request $request, Team $current_team): RedirectResponse
@@ -646,7 +660,7 @@ class EstablishmentController extends Controller
         $version = $headquarters->version;
         $region = $restaurant->only(['country', 'currency', 'language', 'date_format', 'clock']);
         $business = $restaurant->business_details;
-        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $business, $version, $branches], JSON_THROW_ON_ERROR));
+        $revision = hash('sha256', json_encode([$restaurant->id, $restaurant->name, $region, $business, $version, $branches, $locations->pluck('closure_version')], JSON_THROW_ON_ERROR));
 
         // Publishing a new menu invalidates activation reviews, not unrelated profile edits.
         if ($includeReadiness) {

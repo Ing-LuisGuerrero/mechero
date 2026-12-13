@@ -32,7 +32,7 @@ class ProductAreaAssignment extends Model
             ->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'queued']));
 
         return hash('sha256', json_encode([
-            $branch->id, $branch->name, $branch->state(), $branch->time_zone, $branch->resource_queue_version,
+            $branch->id, $branch->name, $branch->state(), $branch->time_zone, $branch->closure_version, $branch->resource_queue_version,
             $this->getAttributes(), $this->product->name, $areas,
         ], JSON_THROW_ON_ERROR));
     }

@@ -297,10 +297,10 @@ export default function EmployeeInvitations({
                                         </p>
                                         {offer.needsReplacement && (
                                             <p className="font-medium text-destructive">
-                                                A branch covered by this role
-                                                has permanently closed. The
-                                                recipient needs a different role
-                                                before they can accept.
+                                                A branch closed after this role
+                                                was offered. The recipient needs
+                                                a different role before they can
+                                                accept.
                                             </p>
                                         )}
                                         <p className="text-muted-foreground">

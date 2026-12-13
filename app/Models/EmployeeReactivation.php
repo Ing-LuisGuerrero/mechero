@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
  * @property list<int> $previous_roles
  * @property list<int> $role_ids
  * @property int $revision
+ * @property bool $needs_replacement
  * @property string $status
  * @property CarbonImmutable $expires_at
  */
@@ -31,7 +32,7 @@ class EmployeeReactivation extends Model
 
     protected function casts(): array
     {
-        return ['previous_roles' => 'array', 'role_ids' => 'array', 'expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime'];
+        return ['previous_roles' => 'array', 'role_ids' => 'array', 'expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'needs_replacement' => 'boolean'];
     }
 
     public static function cancelPending(int $restaurant, ?Membership $member = null): void
@@ -64,6 +65,10 @@ class EmployeeReactivation extends Model
     /** @return list<RoleSnapshot>|null */
     public function selectableRoles(Team $restaurant, EffectivePermissions $permissions): ?array
     {
+        if ($this->needs_replacement) {
+            return null;
+        }
+
         $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereKey($this->role_ids)->orderBy('id')->get();
         if ($roles->isEmpty() || $roles->modelKeys() !== $this->role_ids || ! $roles->every(fn ($role) => $permissions->branchesAreSelectable($restaurant, $role->grants))) {
             return null;

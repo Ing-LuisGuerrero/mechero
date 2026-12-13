@@ -71,7 +71,7 @@ it('requires a matching screen and fresh account verification even for the owner
     $this->assertDatabaseEmpty('service_terminals');
 });
 
-it('allows terminal renewal while suspended but preserves the original deadline if the branch then closes permanently', function () {
+it('allows terminal renewal while suspended but preserves the original deadline if the branch then closes', function () {
     $this->branch->update(['is_active' => true]);
     $index = "https://localhost/{$this->restaurant->slug}/establishment";
     $branches = $this->get($index)->assertOk()->inertiaProps('branches');
@@ -93,10 +93,19 @@ it('allows terminal renewal while suspended but preserves the original deadline 
     $authorize($this->pairing->start($this->browser)['proof']);
     $expiry = ServiceTerminal::sole()->expiresAt();
     $this->time = $this->time->addMinute();
-    $this->closeBranchPermanently($this->restaurant, $this->branch);
+    $this->closeBranch($this->restaurant, $this->branch);
     $this->pairing->start($this->browser);
     $this->postJson("$this->url/pair", ['code' => $this->pairing->pending($this->browser)['code'], 'name' => 'Front desk'])->assertNotFound();
     expect(ServiceTerminal::sole()->expiresAt())->toEqual($expiry);
+});
+
+it('rejects a pairing confirmed before a pending branch closed and reopened', function () {
+    $data = ($this->review)();
+    $this->postJson("$this->url/confirm", $data)->assertOk();
+    $this->closeBranch($this->restaurant, $this->branch);
+    $this->reopenBranch($this->restaurant, $this->branch);
+    expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow(HttpException::class);
+    $this->assertDatabaseEmpty('service_terminals');
 });
 
 it('binds a single use to the original screen and never extends the deadline on a second start', function () {
@@ -127,7 +136,7 @@ it('does not authorize a terminal after :dataset', function (string $change, str
         'sign-out' => app(DashboardSessions::class)->end($this->credential),
         'renaming' => $this->branch->update(['name' => 'South']),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
-        'closure' => $this->closeBranchPermanently($this->restaurant, $this->branch),
+        'closure' => $this->closeBranch($this->restaurant, $this->branch),
     };
     expect(fn () => $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof))->toThrow($exception);
 })->with([

@@ -122,7 +122,7 @@ it('blocks names and verification after :dataset', function (string $change) {
         'expiry' => $this->time = $this->time->addDays(30),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
         'suspension' => $this->north->update(['is_active' => false]),
-        'closure' => $this->north->forceFill(['permanently_closed_at' => $this->time])->save(),
+        'closure' => $this->north->forceFill(['closed_at' => $this->time])->save(),
         'rotation' => $this->device->forceFill(['credential_hash' => hash('sha256', random_bytes(32))])->save(),
         'revocation' => $this->device->forceFill(['revoked_at' => $this->time])->save(),
         'restaurant change' => $this->restaurant = app(CreateTeam::class)->handle($this->owner, 'Other'),
@@ -187,7 +187,7 @@ it('allows pairing without list permission and rechecks the administrator’s br
 it('lets a revoke-only administrator confirm one device even after closure and withdrawal', function () {
     ($this->grant)(AccessPermission::RevokeTerminals);
     $other = ($this->terminal)($this->north);
-    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->north);
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranch($this->restaurant, $this->north);
     $this->getJson($this->url)->assertOk()->assertJsonCount(2, 'terminals');
     $this->restaurant->update(['withdrawn_at' => $this->time]);
     $this->dashboardAs($this->employee, $this->restaurant)->getJson($this->url)->assertForbidden();

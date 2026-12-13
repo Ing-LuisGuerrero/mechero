@@ -11,7 +11,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { closePermanently } from '@/routes/establishment';
+import { close as closeBranch } from '@/routes/establishment';
 import { useProfileSubmission } from './profile-dialog';
 
 export default function CloseBranchDialog({
@@ -51,10 +51,11 @@ export default function CloseBranchDialog({
                         tabIndex={-1}
                         className="pr-6 leading-snug outline-none"
                     >
-                        Close branch permanently?
+                        Close branch?
                     </DialogTitle>
                     <DialogDescription>
-                        This can’t be undone. Other branches won’t change.
+                        You can reopen this branch at any time. Other branches
+                        won’t change.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm wrap-anywhere">
@@ -67,7 +68,7 @@ export default function CloseBranchDialog({
                             : branch.name}{' '}
                         /{branch.slug}
                     </p>
-                    <p>{state} → Permanently closed</p>
+                    <p>{state} → Closed</p>
                 </div>
                 <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
                     <li>Service ends here, including on shared terminals.</li>
@@ -81,7 +82,7 @@ export default function CloseBranchDialog({
                     </li>
                 </ul>
                 <Form
-                    {...closePermanently.form([restaurant, branch.slug])}
+                    {...closeBranch.form([restaurant, branch.slug])}
                     headers={options.headers}
                     options={{ preserveScroll: options.preserveScroll }}
                     onError={options.onError}
@@ -112,7 +113,7 @@ export default function CloseBranchDialog({
                                     required
                                     disabled={processing}
                                 />
-                                I understand this branch cannot reopen.
+                                I understand Service will stop at this branch.
                             </label>
                             {Object.values(errors)[0] && (
                                 <p
@@ -136,9 +137,9 @@ export default function CloseBranchDialog({
                                     variant="destructive"
                                     processing={processing}
                                     pendingLabel="Closing"
-                                    status="Closing branch permanently"
+                                    status="Closing branch"
                                 >
-                                    Close branch permanently
+                                    Close branch
                                 </PendingActionButton>
                             </DialogFooter>
                         </>

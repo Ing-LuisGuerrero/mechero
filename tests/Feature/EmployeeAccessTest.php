@@ -554,14 +554,14 @@ it('finds Service access for PIN preparation when the covered branch is not acti
 });
 
 it('finds Service access for PIN preparation through an all-branches role only when a non-closed branch exists', function () {
-    $this->restaurant->branches()->update(['permanently_closed_at' => now(), 'is_active' => false]);
+    $this->restaurant->branches()->update(['closed_at' => now(), 'is_active' => false]);
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
 
     $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future', 'is_active' => false]);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue();
-    DB::table('branches')->where('id', $future->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $future->id)->update(['closed_at' => now()]);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse()
         ->and($role->fresh()->grants)->toBe(['service:access' => ['scope' => 'all_branches', 'branch_ids' => []]]);
 });
@@ -572,7 +572,7 @@ it('does not find Service access for PIN preparation through terminal permission
     $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $north);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $terminal);
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeFalse();
 
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $south);
@@ -582,10 +582,10 @@ it('does not find Service access for PIN preparation through terminal permission
         ->and($north->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id]);
 });
 
-it('finds Service access for PIN preparation when at least one covered branch is not permanently closed', function () {
+it('finds Service access for PIN preparation when at least one covered branch is not closed', function () {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     $this->south->update(['is_active' => false]);
 
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->employee))->toBeTrue()
@@ -649,7 +649,7 @@ it('does not find available Service access or PIN preparation access in personal
 
 it('finds Service access for owner PIN preparation only when a non-closed branch exists', function () {
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeTrue();
-    DB::table('branches')->where('restaurant_id', $this->restaurant->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('restaurant_id', $this->restaurant->id)->update(['closed_at' => now()]);
     expect($this->permissions->hasServiceAccessForPinPreparation($this->restaurant, $this->owner))->toBeFalse();
     $this->assertDatabaseCount('role_assignments', 0);
 });
@@ -669,7 +669,7 @@ it('finds available Service access only at currently active non-closed branches 
     }
     DB::table('branches')->where('id', $this->north->id)->update(['is_active' => true]);
     expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $this->employee, $this->north))->toBeTrue();
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     foreach ([$this->employee, $this->owner] as $actor) {
         expect($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->north))->toBeFalse()
             ->and($this->permissions->hasAvailableServiceAccess($this->restaurant, $actor, $this->south))->toBeTrue();
@@ -857,12 +857,12 @@ test('branch templates require explicit valid scope and personnel scope cannot b
     [Template::EmployeeAdministrator, Scope::Restaurant, [1]],
 ]);
 
-test('foreign or permanently closed branches reject the entire named definition', function (string $case) {
+test('foreign or closed branches reject the entire named definition', function (string $case) {
     $branch = $case === 'foreign'
         ? Team::factory()->create()->branches()->create(['name' => 'Foreign', 'slug' => 'foreign'])
         : $this->south;
     if ($case === 'closed') {
-        DB::table('branches')->where('id', $branch->id)->update(['permanently_closed_at' => now()]);
+        DB::table('branches')->where('id', $branch->id)->update(['closed_at' => now()]);
     }
     $definition = new RoleDefinition($this->restaurant->id, 'Mixed', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $branch->id]);
     expect(fn () => $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid()))->toThrow(DomainException::class)
@@ -1150,11 +1150,11 @@ test('restaurant and branch identity isolation is enforced independently of the 
     expect(fn () => $this->roles->removalRetainsAccess($other, $this->owner, $this->employee, $role))->toThrow(ModelNotFoundException::class);
 });
 
-it('retains a mixed role after permanent closure but blocks new grants and still allows removal', function () {
+it('retains a mixed role after closure but blocks new grants and still allows removal', function () {
     $ids = [$this->north->id, $this->south->id];
     $role = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, $ids);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
-    $this->dashboardAs($this->owner, $this->restaurant)->closeBranchPermanently($this->restaurant, $this->south);
+    $this->dashboardAs($this->owner, $this->restaurant)->closeBranch($this->restaurant, $this->south);
     $other = employeeAt($this->restaurant);
     expect($this->permissions->roles($this->restaurant, $this->employee)->sole()->grants['service:access']['branch_ids'])->toBe($ids)
         ->and(fn () => ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, $ids))->toThrow(DomainException::class)
@@ -1298,7 +1298,7 @@ test('catalog distinguishes duplicate unused snapshots and preserves named and f
     $duplicate = ($this->createRole)(Template::TerminalAdministrator, Scope::AllBranches, [], 'Same name');
     $before = $directory->catalog($this->restaurant, $this->owner);
     $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future']);
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     $catalog = $directory->catalog($this->restaurant, $this->owner);
 
     expect($catalog)->toBe($before)
@@ -1399,7 +1399,7 @@ test('removal preview compares the same permission in overlapping scope rather t
     'both cover current and future branches' => [Scope::AllBranches, [], Template::ServiceAccess, Scope::AllBranches, [], true],
 ]);
 
-it('does not promise retained Service access when only a permanently closed branch overlaps', function (bool $allBranches) {
+it('does not promise retained Service access when only a closed branch overlaps', function (bool $allBranches) {
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $other = $allBranches
         ? ($this->createRole)(Template::ServiceAccess, Scope::AllBranches)
@@ -1409,7 +1409,7 @@ it('does not promise retained Service access when only a permanently closed bran
     }
     $this->north->update(['is_active' => false]);
     expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $other))->toBeTrue();
-    $this->north->forceFill(['permanently_closed_at' => now()])->save();
+    $this->north->forceFill(['closed_at' => now()])->save();
     foreach ([$north, $other] as $role) {
         expect($this->roles->removalRetainsAccess($this->restaurant, $this->owner, $this->employee, $role))->toBeFalse();
     }
@@ -1528,7 +1528,7 @@ test('creation review cannot preserve eligibility lost before confirmation', fun
     // Lifecycle writers are outside this slice. Mutate disposable fixtures to
     // verify that review does not reserve authority or branch selectability.
     match ($change) {
-        'branch closure' => DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]),
+        'branch closure' => DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => now()]),
         'inactive employment' => $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]),
     };
@@ -1577,7 +1577,7 @@ test('delegation reads return only current restaurant identity and selected immu
     $this->roles->create($foreign, $this->owner, $foreignDefinition, $foreignDefinition->revision(), (string) Str::uuid());
     $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future']);
     // Preserve existing named references even when a branch is no longer selectable.
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     DB::table('users')->where('id', $this->employee->id)->update(['name' => 'Current identity']);
     $this->owner->update(['current_team_id' => $foreign->id]);
 
@@ -1694,7 +1694,7 @@ test('assignment choices keep branch preparation separate from closed scopes and
     $url = route('delegation.edit', [$this->restaurant, $this->permissions->activeEmployment($this->restaurant, $actor)->id]);
     $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page
         ->where('roles.0.removalOnly', false)->where('roles.1.removalOnly', false));
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     $this->get($url)->assertInertia(fn ($page) => $page
         ->where('roles.0.removalOnly', true)->where('roles.1.removalOnly', true)
         ->where('roles.2.removalOnly', false)->where('roles.3.removalOnly', false));
@@ -1799,7 +1799,7 @@ it('offers non-active branch roles for invitations but excludes whole closed sco
     $this->north->update(['is_active' => false]);
     expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([$north->id, $mixed->id, $south->id, $all->id, $personnel->id]);
 
-    DB::table('branches')->where('id', $this->north->id)->update(['permanently_closed_at' => now()]);
+    DB::table('branches')->where('id', $this->north->id)->update(['closed_at' => now()]);
     expect($this->roles->invitationRoleChoices($this->restaurant, $this->owner, $action))->toBe([$south->id, $all->id, $personnel->id])
         ->and($mixed->fresh()->grants['service:access']['branch_ids'])->toBe([$this->north->id, $this->south->id]);
     DB::table('teams')->where('id', $this->restaurant->id)->update(['withdrawn_at' => now()]);

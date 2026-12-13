@@ -115,7 +115,7 @@ class PersonalServiceSessions extends PersonalAreaSessions
             $session = $this->findSession($credential);
             $actor = User::query()->sharedLock()->findOrFail($session->user_id);
             $current = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->sharedLock()->find($restaurant->id);
-            $destination = $current?->branches()->where('is_active', true)->whereNull('permanently_closed_at')->sharedLock()->find($branch->id);
+            $destination = $current?->branches()->where('is_active', true)->whereNull('closed_at')->sharedLock()->find($branch->id);
             $session = PersonalServiceSession::query()->sharedLock()->findOrFail($session->id);
             $this->requireValid($session, $actor, $this->clock->now());
             if (! $current || ! $destination || ! $this->permissions->has($current, $actor, AccessPermission::AccessService, $destination)) {

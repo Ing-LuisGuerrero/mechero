@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property bool $authorized_as_owner
  * @property int $role_snapshot_id
  * @property int $revision
+ * @property bool $needs_replacement
  * @property string $status
  * @property CarbonImmutable $expires_at
  * @property int|null $respondent_id
@@ -43,7 +44,7 @@ class EmployeeInvitation extends Model
 
     protected function casts(): array
     {
-        return ['expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'authorized_as_owner' => 'boolean'];
+        return ['expires_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'authorized_as_owner' => 'boolean', 'needs_replacement' => 'boolean'];
     }
 
     /** @return BelongsTo<RoleSnapshot, $this> */

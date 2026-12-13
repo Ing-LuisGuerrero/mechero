@@ -74,7 +74,7 @@ it('refuses a previously eligible PIN change after :dataset', function (string $
     $data = ($this->review)();
     match ($change) {
         'withdrawal' => $this->restaurant->forceFill(['withdrawn_at' => now()])->save(),
-        'closure' => $this->branch->forceFill(['permanently_closed_at' => now()])->save(),
+        'closure' => $this->branch->forceFill(['closed_at' => now()])->save(),
         'deactivation' => $this->member->update(['status' => EmploymentStatus::Inactive]),
         'role loss' => $this->roles->remove($this->restaurant, $this->owner, $this->employee, $this->role),
     };

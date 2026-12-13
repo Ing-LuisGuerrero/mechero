@@ -319,7 +319,7 @@ test('an owner sees which pending invitation needs a different role after a bran
     const offer = page
         .getByRole('article')
         .filter({ hasText: 'terrace@example.test' });
-    await expect(offer).toContainText('permanently closed');
+    await expect(offer).toContainText('closed');
     await expect(offer.getByText('Resend')).toHaveCount(0);
     await expect(offer.getByText('Cancel invitation')).toBeEnabled();
     const deadline = await offer.locator('time').getAttribute('datetime');
@@ -329,7 +329,7 @@ test('an owner sees which pending invitation needs a different role after a bran
     await page.getByRole('option', { name: /Floor team/ }).click();
     await offer.getByText('Save role').click();
     await expect(offer.getByText('Resend')).toBeEnabled();
-    await expect(offer).not.toContainText('permanently closed');
+    await expect(offer).not.toContainText('closed');
     await expect(offer.locator('time')).toHaveAttribute('datetime', deadline!);
 });
 
@@ -516,9 +516,7 @@ test('removal does not promise Service access when roles overlap only at a close
     await openEmployee(page, 'Eva Luna');
     await page.getByRole('link', { name: /Manage roles for Eva Luna/ }).click();
     await expect(
-        page
-            .getByRole('article')
-            .getByText('Terrace (permanently closed), Garden'),
+        page.getByRole('article').getByText('Terrace (closed), Garden'),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: 'Remove role' })).toHaveCount(
         2,
@@ -544,7 +542,7 @@ test('the directory and catalog identify the closed branch without hiding the re
             .filter({ hasText: 'Outdoor team' });
         await role.locator('summary').click();
         await expect(
-            role.getByText('Terrace (permanently closed), Garden', {
+            role.getByText('Terrace (closed), Garden', {
                 exact: true,
             }),
         ).toBeVisible();
@@ -1187,11 +1185,11 @@ test('an inactive employee can accept replacement roles after a branch closes wi
         '-r',
         `
         $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
-        $db->exec("UPDATE branches SET permanently_closed_at = CURRENT_TIMESTAMP WHERE slug = 'cafe-patio'");
+        $db->exec("UPDATE branches SET closed_at = CURRENT_TIMESTAMP WHERE slug = 'cafe-patio'");
     `,
     ]);
     await page.reload();
-    await expect(page.getByRole('alert')).toContainText('permanently closed');
+    await expect(page.getByRole('alert')).toContainText('closed');
     await expect(patio).toBeDisabled();
     await expect(resend).toBeDisabled();
     await expect(

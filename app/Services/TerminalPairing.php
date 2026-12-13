@@ -67,7 +67,7 @@ final class TerminalPairing
      */
     public function review(Team $restaurant, User $actor, int $session, int $branchId, string $code, string $name, #[SensitiveParameter] array $confirmation): array
     {
-        $branch = $restaurant->branches()->whereNull('permanently_closed_at')->sharedLock()->findOrFail($branchId);
+        $branch = $restaurant->branches()->whereNull('closed_at')->sharedLock()->findOrFail($branchId);
         $this->authorize($restaurant, $actor, $branch);
         $pair = DB::table('terminal_pairings')->where('code', $code)->lockForUpdate()->first();
         abort_unless($pair && $this->live($pair) && ! $pair->revision, 409);
@@ -113,7 +113,7 @@ final class TerminalPairing
             $restaurant = Team::query()->where('is_personal', false)->lockForUpdate()->findOrFail(Branch::findOrFail($branchId)->restaurant_id);
             $session = DashboardSession::query()->sharedLock()->findOrFail($sessionId);
             $this->sessions->requireCurrentAccess($restaurant, $actor, $session);
-            $branch = $restaurant->branches()->whereNull('permanently_closed_at')->sharedLock()->findOrFail($branchId);
+            $branch = $restaurant->branches()->whereNull('closed_at')->sharedLock()->findOrFail($branchId);
             $this->authorize($restaurant, $actor, $branch);
             $pair = (clone $query)->lockForUpdate()->first();
             abort_unless($pair && $this->live($pair) && hash_equals($revision, $this->revision($restaurant, $actor, $session->id, $branch, $pair, $pair->name)), 409);
@@ -151,7 +151,7 @@ final class TerminalPairing
     private function revision(Team $restaurant, User $actor, int $session, Branch $branch, stdClass $pair, string $name): string
     {
         return hash_hmac('sha256', json_encode(['authorize-terminal', $actor->id, $actor->loginFingerprint(), $session,
-            $restaurant->id, $restaurant->name, $branch->id, $branch->name, $branch->label(), $name, $pair->browser_hash,
+            $restaurant->id, $restaurant->name, $branch->id, $branch->name, $branch->label(), $branch->closure_version, $name, $pair->browser_hash,
             $pair->code, $pair->identifier, $pair->expires_at, $pair->source_generation, $pair->provisional_hash], JSON_THROW_ON_ERROR), config('app.key'));
     }
 }

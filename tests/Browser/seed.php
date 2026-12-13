@@ -38,7 +38,8 @@ $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assi
 $patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
 $garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zones@example.test']), 'Casa Roble', 'casa-roble', 'centro');
 $terrace = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'capacity@example.test']), 'Casa Palma', 'casa-palma', 'centro');
-$mirto = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'closure@example.test']), 'Casa Mirto', 'casa-mirto', 'centro');
+$mirtoOwner = User::factory()->create(['email' => 'closure@example.test', 'name' => 'Rosa Vidal']);
+$mirto = app(CreateTeam::class)->handle($mirtoOwner, 'Casa Mirto', 'casa-mirto', 'centro');
 $lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
 $terminalRestaurant = app(CreateTeam::class)->handle($lead, 'Casa Cobre', 'casa-cobre', 'centro');
 $centro = $terminalRestaurant->branches()->sole();
@@ -83,6 +84,14 @@ $definition = new RoleDefinition($shop->id, 'Manager', RoleTemplate::EmployeeAdm
 $roles = app(RoleAdministration::class);
 $role = $roles->create($shop, $employer, $definition, $definition->revision(), (string) Str::uuid());
 $roles->assign($shop, $employer, $manager, $role);
+
+$definition = new RoleDefinition($mirto->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+$floor = $roles->create($mirto, $mirtoOwner, $definition, $definition->revision(), (string) Str::uuid());
+foreach (['Lina Ortiz', 'Mateo Cruz'] as $name) {
+    $employee = User::factory()->create(compact('name'));
+    $mirto->members()->attach($employee);
+    $roles->assign($mirto, $mirtoOwner, $employee, $floor);
+}
 
 $personal = User::factory()->create(['email' => 'service@example.test']);
 $location = app(CreateTeam::class)->handle($personal, 'Casa Verde');
@@ -144,7 +153,7 @@ $definition = new RoleDefinition($cafe->id, 'Outdoor team', RoleTemplate::Servic
 $outdoorRole = $roles->create($cafe, $owner, $definition, $definition->revision(), (string) Str::uuid());
 $roles->assign($cafe, $owner, $outdoor, $outdoorRole);
 $roles->assign($cafe, $owner, $outdoor, $terraceRole);
-$terrace->forceFill(['permanently_closed_at' => now()])->save();
+$terrace->forceFill(['closed_at' => now()])->save();
 $returning = User::factory()->create(['name' => 'Inés Mora', 'email' => 'returning@example.test']);
 $cafe->members()->attach($returning, ['status' => 'inactive']);
 $departing = User::factory()->create(['name' => 'Alma Reyes', 'email' => 'leaving@example.test']);

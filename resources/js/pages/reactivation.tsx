@@ -14,7 +14,11 @@ type Props = {
     closedBranchIds: number[];
     previous: number[];
     status: string | null;
-    pending: { role_ids: number[]; expires_at: string } | null;
+    pending: {
+        role_ids: number[];
+        expires_at: string;
+        needs_replacement: boolean;
+    } | null;
     revision: string;
     attempt: string;
 };
@@ -49,9 +53,9 @@ export default function Reactivation({
             )
             .map((role) => role.id),
     );
-    const needsReplacement = pending?.role_ids.some((id) =>
-        unavailable.has(id),
-    );
+    const needsReplacement =
+        pending?.needs_replacement ||
+        pending?.role_ids.some((id) => unavailable.has(id));
     const slug = currentTeam!.slug;
     function submit(action: 'send' | 'replace' | 'cancel' | 'resend') {
         router.visit(update([slug, membership]), {
@@ -110,9 +114,9 @@ export default function Reactivation({
                             role="alert"
                             className="text-sm font-medium text-destructive"
                         >
-                            A branch in this request has permanently closed.
-                            Choose replacement roles to let {employee} accept
-                            the request.
+                            A branch closed after this request was sent. Choose
+                            replacement roles to let {employee} accept the
+                            request.
                         </p>
                     )}
                     <ReactivationRoles roles={roles(pending.role_ids)} />
@@ -189,8 +193,8 @@ export default function Reactivation({
                                         <RoleDetails role={role} />
                                         {unavailable.has(role.id) && (
                                             <p className="pb-3 text-sm text-muted-foreground">
-                                                Unavailable: includes a
-                                                permanently closed branch.
+                                                Unavailable: includes a closed
+                                                branch.
                                             </p>
                                         )}
                                     </div>

@@ -967,7 +967,7 @@ test('an owner can complete a branch profile in stages without opening the branc
     ).toBe(true);
 });
 
-test('an owner must review a branch again after a headquarters change and confirm their identity to close it permanently', async ({
+test('the owner confirms closure, reopens for setup and reviews current Service access before restoring the menu', async ({
     page,
     context,
 }) => {
@@ -977,12 +977,12 @@ test('an owner must review a branch again after a headquarters change and confir
     await page.locator('#password').fill('password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const close = (slug: string) =>
-        page.getByRole('button', { name: `Close /${slug} permanently` });
+        page.getByRole('button', { name: `Close branch /${slug}` });
     const dialog = page.getByRole('dialog');
     const password = dialog.getByLabel('Your account password');
     const checkbox = dialog.getByRole('checkbox');
     const submit = dialog.getByRole('button', {
-        name: 'Close branch permanently',
+        name: 'Close branch',
     });
     await close('plaza').click();
     await expect(dialog).toContainText('Plaza /plaza');
@@ -993,7 +993,7 @@ test('an owner must review a branch again after a headquarters change and confir
         .click();
     await other.getByRole('button', { name: 'Change headquarters' }).click();
     await expect(
-        other.getByRole('button', { name: 'Close /centro permanently' }),
+        other.getByRole('button', { name: 'Close branch /centro' }),
     ).toBeVisible();
     await password.fill('password');
     await checkbox.check();
@@ -1003,7 +1003,7 @@ test('an owner must review a branch again after a headquarters change and confir
     );
     await expect(close('plaza')).toHaveCount(0);
     await close('centro').click();
-    await expect(dialog).toContainText('Active → Permanently closed');
+    await expect(dialog).toContainText('Active → Closed');
     await expect(password).toHaveValue('');
     await password.fill('wrong');
     await checkbox.check();
@@ -1052,10 +1052,55 @@ test('an owner must review a branch again after a headquarters change and confir
     ).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Plaza' })).toBeVisible();
     await other.reload();
+    await expect(other.getByText('This branch is closed.')).toBeVisible();
+    await expect(other.getByText('Water')).toHaveCount(0);
+    const closed = page.getByRole('region', { name: 'Closed branches' });
+    const reopen = closed.getByRole('button', {
+        name: 'Reopen branch /centro',
+    });
+    await reopen.click();
+    await expect(dialog).toContainText('Closed → Suspended');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await reopen.click();
+    await dialog.getByRole('button', { name: 'Reopen branch' }).click();
+    await expect(closed).toHaveCount(0);
+    await expect(page.getByText('Service suspended')).toBeVisible();
+    await other.reload();
     await expect(
-        other.getByText('This branch has permanently closed.'),
+        other.getByText('This branch is temporarily out of service.'),
     ).toBeVisible();
     await expect(other.getByText('Water')).toHaveCount(0);
+
+    const review = page.getByRole('button', { name: 'Review reactivation' });
+    const activate = dialog.getByRole('button', { name: 'Reactivate branch' });
+    await review.click();
+    await expect(dialog.getByRole('listitem')).toHaveCount(3);
+    await expect(dialog).toContainText('Lina Ortiz');
+    await expect(activate).toBeDisabled();
+    await checkbox.check();
+    await other.goto('/casa-mirto/employees');
+    await other.getByRole('button', { name: 'Lina Ortiz, employee #' }).click();
+    await other
+        .getByRole('link', { name: /Manage roles for Lina Ortiz/ })
+        .click();
+    await other.getByRole('button', { name: 'Remove role' }).click();
+    await expect(other.getByText('Role removed.')).toBeVisible();
+    await activate.click();
+    await expect(page.getByRole('alert')).toContainText('Service access');
+    await review.click();
+    await expect(checkbox).not.toBeChecked();
+    await expect(dialog.getByRole('listitem')).toHaveCount(2);
+    await expect(dialog).not.toContainText('Lina Ortiz');
+    await expect(dialog).toContainText('Rosa Vidal');
+    await expect(dialog).toContainText('Mateo Cruz');
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await checkbox.check();
+    await activate.click();
+    await expect(page.getByText('Service available')).toBeVisible();
+    await other.goto('/casa-mirto/menu/centro');
+    await expect(other.getByText('Water')).toBeVisible();
     await other.close();
 });
 

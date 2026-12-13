@@ -57,6 +57,26 @@ class EffectivePermissions
                 || ($grant['scope'] === PermissionScope::NamedBranches->value && in_array($branch->getKey(), $grant['branch_ids'], true)));
     }
 
+    /**
+     * Current Service grants, independent of availability, PINs and device authorization.
+     *
+     * @return Collection<int, Membership>
+     */
+    public function serviceEmployees(Team $restaurant, Branch $branch): Collection
+    {
+        if ($branch->restaurant_id !== $restaurant->id || $restaurant->withdrawn_at !== null) {
+            return new Collection;
+        }
+
+        $roleIds = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()
+            ->filter(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch))->modelKeys();
+        $assigned = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)->whereIn('role_snapshot_id', $roleIds)->select('membership_id');
+
+        return $restaurant->memberships()->where('status', EmploymentStatus::Active)
+            ->where(fn ($query) => $query->where('user_id', $restaurant->owner_id)->orWhereIn('id', $assigned))
+            ->with('user:id,name')->orderBy('id')->get();
+    }
+
     /** @return list<array{id: int, name: string}> Discovery only, never an authorization decision. */
     public function availableServiceBranches(Team $restaurant, User $user): array
     {
@@ -67,7 +87,7 @@ class EffectivePermissions
 
         $roles = $this->roles($restaurant, $user);
 
-        $branches = $restaurant->branches()->where('is_active', true)->whereNull('permanently_closed_at')
+        $branches = $restaurant->branches()->where('is_active', true)->whereNull('closed_at')
             ->orderBy('name')->orderBy('id')->get()
             ->filter(fn (Branch $branch) => $restaurant->owner_id === $user->id || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch)));
         $available = [];
@@ -92,7 +112,7 @@ class EffectivePermissions
         foreach ($locations as $branch) {
             $view = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::ViewTerminals, $branch));
             $revoke = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::RevokeTerminals, $branch));
-            $authorize = ! $restaurant->withdrawn_at && ! $branch->permanently_closed_at && ($owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AuthorizeTerminals, $branch)));
+            $authorize = ! $restaurant->withdrawn_at && ! $branch->closed_at && ($owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AuthorizeTerminals, $branch)));
             if ($view || $revoke || $authorize) {
                 $branches[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'view' => $view, 'revoke' => $revoke, 'authorize' => $authorize];
             }
@@ -120,7 +140,7 @@ class EffectivePermissions
             }
 
             $branch = $restaurant->branches()->where('is_active', true)
-                ->whereNull('permanently_closed_at')->find($branch->id);
+                ->whereNull('closed_at')->find($branch->id);
 
             return $branch !== null && $this->has($restaurant, $user, AccessPermission::AccessService, $branch);
         });
@@ -138,7 +158,7 @@ class EffectivePermissions
                 return false;
             }
 
-            foreach ($restaurant->branches()->whereNull('permanently_closed_at')->get() as $branch) {
+            foreach ($restaurant->branches()->whereNull('closed_at')->get() as $branch) {
                 if ($this->has($restaurant, $user, AccessPermission::AccessService, $branch)) {
                     return true;
                 }
@@ -226,7 +246,7 @@ class EffectivePermissions
     {
         foreach ($grants as $grant) {
             if ($grant['scope'] === PermissionScope::NamedBranches->value
-                && $restaurant->branches()->whereIn('id', $grant['branch_ids'])->whereNull('permanently_closed_at')->count() !== count($grant['branch_ids'])) {
+                && $restaurant->branches()->whereIn('id', $grant['branch_ids'])->whereNull('closed_at')->count() !== count($grant['branch_ids'])) {
                 return false;
             }
         }
