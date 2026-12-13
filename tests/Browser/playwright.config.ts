@@ -11,6 +11,8 @@ if (!process.env.MECHERO_BROWSER_DATABASE) {
 }
 
 export default defineConfig({
+    // All browser contexts share one single-threaded PHP server and TLS proxy.
+    workers: 2,
     use: {
         baseURL,
         ignoreHTTPSErrors: true,
@@ -29,7 +31,9 @@ export default defineConfig({
                 SERVICE_ALLOW_INSECURE_COOKIES: 'false',
                 DB_DATABASE: process.env.MECHERO_BROWSER_DATABASE,
                 DB_CONNECTION: 'sqlite',
-                DB_URL: '',
+                // Fixture processes also write to this file. Reserve the writer
+                // before reading so a login never has to upgrade a shared lock.
+                DB_URL: 'sqlite:///?transaction_mode=IMMEDIATE',
                 SESSION_DRIVER: 'database',
                 CACHE_STORE: 'array',
             },
