@@ -182,6 +182,9 @@ foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termin
         'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode(['browser-recovery-code'])),
     ]);
+    if ($name === 'ordering') {
+        app(CreateTeam::class)->handle($user, 'Casa Nube', 'casa-nube');
+    }
     if ($name === 'termination') {
         $shop = app(CreateTeam::class)->handle($user, 'Café Luna');
         $shop->members()->attach(User::factory()->create(['name' => 'Sofia Díaz']));

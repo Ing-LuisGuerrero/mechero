@@ -80,7 +80,8 @@ class CoordinateAccountSecurity
             if ($completesAccountMfa) {
                 $attempt = $request->session()->get('login.attempt');
                 if ($request->isMethod('POST') && $request->input('attempt') !== $attempt) {
-                    return to_route('login');
+                    // The session now belongs to a newer challenge in another tab.
+                    return to_route('login', DashboardDestination::loginQuery($request));
                 }
                 $proof = DB::table('account_login_attempts')->where('id', $attempt)->where('user_id', $current?->id)->lockForUpdate()->first();
                 if (! $current || ! $proof || ! hash_equals($proof->security_fingerprint, $current->loginFingerprint())

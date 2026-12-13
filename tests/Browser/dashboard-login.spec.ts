@@ -820,6 +820,38 @@ function authenticatorCode() {
     );
 }
 
+test('a superseded Dashboard challenge returns to the original directory after fresh sign-in', async ({
+    page,
+    context,
+}) => {
+    await page.goto('/casa-nube/employees');
+    await submitPassword(page, 'ordering@example.test');
+    await expect(page.getByLabel('Authenticator code')).toBeVisible();
+
+    const settings = await context.newPage();
+    await settings.goto('/login');
+    await submitPassword(settings, 'ordering@example.test');
+    await expect(settings.getByLabel('Authenticator code')).toBeVisible();
+    const attempt = settings.locator('input[name="attempt"]');
+    const current = await attempt.inputValue();
+
+    const verify = async () => {
+        await page.getByRole('button', { name: 'Use a recovery code' }).click();
+        await page.getByLabel('Recovery code').fill('browser-recovery-code');
+        await page.getByRole('button', { name: 'Verify code' }).click();
+    };
+    await verify();
+    await expect(page).toHaveURL(
+        '/login?dashboard=1&restaurant=casa-nube&section=employees',
+    );
+    await settings.reload();
+    await expect(attempt).toHaveValue(current);
+    await submitPassword(page, 'ordering@example.test');
+    await verify();
+    await expect(page).toHaveURL('/casa-nube/employees');
+    await expect(page.getByRole('searchbox')).toBeVisible();
+});
+
 test('the browser completes configured TOTP after fresh password proof', async ({
     page,
 }) => {

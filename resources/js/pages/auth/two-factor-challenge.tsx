@@ -12,8 +12,15 @@ import {
 import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
 import { store } from '@/routes/two-factor/login';
+import type { QueryParams } from '@/wayfinder';
 
-export default function TwoFactorChallenge({ attempt }: { attempt: string }) {
+export default function TwoFactorChallenge({
+    attempt,
+    loginQuery,
+}: {
+    attempt: string;
+    loginQuery: QueryParams;
+}) {
     const [recovery, setRecovery] = useState(false);
     const [code, setCode] = useState('');
     const field = recovery ? 'recovery_code' : 'code';
@@ -22,7 +29,7 @@ export default function TwoFactorChallenge({ attempt }: { attempt: string }) {
         <>
             <Head title="Two-factor authentication" />
             <Form
-                {...store.form()}
+                {...store.form({ query: loginQuery })}
                 className="grid gap-6"
                 resetOnError
                 onError={() => setCode('')}
