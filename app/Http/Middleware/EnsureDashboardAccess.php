@@ -66,6 +66,7 @@ class EnsureDashboardAccess
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',
                 'establishment.workAreaDraft', 'establishment.applyWorkArea', 'establishment.queueWorkArea', 'establishment.unqueueWorkArea',
+                'establishment.areaAssignmentDraft', 'establishment.applyAreaAssignment', 'establishment.queueAreaAssignment', 'establishment.unqueueAreaAssignment',
                 'terminals.revoke', 'terminals.pair', 'terminals.confirm',
                 'deactivation.store', 'termination.store', 'reactivation.update',
                 'employee-invitations.store', 'employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel',

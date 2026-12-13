@@ -96,6 +96,10 @@ Route::prefix('{current_team}')
             Route::post('branches/{branch:slug}/work-areas/{workArea}/apply', 'applyWorkArea')->name('applyWorkArea');
             Route::post('branches/{branch:slug}/work-areas/{workArea}/queue', 'workAreaQueue')->name('queueWorkArea');
             Route::delete('branches/{branch:slug}/work-areas/{workArea}/queue', 'workAreaQueue')->name('unqueueWorkArea');
+            Route::post('branches/{branch:slug}/area-assignments/draft', 'areaAssignmentDraft')->name('areaAssignmentDraft');
+            Route::post('branches/{branch:slug}/area-assignments/{areaAssignment}/apply', 'applyAreaAssignment')->name('applyAreaAssignment');
+            Route::post('branches/{branch:slug}/area-assignments/{areaAssignment}/queue', 'areaAssignmentQueue')->name('queueAreaAssignment');
+            Route::delete('branches/{branch:slug}/area-assignments/{areaAssignment}/queue', 'areaAssignmentQueue')->name('unqueueAreaAssignment');
             Route::post('branches/{branch:slug}/resource-cutoff', 'resourceCutoff')->name('resourceCutoff');
             Route::post('branches/{branch:slug}/activate', 'activate')->name('activate');
             Route::put('branches/{branch:slug}/headquarters', 'headquarters')->name('headquarters');

@@ -26,6 +26,8 @@ beforeEach(function () {
     $this->url = "$this->index/branches/centro/tables";
     $this->cutoffUrl = "$this->index/branches/centro/resource-cutoff";
     $this->areas = "$this->index/branches/centro/work-areas";
+    $this->assignments = "$this->index/branches/centro/area-assignments";
+    $this->product = $product;
     $this->dashboardAs($this->owner, $this->restaurant)->from($this->index);
     $this->review = fn () => ['revision' => $this->get($this->index)->assertOk()->inertiaProps('revision')];
     $this->view = fn (string $slug = 'centro') => collect($this->get($this->index)->assertOk()->inertiaProps('branches'))->firstWhere('slug', $slug);
@@ -45,6 +47,156 @@ beforeEach(function () {
         $this->post("$this->areas/draft", ($this->review)() + compact('name', 'active') + ['work_area' => $id])->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
     $this->areaReview = fn () => ['revision' => ($this->view)()['workAreas'][0]['revision'], 'confirmed' => true];
+    $this->saveAssignment = function (?int $area) {
+        $this->post("$this->assignments/draft", ($this->review)() + ['product' => $this->product->id, 'area' => $area])->assertRedirect($this->index)->assertSessionHasNoErrors();
+    };
+    $this->assignmentReview = fn () => ['revision' => ($this->view)()['areaAssignments'][0]['revision'], 'confirmed' => true];
+});
+
+it('applies a new or reactivated area with its product, preserves later drafts and records the previous assignment on removal', function (bool $reactivation) {
+    ($this->saveArea)('Bar', true);
+    $bar = $this->branch->workAreas()->sole();
+    if ($reactivation) {
+        $bar->forceFill(['effective' => ['name' => 'Bar', 'active' => false], 'applied_at' => $this->period])->save();
+    }
+    $this->post("$this->assignments/draft", ($this->review)() + ['product' => $this->product->id, 'area' => $bar->id])->assertSessionHasErrors('area');
+    $this->post("$this->areas/$bar->id/queue", ($this->areaReview)())->assertSessionHasNoErrors();
+    $areaOnly = ($this->cutoff)();
+    ($this->saveAssignment)($bar->id);
+    $assignment = $this->branch->areaAssignments()->sole();
+    $url = "$this->assignments/$assignment->id/queue";
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $areaOnly)->assertSessionHasErrors('revision');
+    expect($assignment->fresh()->area_id)->toBeNull();
+    $other = $this->branch->workAreas()->make()->forceFill(['effective' => ['name' => 'Kitchen', 'active' => true], 'applied_at' => $this->period]);
+    $other->save();
+    $both = ($this->cutoff)();
+    ($this->saveAssignment)($other->id);
+    $this->post($this->cutoffUrl, $both)->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['areaAssignments'][0])->toMatchArray(['areaId' => $bar->id, 'queued' => null,
+        'draft' => ['areaId' => $other->id, 'valid' => true], 'appliedAt' => $view['periodStartedAt']])
+        ->and($view['workAreas'][0]['appliedAt'])->toBe($view['periodStartedAt'])
+        ->and($bar->fresh()->effective['active'])->toBeTrue();
+    $this->post($this->cutoffUrl, $both)->assertSessionHasErrors('revision');
+    ($this->saveAssignment)(null);
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    expect(($this->view)()['areaAssignments'][0])->toMatchArray(['areaId' => $bar->id, 'queued' => ['areaId' => null, 'valid' => true]]);
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $periods = DB::table('branch_resource_periods')->orderBy('id')->get();
+    expect($periods)->toHaveCount(2)->and(json_decode($periods[0]->product_assignments, true))->toBe([])
+        ->and(json_decode($periods[1]->product_assignments, true))->toBe([[
+            'product_id' => $this->product->id, 'area_id' => $bar->id, 'applied_at' => $bar->fresh()->applied_at->toJSON(),
+        ]])->and($assignment->fresh()->area_id)->toBeNull()->and(($this->view)()['cutoffRevision'])->toBeNull();
+})->with(['new area' => false, 'reactivated area' => true]);
+
+it('blocks every queued change until an assignment that lost its target is repaired', function () {
+    ($this->draft)(false);
+    ($this->queue)($this->table);
+    ($this->saveArea)('Bar', true);
+    $bar = $this->branch->workAreas()->sole();
+    $areaUrl = "$this->areas/$bar->id/queue";
+    $this->post($areaUrl, ($this->areaReview)())->assertSessionHasNoErrors();
+    ($this->saveAssignment)($bar->id);
+    $assignment = $this->branch->areaAssignments()->sole();
+    $url = "$this->assignments/$assignment->id/queue";
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $old = ($this->cutoff)();
+    $this->delete($areaUrl, ($this->areaReview)())->assertSessionHasNoErrors();
+    expect(($this->view)()['areaAssignments'][0]['queued']['valid'])->toBeFalse();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasErrors('revision');
+    expect($this->table->fresh()->is_active)->toBeTrue()->and($assignment->fresh()->area_id)->toBeNull()
+        ->and($this->branch->fresh()->resource_period_started_at->equalTo($this->period))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+    $this->delete($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasErrors('revision');
+    $this->post($areaUrl, ($this->areaReview)())->assertSessionHasNoErrors();
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    expect($this->table->fresh()->is_active)->toBeFalse()->and($assignment->fresh()->area_id)->toBe($bar->id);
+    $this->assertDatabaseCount('branch_resource_periods', 1);
+});
+
+it('retains current assignments to deactivated areas without allowing new ones or changing publication or readiness', function () {
+    ($this->saveArea)('Bar', true);
+    $bar = $this->branch->workAreas()->sole();
+    $this->post("$this->areas/$bar->id/queue", ($this->areaReview)())->assertSessionHasNoErrors();
+    ($this->saveAssignment)($bar->id);
+    $assignment = $this->branch->areaAssignments()->sole();
+    $this->post("$this->assignments/$assignment->id/queue", ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    ($this->saveArea)('Bar', false, $bar->id);
+    $this->post("$this->areas/$bar->id/queue", ($this->areaReview)())->assertSessionHasNoErrors();
+    $new = $this->restaurant->products()->create(['name' => 'Cake']);
+    $this->post("$this->assignments/draft", ($this->review)() + ['product' => $new->id, 'area' => $bar->id])->assertSessionHasErrors('area');
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['areaAssignments'])->toHaveCount(1)->and($view['areaAssignments'][0]['areaId'])->toBe($bar->id)
+        ->and($view['workAreas'][0]['effective']['active'])->toBeFalse()->and($view['blockers'])->toBe([]);
+    $this->get('/parrilla/menu/centro')->assertSee('Tea')->assertDontSee('Cake');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+});
+
+it('requires fresh product and assignment reviews to replace a queued change during suspension', function () {
+    $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    foreach (['Bar', 'Kitchen', 'Bakery'] as $name) {
+        $this->branch->workAreas()->make()->forceFill(['effective' => ['name' => $name, 'active' => true], 'applied_at' => $this->period])->save();
+    }
+    [$bar, $kitchen, $bakery] = $this->branch->workAreas()->get();
+    ($this->saveAssignment)($bar->id);
+    $assignment = $this->branch->areaAssignments()->sole();
+    $url = "$this->assignments/$assignment->id/queue";
+    $old = ($this->assignmentReview)();
+    $this->post($url, ['revision' => $old['revision']])->assertSessionHasErrors('confirmed');
+    $this->product->update(['name' => 'Iced tea']);
+    $this->post($url, $old)->assertSessionHasErrors('revision');
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $first = ($this->cutoff)();
+    ($this->saveAssignment)($kitchen->id);
+    $replace = ($this->assignmentReview)();
+    ($this->saveAssignment)($bakery->id);
+    $this->post($url, $replace)->assertSessionHasErrors('revision');
+    expect($assignment->fresh()->queued_area_id)->toBe($bar->id);
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $first)->assertSessionHasErrors('revision');
+    $second = ($this->cutoff)();
+    $this->product->update(['name' => 'Green tea']);
+    $this->post($this->cutoffUrl, $second)->assertSessionHasErrors('revision');
+    ($this->saveAssignment)($kitchen->id);
+    $this->delete($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    expect($assignment->fresh()->draft_area_id)->toBe($kitchen->id)->and(($this->view)()['cutoffRevision'])->toBeNull();
+    $this->post($url, ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    expect($assignment->fresh()->area_id)->toBe($kitchen->id)->and(($this->view)()['state'])->toBe('suspended');
+});
+
+it('keeps the same product independent across branches and rejects foreign products, targets and reviews', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $east->forceFill(['is_active' => true, 'resource_period_started_at' => $this->period])->save();
+    foreach ([$east, $this->branch] as $branch) {
+        $branch->workAreas()->make()->forceFill(['effective' => ['name' => 'Bar', 'active' => true], 'applied_at' => $this->period])->save();
+    }
+    $outside = app(CreateTeam::class)->handle($this->owner, 'Other')->products()->create(['name' => 'Coffee']);
+    $bar = $this->branch->workAreas()->sole();
+    $other = $east->workAreas()->sole();
+    expect($this->get($this->index)->inertiaProps('products'))->toBe([['id' => $this->product->id, 'name' => 'Tea']]);
+    $this->post("$this->assignments/draft", ($this->review)() + ['product' => $outside->id, 'area' => $bar->id])->assertNotFound();
+    $data = ['product' => $this->product->id, 'area' => $other->id];
+    $this->post("$this->assignments/draft", ($this->review)() + $data)->assertSessionHasErrors('area');
+    $eastUrl = "$this->index/branches/east/area-assignments";
+    $this->post("$eastUrl/draft", ($this->review)() + $data)->assertSessionHasNoErrors();
+    $row = ($this->view)('east')['areaAssignments'][0];
+    $review = ['revision' => $row['revision'], 'confirmed' => true];
+    $this->post("$this->assignments/{$row['id']}/queue", $review)->assertNotFound();
+    $this->post("$eastUrl/{$row['id']}/queue", $review)->assertSessionHasNoErrors();
+    ($this->saveAssignment)($bar->id);
+    $assignment = $this->branch->areaAssignments()->sole();
+    $this->post("$this->assignments/$assignment->id/queue", ($this->assignmentReview)())->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    expect($assignment->fresh()->area_id)->toBe($bar->id)->and($east->areaAssignments()->sole()->queued_area_id)->toBe($other->id)
+        ->and($east->areaAssignments()->sole()->area_id)->toBeNull();
 });
 
 it('applies the reviewed work area and table together without including a later draft for the same area', function () {

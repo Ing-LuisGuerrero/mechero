@@ -25,6 +25,7 @@ class WorkArea extends Model
     {
         return hash('sha256', json_encode([
             $branch->id, $branch->name, $branch->state(), $branch->time_zone, $branch->resource_queue_version, $this,
+            $this->draft && ! $this->draft['active'] ? $branch->areaAssignments->where('area_id', $this->id)->pluck('product_id') : null,
         ], JSON_THROW_ON_ERROR));
     }
 

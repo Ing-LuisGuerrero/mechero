@@ -303,6 +303,139 @@ test('the owner reviews tables and work areas together and can keep a separate d
     ).toBeVisible();
 });
 
+test('the owner can assign a product on a narrow screen and must repair a missing work area before applying the cutoff', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-cedro/establishment');
+    await page.getByLabel('Email address').fill('assignments@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    const assignments = page.getByRole('button', {
+        name: 'Product assignments for centro',
+    });
+    const stations = page.getByRole('button', {
+        name: 'Work areas for centro',
+    });
+    const search = dialog.getByRole('searchbox');
+    await assignments.click();
+    await search.fill('pizza');
+    await expect(dialog).toContainText('No matching products');
+    await search.fill('horchata');
+    await click('Assign');
+    await expect(dialog).toContainText('apply this draft now after review');
+    const bar = dialog.getByRole('radio', { name: /Bar #/ });
+    await bar.check();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/centro/area-assignments/draft',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await click('Save draft');
+    try {
+        await expect(bar).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Save draft' }),
+        ).toHaveText('Saving');
+    } finally {
+        release();
+    }
+    await expect(dialog).toContainText('Draft → Bar');
+    await expect(dialog).toContainText('Unassigned');
+    await click('Review');
+    await click('Apply now');
+    await expect(dialog).toContainText(/Applied .*America\/Monterrey/);
+    await click('Done');
+    await page.getByRole('button', { name: 'Review activation' }).click();
+    await click('Activate branch');
+    await expect(page.getByText('Active', { exact: true })).toBeVisible();
+    await stations.click();
+    await click('Add work area');
+    await dialog.getByLabel('Work area name').fill('Juice bar');
+    await click('Save draft');
+    await click('Review');
+    await click('Queue change');
+    await expect(dialog).toContainText('Queued → Juice bar');
+    await click('Done');
+    await assignments.click();
+    await search.fill('Horchata');
+    await click('Edit');
+    await expect(dialog).toContainText('Next resource cutoff only');
+    await dialog.getByRole('radio', { name: /Juice bar/ }).check();
+    await expect(dialog).toContainText('must take effect together');
+    await click('Save draft');
+    await click('Review');
+    await click('Queue change');
+    await expect(dialog).toContainText('Queued → Juice bar');
+    await expect(dialog).toContainText('1 work area · 1 product assignment');
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Tables for centro' }).click();
+    await stale.getByRole('button', { name: 'Review cutoff (2)' }).click();
+    await expect(stale.getByRole('dialog')).toContainText(
+        /Bar #\d+ → Juice bar/,
+    );
+    await click('Done');
+    await stations.click();
+    await click('Remove from queue');
+    await expect(dialog).toContainText('will block the cutoff');
+    await click('Remove from queue');
+    await click('Review cutoff (1)');
+    await expect(dialog.getByRole('alert')).toContainText('Cannot apply');
+    await expect(
+        dialog.getByRole('button', { name: 'Apply next-period changes' }),
+    ).toBeDisabled();
+    await stale
+        .getByRole('button', { name: 'Apply next-period changes' })
+        .click();
+    await expect(stale.getByRole('alert')).toContainText('Nothing was applied');
+    await stale.close();
+    await click('Cancel');
+    await click('Review');
+    await click('Queue change');
+    await click('Review cutoff (2)');
+    await expect(dialog).toContainText('Horchata');
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await click('Apply next-period changes');
+    await expect(dialog.getByRole('status')).toContainText(
+        'All queued changes applied',
+    );
+    await click('Done');
+    await assignments.click();
+    await search.fill('Horchata');
+    await expect(dialog).toContainText('Juice bar');
+    await expect(dialog).not.toContainText('Queued →');
+    await click('Edit');
+    await dialog.getByRole('radio', { name: 'Unassigned' }).check();
+    await click('Save draft');
+    await expect(dialog).toContainText('Draft → Unassigned');
+    await click('Review');
+    await click('Queue change');
+    await click('Review cutoff (1)');
+    await expect(dialog).toContainText(/Juice bar #\d+ → Unassigned/);
+    await click('Apply next-period changes');
+    await expect(dialog.getByRole('status')).toContainText(
+        'All queued changes applied',
+    );
+    await expect(dialog.getByRole('listitem')).toContainText('Unassigned');
+});
+
 test('an owner must re-enter a price when another tab changes the currency', async ({
     page,
     context,

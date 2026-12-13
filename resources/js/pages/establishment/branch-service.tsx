@@ -4,6 +4,7 @@ import {
     ChefHat,
     CircleAlert,
     CircleCheck,
+    ListTree,
     ShoppingBag,
     Utensils,
 } from 'lucide-react';
@@ -21,8 +22,9 @@ import {
 import { cn } from '@/lib/utils';
 import { activate, modes } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
+import AreaAssignmentsDialog from './area-assignments-dialog';
 import ProfileDialog, { useProfileSubmission } from './profile-dialog';
-import type { WorkArea } from './resource-dialog';
+import type { AreaAssignment, WorkArea } from './resource-dialog';
 import TablesDialog, { type DiningTable } from './tables-dialog';
 import WorkAreasDialog from './work-areas-dialog';
 
@@ -37,6 +39,7 @@ export type ServiceSetup = {
     cutoffRevision: string | null;
     tables: DiningTable[];
     workAreas: WorkArea[];
+    areaAssignments: AreaAssignment[];
     blockers: string[];
     activationRevision: string | null;
 };
@@ -50,7 +53,7 @@ export default function BranchService({
 }) {
     const { currentTeam, dashboard } = usePage().props;
     const [dialog, setDialog] = useState<
-        'modes' | 'tables' | 'areas' | 'activate'
+        'modes' | 'tables' | 'areas' | 'assignments' | 'activate'
     >();
     const close = () => setDialog(undefined);
     const editable = branch.initialSetup && !dashboard!.readOnly;
@@ -60,6 +63,12 @@ export default function BranchService({
         (area) => area.effective?.active,
     ).length;
     const queuedAreas = branch.workAreas.filter((area) => area.queued).length;
+    const assigned = branch.areaAssignments.filter(
+        (item) => item.areaId !== null,
+    ).length;
+    const queuedAssignments = branch.areaAssignments.filter(
+        (item) => item.queued,
+    ).length;
     const queued = branch.tables.filter(
         (table) => table.queuedActive !== null,
     ).length;
@@ -104,6 +113,19 @@ export default function BranchService({
                             {queuedAreas > 0 && ` · ${queuedAreas} queued`}
                         </p>
                     )}
+                    {(assigned > 0 ||
+                        queuedAssignments > 0 ||
+                        branch.areaAssignments.some((item) => item.draft)) && (
+                        <p className="mt-1 text-muted-foreground">
+                            {assigned} {assigned === 1 ? 'product' : 'products'}{' '}
+                            assigned
+                            {branch.areaAssignments.some(
+                                (item) => item.draft,
+                            ) && ' · Unapplied drafts'}
+                            {queuedAssignments > 0 &&
+                                ` · ${queuedAssignments} queued`}
+                        </p>
+                    )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {editable && (
@@ -134,6 +156,17 @@ export default function BranchService({
                             onClick={() => setDialog('areas')}
                         >
                             <ChefHat /> Work areas
+                        </Button>
+                    )}
+                    {(canEditResources ||
+                        branch.areaAssignments.length > 0) && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Product assignments for ${branch.slug}`}
+                            onClick={() => setDialog('assignments')}
+                        >
+                            <ListTree /> Product assignments
                         </Button>
                     )}
                 </div>
@@ -222,6 +255,14 @@ export default function BranchService({
             )}
             {dialog === 'areas' && (
                 <WorkAreasDialog
+                    branch={branch}
+                    revision={revision}
+                    editable={canEditResources}
+                    close={close}
+                />
+            )}
+            {dialog === 'assignments' && (
+                <AreaAssignmentsDialog
                     branch={branch}
                     revision={revision}
                     editable={canEditResources}
@@ -358,6 +399,9 @@ function ActivationDialog({
                     {!suspended &&
                         branch.workAreas.some((area) => area.draft) &&
                         ' Work area drafts will stay unapplied.'}
+                    {!suspended &&
+                        branch.areaAssignments.some((item) => item.draft) &&
+                        ' Assignment drafts will stay unapplied.'}
                 </p>
                 <DialogFooter>
                     <Button

@@ -18,7 +18,7 @@ use LogicException;
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'workAreas'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'tables', 'workAreas', 'areaAssignments'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -43,6 +43,23 @@ class Branch extends Model
     public function workAreas(): HasMany
     {
         return $this->hasMany(WorkArea::class)->orderBy('id');
+    }
+
+    /** @return HasMany<ProductAreaAssignment, $this> */
+    public function areaAssignments(): HasMany
+    {
+        return $this->hasMany(ProductAreaAssignment::class)->orderBy('id');
+    }
+
+    public function canAssignTo(?int $areaId): bool
+    {
+        if ($areaId === null) {
+            return true;
+        }
+        $area = $this->workAreas->find($areaId);
+        $settings = $this->isInInitialSetup() ? $area?->effective : ($area->queued ?? $area?->effective);
+
+        return $settings['active'] ?? false;
     }
 
     public function isInInitialSetup(): bool
@@ -125,7 +142,8 @@ class Branch extends Model
 
     public function cutoffRevision(): ?string
     {
-        if (! $this->hasResourcePeriod() || ($this->tables->whereNotNull('queued_active')->isEmpty() && $this->workAreas->whereNotNull('queued')->isEmpty())) {
+        if (! $this->hasResourcePeriod() || ($this->tables->whereNotNull('queued_active')->isEmpty()
+            && $this->workAreas->whereNotNull('queued')->isEmpty() && $this->areaAssignments->where('is_queued', true)->isEmpty())) {
             return null;
         }
 
@@ -134,10 +152,15 @@ class Branch extends Model
             ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'applied_at', 'is_active', 'queued_active']))->values();
         $areas = $this->workAreas->filter(fn (WorkArea $area) => $area->effective || $area->queued)
             ->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at', 'queued']))->values();
+        $assignments = $this->areaAssignments->filter(fn (ProductAreaAssignment $assignment) => $assignment->area_id || $assignment->is_queued)
+            ->map(fn (ProductAreaAssignment $assignment) => [
+                $assignment->only(['product_id', 'area_id', 'applied_at', 'is_queued', 'queued_area_id']),
+                $assignment->is_queued ? $assignment->product->name : null,
+            ])->values();
 
         return hash('sha256', json_encode([
             $this->restaurant_id, $this->id, $this->name, $this->state(), $this->time_zone, $this->table_service,
-            $this->resource_period_started_at, $this->resource_queue_version, $tables, $areas,
+            $this->resource_period_started_at, $this->resource_queue_version, $tables, $areas, $assignments,
         ], JSON_THROW_ON_ERROR));
     }
 

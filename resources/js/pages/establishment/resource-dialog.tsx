@@ -18,6 +18,19 @@ import { useProfileSubmission } from './profile-dialog';
 
 export type AreaSettings = { name: string; active: boolean };
 
+type AssignmentChange = { areaId: number | null; valid: boolean };
+
+export type AreaAssignment = {
+    id: number;
+    productId: number;
+    productName: string;
+    areaId: number | null;
+    draft: AssignmentChange | null;
+    queued: AssignmentChange | null;
+    appliedAt: string | null;
+    revision: string;
+};
+
 export type WorkArea = {
     id: number;
     effective: AreaSettings | null;
@@ -37,9 +50,44 @@ export function areaLabel(settings: AreaSettings | null) {
         : 'Not applied';
 }
 
+export function assignmentLabel(
+    branch: ServiceSetup,
+    id: number | null,
+    next = false,
+) {
+    if (id === null) return 'Unassigned';
+    const area = branch.workAreas.find((item) => item.id === id)!;
+    const settings = next ? (area.queued ?? area.effective) : area.effective;
+    if (!settings) return `Area #${id} · Not applied`;
+    return `${settings.name} #${id}${settings.active ? '' : ' · Inactive'}`;
+}
+
+export function AreaImpact({
+    branch,
+    areaId,
+}: {
+    branch: ServiceSetup;
+    areaId: number;
+}) {
+    const retained = branch.areaAssignments.filter(
+        (item) => item.areaId === areaId && !item.queued,
+    ).length;
+    if (!retained) return null;
+    return (
+        <p className="text-amber-800 dark:text-amber-300">
+            {retained}{' '}
+            {retained === 1
+                ? 'product will stay assigned'
+                : 'products will stay assigned'}{' '}
+            to this inactive area.
+        </p>
+    );
+}
+
 function CutoffReview({ branch }: { branch: ServiceSetup }) {
     const tables = branch.tables.filter((table) => table.queuedActive !== null);
     const areas = branch.workAreas.filter((area) => area.queued);
+    const assignments = branch.areaAssignments.filter((item) => item.queued);
     const losesTableService =
         branch.tableService &&
         branch.tables.some((table) => table.appliedAt && table.active) &&
@@ -77,6 +125,29 @@ function CutoffReview({ branch }: { branch: ServiceSetup }) {
                             {areaLabel(area.effective)} →{' '}
                             {areaLabel(area.queued)}
                         </p>
+                        {!area.queued!.active && (
+                            <AreaImpact branch={branch} areaId={area.id} />
+                        )}
+                    </li>
+                ))}
+                {assignments.map((item) => (
+                    <li
+                        key={`assignment-${item.id}`}
+                        className="space-y-1 py-3"
+                    >
+                        <p className="font-medium">
+                            Product · {item.productName} #{item.productId}
+                        </p>
+                        <p>
+                            {assignmentLabel(branch, item.areaId)} →{' '}
+                            {assignmentLabel(branch, item.queued!.areaId, true)}
+                        </p>
+                        {!item.queued!.valid && (
+                            <p role="alert" className="text-destructive">
+                                Cannot apply. Queue an active work area or
+                                change this product’s queued assignment.
+                            </p>
+                        )}
                     </li>
                 ))}
             </ul>
@@ -122,11 +193,17 @@ export default function ResourceDialog({
         (table) => table.queuedActive !== null,
     ).length;
     const areas = branch.workAreas.filter((area) => area.queued).length;
-    const count = tables + areas;
+    const assignments = branch.areaAssignments.filter(
+        (item) => item.queued,
+    ).length;
+    const count = tables + areas + assignments;
+    const blocked = review?.areaAssignments.some(
+        (item) => item.queued?.valid === false,
+    );
     const heading = review ? 'Review resource cutoff' : title;
 
     function apply() {
-        if (!review || busy || !editable) return;
+        if (!review || busy || !editable || blocked) return;
         form.transform(() => ({
             revision: review.cutoffRevision,
             confirmed: true,
@@ -196,6 +273,8 @@ export default function ResourceDialog({
                                         `${tables} ${tables === 1 ? 'table' : 'tables'}`,
                                     areas &&
                                         `${areas} work ${areas === 1 ? 'area' : 'areas'}`,
+                                    assignments &&
+                                        `${assignments} product ${assignments === 1 ? 'assignment' : 'assignments'}`,
                                 ]
                                     .filter(Boolean)
                                     .join(' · ')}
@@ -228,6 +307,7 @@ export default function ResourceDialog({
                     {editable && review && (
                         <PendingActionButton
                             processing={form.processing}
+                            disabled={blocked}
                             pendingLabel="Applying"
                             status="Applying all queued resource changes"
                             onClick={apply}

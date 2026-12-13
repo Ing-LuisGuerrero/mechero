@@ -67,6 +67,42 @@ it('applies only confirmed work areas before activation and keeps inactive areas
     $this->assertDatabaseEmpty('branch_resource_periods');
 });
 
+it('applies a product assignment only after review and never includes a draft removal in activation', function () {
+    $this->branch->selectServiceModes(false, true);
+    $area = $this->branch->workAreas()->make();
+    $area->saveDraft($this->branch, 'Bar', true);
+    $url = "$this->url/area-assignments";
+    $target = ['product' => $this->product->id, 'area' => $area->id];
+    $this->post("$url/draft", ($this->review)() + $target)->assertSessionHasErrors('area');
+    $area->applyInitial($this->branch);
+    $this->post("$url/draft", ($this->review)() + $target)->assertSessionHasNoErrors();
+    $read = fn () => ($this->readiness)()['areaAssignments'][0];
+    $draft = $read();
+    expect($draft)->toMatchArray(['areaId' => null, 'draft' => ['areaId' => $area->id, 'valid' => true], 'queued' => null]);
+    $row = "$url/{$draft['id']}";
+    $review = ['revision' => $draft['revision'], 'confirmed' => true];
+    $this->post("$row/apply", ['revision' => $draft['revision']])->assertSessionHasErrors('confirmed');
+    $this->post("$row/queue", $review)->assertForbidden();
+    $area->saveDraft($this->branch, 'Cold station', true);
+    $area->applyInitial($this->branch);
+    $this->post("$row/apply", $review)->assertSessionHasErrors('revision');
+    expect($read()['areaId'])->toBeNull();
+    $area->saveDraft($this->branch, 'Cold station', false);
+    $deactivation = ['revision' => ($this->readiness)()['workAreas'][0]['revision'], 'confirmed' => true];
+    $this->post("$row/apply", ['revision' => $read()['revision'], 'confirmed' => true])->assertSessionHasNoErrors();
+    expect($read()['appliedAt'])->toContain('America/Monterrey');
+    $this->post("$this->url/work-areas/$area->id/apply", $deactivation)->assertSessionHasErrors('revision');
+    $activation = ($this->confirm)();
+    $this->post("$url/draft", ($this->review)() + ['product' => $this->product->id])->assertSessionHasErrors('area');
+    $this->post("$url/draft", ($this->review)() + ['product' => $this->product->id, 'area' => null])->assertSessionHasNoErrors();
+    $this->post("$this->url/activate", $activation)->assertSessionHasErrors('revision');
+    $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    $this->post("$row/apply", ['revision' => $read()['revision'], 'confirmed' => true])->assertForbidden();
+    expect($read())->toMatchArray(['areaId' => $area->id, 'draft' => ['areaId' => null, 'valid' => true], 'queued' => null]);
+    $this->get('/parrilla/menu/centro')->assertSee('Water')->assertDontSee('Cold station');
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
 it('requires an explicit mode even with applied tables and never infers one from branch creation', function () {
     $this->branch->tables()->create(['name' => '1'])->forceFill(['is_active' => true, 'applied_at' => now()])->save();
     expect(($this->readiness)())->toMatchArray(['tableService' => false, 'takeaway' => false, 'blockers' => ['modes'], 'activationRevision' => null]);

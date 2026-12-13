@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\BranchState;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
+use App\Models\ProductAreaAssignment;
 use App\Models\User;
 use App\Services\EffectivePermissions;
 use App\Services\RoleAdministration;
@@ -234,6 +235,7 @@ it('refuses to configure or designate a closed or foreign branch', function (str
     $this->post("$this->url/branches/$slug/tables/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/tables/apply", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/work-areas/draft", $review)->assertStatus($status);
+    $this->post("$this->url/branches/$slug/area-assignments/draft", $review)->assertStatus($status);
     $this->post("$this->url/branches/$slug/activate", $review + ['confirmed' => true])->assertStatus($status);
     $this->patch("$this->url/branches/$slug", $review + ['name' => 'Changed'])->assertStatus($status);
     $this->assertDatabaseMissing('branches', ['name' => 'Changed']);
@@ -245,6 +247,9 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $table = $east->tables()->create(['name' => 'Window']);
     $area = $east->workAreas()->make();
     $area->saveDraft($east, 'Kitchen', true);
+    $area->applyInitial($east);
+    $product = $this->restaurant->products()->create(['name' => 'Soup']);
+    $assignment = ProductAreaAssignment::saveDraft($east, $product, $area->id);
     $review = ($this->review)();
     if ($loss === 'withdrawal') {
         $this->restaurant->update(['withdrawn_at' => now()]);
@@ -277,6 +282,10 @@ it('blocks all establishment writes after :dataset', function (string $loss) {
     $this->post("$this->url/branches/east/work-areas/$area->id/apply", $review)->assertForbidden();
     $this->post("$this->url/branches/east/work-areas/$area->id/queue", $review)->assertForbidden();
     $this->delete("$this->url/branches/east/work-areas/$area->id/queue", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/area-assignments/draft", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/area-assignments/$assignment->id/apply", $review)->assertForbidden();
+    $this->post("$this->url/branches/east/area-assignments/$assignment->id/queue", $review)->assertForbidden();
+    $this->delete("$this->url/branches/east/area-assignments/$assignment->id/queue", $review)->assertForbidden();
     $this->post("$this->url/branches/east/resource-cutoff", $review)->assertForbidden();
     $this->post("$this->url/branches/east/activate", $review + ['confirmed' => true])->assertForbidden();
     $this->put("$this->url/branches/east/headquarters", $review)->assertForbidden();

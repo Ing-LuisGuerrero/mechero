@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
+use App\Models\ProductAreaAssignment;
 use App\Models\Team;
 use App\Models\WorkArea;
 use App\Rules\PermanentSlug;
@@ -16,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\Intl\Countries;
@@ -27,11 +29,14 @@ class EstablishmentController extends Controller
 
     public function index(Request $request, Team $current_team): Response
     {
-        $configuration = $this->configuration($current_team, $request->attributes->get('dashboardManagement'), includeReadiness: true);
+        $management = $request->attributes->get('dashboardManagement');
+        $management->require(ManagementAction::ViewSharedCatalog);
+        $configuration = $this->configuration($current_team, $management, includeReadiness: true);
 
         unset($configuration['version']);
 
         return Inertia::render('establishment', $configuration + [
+            'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'countries' => Countries::getNames('en'),
             'currencies' => $this->currencies(),
             'currencyLocked' => $current_team->hasCatalogPrices(),
@@ -244,6 +249,55 @@ class EstablishmentController extends Controller
         ], ['revision.in' => 'The work area changed. Review the latest details before trying again.']);
     }
 
+    public function areaAssignmentDraft(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $this->checkReview($request, $current_team, ManagementAction::AssignProductWorkAreas, $branch);
+        abort_unless($branch->isInInitialSetup() || $branch->hasResourcePeriod(), 403);
+        $data = $request->validate([
+            'product' => ['required', 'integer', 'min:1'],
+            'area' => ['present', 'nullable', 'integer', 'min:1'],
+        ]);
+        $product = $current_team->products()->findOrFail($request->integer('product'));
+        $assignment = ProductAreaAssignment::saveDraft($branch, $product, $data['area'] === null ? null : $request->integer('area'));
+        if (! $assignment) {
+            return back()->withErrors(['area' => 'Choose an active work area in this branch or leave the product unassigned.']);
+        }
+
+        return $this->resourceResult($current_team, $assignment->has_draft ? 'Assignment draft saved.' : 'Draft removed. Current and queued assignments are unchanged.');
+    }
+
+    public function applyAreaAssignment(Request $request, Team $current_team, Branch $branch, ProductAreaAssignment $areaAssignment): RedirectResponse
+    {
+        $this->checkAssignmentReview($request, $branch, $areaAssignment);
+        abort_unless($branch->isInInitialSetup(), 403);
+        $areaAssignment->applyInitial($branch);
+
+        return $this->resourceResult($current_team, 'Assignment applied. The branch is still pending.');
+    }
+
+    public function areaAssignmentQueue(Request $request, Team $current_team, Branch $branch, ProductAreaAssignment $areaAssignment): RedirectResponse
+    {
+        $this->checkAssignmentReview($request, $branch, $areaAssignment);
+        abort_unless($branch->hasResourcePeriod(), 403);
+        $remove = $request->isMethod('delete');
+        $areaAssignment->changeQueue($branch, $remove);
+
+        return $this->resourceResult($current_team, $remove ? 'Removed from the queue. The draft is still available.' : 'Assignment queued. The current assignment is unchanged.');
+    }
+
+    private function checkAssignmentReview(Request $request, Branch $branch, ProductAreaAssignment $assignment): void
+    {
+        $request->attributes->get('dashboardManagement')->require(ManagementAction::AssignProductWorkAreas, $branch);
+        $request->validate([
+            'revision' => ['required', 'string', Rule::in([$assignment->revision($branch)])],
+            'confirmed' => ['accepted'],
+        ], ['revision.in' => 'The assignment, product or work area changed. Review the latest details before trying again.']);
+        abort_unless($request->isMethod('delete') ? $assignment->is_queued : $assignment->has_draft, 403);
+        if (! $request->isMethod('delete') && ! $branch->canAssignTo($assignment->draft_area_id)) {
+            throw ValidationException::withMessages(['revision' => 'The target work area must be active. Review the assignment draft.']);
+        }
+    }
+
     public function resourceCutoff(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
         $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
@@ -335,7 +389,7 @@ class EstablishmentController extends Controller
         $headquarters = DB::table('restaurant_headquarters')->where('restaurant_id', $restaurant->id)->sole();
         $locations = $management->branchesFor(ManagementAction::ViewBranchConfigurationAndReadiness)
             ->whereIn('id', $management->branchesFor(ManagementAction::ViewBranchResources)->select('id'))
-            ->with(['tables', 'workAreas'])->orderBy('name')->orderBy('slug')->get();
+            ->with(['tables', 'workAreas', 'areaAssignments.product:id,name'])->orderBy('name')->orderBy('slug')->get();
         $branches = array_values($locations->map(fn (Branch $branch) => [
             'name' => $branch->name, 'slug' => $branch->slug, 'state' => $branch->state()->value,
             'inherited' => (bool) $branch->uses_restaurant_name, 'headquarters' => $branch->id === $headquarters->branch_id,
@@ -347,6 +401,13 @@ class EstablishmentController extends Controller
                 'id' => $area->id, 'effective' => $area->effective, 'draft' => $area->draft, 'queued' => $area->queued,
                 'revision' => $area->revision($branch),
                 'appliedAt' => $area->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
+            ])->all(),
+            'areaAssignments' => $branch->areaAssignments->map(fn (ProductAreaAssignment $assignment) => [
+                'id' => $assignment->id, 'productId' => $assignment->product_id, 'productName' => $assignment->product->name,
+                'areaId' => $assignment->area_id, 'revision' => $assignment->revision($branch),
+                'draft' => $assignment->has_draft ? ['areaId' => $assignment->draft_area_id, 'valid' => $branch->canAssignTo($assignment->draft_area_id)] : null,
+                'queued' => $assignment->is_queued ? ['areaId' => $assignment->queued_area_id, 'valid' => $assignment->hasValidQueuedChange($branch)] : null,
+                'appliedAt' => $assignment->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
             ])->all(),
             'tables' => $branch->tables->map(fn (DiningTable $table) => [
                 'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,

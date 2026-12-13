@@ -8,6 +8,7 @@ use App\Enums\ManagementAction;
 use App\Models\Branch;
 use App\Models\DiningTable;
 use App\Models\Product;
+use App\Models\ProductAreaAssignment;
 use App\Models\Team;
 use App\Models\WorkArea;
 use Illuminate\Support\Facades\DB;
@@ -58,21 +59,26 @@ final readonly class EstablishmentChanges
 
     public function applyResourceCutoff(Team $restaurant, Branch $branch, DashboardManagement $management, string $revision): bool
     {
-        $current = $restaurant->branches()->with(['tables', 'workAreas'])->findOrFail($branch->id);
+        $current = $restaurant->branches()->with(['tables', 'workAreas', 'areaAssignments.product:id,name'])->findOrFail($branch->id);
         $management->require(ManagementAction::ViewBranchResources, $current);
         $tables = $current->tables->whereNotNull('queued_active');
         $areas = $current->workAreas->whereNotNull('queued');
+        $assignments = $current->areaAssignments->where('is_queued', true);
         if ($tables->isNotEmpty()) {
             $management->require(ManagementAction::ConfigureTables, $current);
         }
         if ($areas->isNotEmpty()) {
             $management->require(ManagementAction::ConfigureWorkAreas, $current);
         }
+        if ($assignments->isNotEmpty()) {
+            $management->require(ManagementAction::AssignProductWorkAreas, $current);
+        }
         if ($restaurant->withdrawn_at || $current->cutoffRevision() !== $revision) {
             return false;
         }
         if ($tables->contains(fn (DiningTable $table) => $table->queued_active === $table->is_active || $table->draft_active !== null)
-            || $areas->contains(fn (WorkArea $area) => ! $area->hasValidQueuedChange())) {
+            || $areas->contains(fn (WorkArea $area) => ! $area->hasValidQueuedChange())
+            || $assignments->contains(fn (ProductAreaAssignment $assignment) => ! $assignment->hasValidQueuedChange($current))) {
             return false;
         }
 
@@ -80,9 +86,12 @@ final readonly class EstablishmentChanges
         $now = $this->clock->now()->startOfSecond();
         $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'is_active', 'applied_at']))->values();
         $previousAreas = $current->workAreas->whereNotNull('applied_at')->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at']))->values();
+        $previousAssignments = $current->areaAssignments->whereNotNull('area_id')
+            ->map(fn (ProductAreaAssignment $assignment) => $assignment->only(['product_id', 'area_id', 'applied_at']))->values();
         DB::table('branch_resource_periods')->insert([
             'branch_id' => $current->id, 'started_at' => $current->resource_period_started_at,
             'ended_at' => $now, 'tables' => $previousTables->toJson(), 'work_areas' => $previousAreas->toJson(),
+            'product_assignments' => $previousAssignments->toJson(),
         ]);
         foreach ($tables as $table) {
             $table->is_active = $table->queued_active;
@@ -95,6 +104,13 @@ final readonly class EstablishmentChanges
             $area->applied_at = $now;
             $area->queued = null;
             $area->save();
+        }
+        foreach ($assignments as $assignment) {
+            $assignment->area_id = $assignment->queued_area_id;
+            $assignment->applied_at = $now;
+            $assignment->queued_area_id = null;
+            $assignment->is_queued = false;
+            $assignment->save();
         }
         $current->resource_period_started_at = $now;
         $current->resource_queue_version++;

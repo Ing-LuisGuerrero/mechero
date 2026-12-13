@@ -16,6 +16,7 @@ import {
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
 import ResourceDialog, {
+    AreaImpact,
     areaLabel,
     availability,
     type WorkArea,
@@ -53,7 +54,15 @@ const actions = {
     },
 };
 
-function AreaReview({ area, action }: Review) {
+function AreaReview({
+    area,
+    action,
+    branch,
+}: Review & { branch: ServiceSetup }) {
+    const target = action === 'remove' ? area.effective : area.draft;
+    const losesTarget =
+        !target?.active &&
+        branch.areaAssignments.some((item) => item.queued?.areaId === area.id);
     return (
         <>
             <p>
@@ -85,6 +94,15 @@ function AreaReview({ area, action }: Review) {
                     </>
                 )}
             </dl>
+            {target && !target.active && (
+                <AreaImpact branch={branch} areaId={area.id} />
+            )}
+            {losesTarget && (
+                <p className="text-amber-800 dark:text-amber-300">
+                    This change will block the cutoff. A queued product
+                    assignment needs this area to be active.
+                </p>
+            )}
         </>
     );
 }
@@ -256,7 +274,7 @@ export default function WorkAreasDialog({
             }
         >
             {review ? (
-                <AreaReview {...review} />
+                <AreaReview {...review} branch={branch} />
             ) : inEditor ? (
                 <form
                     id="work-area-draft"
