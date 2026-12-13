@@ -17,7 +17,7 @@ abstract class TestCase extends BaseTestCase
 
         return $this->withCookie('mechero_dashboard_local', $credential)
             ->withSession(['_token' => 'test-csrf'])
-            ->withHeaders(['Origin' => 'http://localhost', 'X-CSRF-TOKEN' => 'test-csrf',
+            ->withHeaders(['Origin' => url('/'), 'X-CSRF-TOKEN' => 'test-csrf',
                 'X-Dashboard-Context' => hash_hmac('sha256', (string) $restaurant->id, $credential)]);
     }
 

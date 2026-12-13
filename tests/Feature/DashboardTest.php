@@ -23,7 +23,7 @@ it('requires Dashboard sign-in before resolving restaurant and product links eve
         $this->get($url)->assertRedirectToRoute('dashboard-sign-in')->assertHeader('Cache-Control', 'no-store, private');
     }
     $this->withSession(['_token' => 'test-csrf'])->post("/$restaurant->slug/employees/invitations",
-        ['_token' => 'test-csrf'], ['Origin' => 'http://localhost'])->assertRedirectToRoute('dashboard-sign-in');
+        ['_token' => 'test-csrf'], ['Origin' => url('/')])->assertRedirectToRoute('dashboard-sign-in');
     expect(session()->has('url.intended'))->toBeFalse();
 });
 

@@ -168,7 +168,7 @@ it('allows pairing without list permission and rechecks the administrator’s br
     $role = ($this->grant)(AccessPermission::AuthorizeTerminals);
     $credential = app(DashboardSessions::class)->authenticateWithPassword($this->employee->email, 'password');
     $this->withCookie('__Host-mechero_dashboard', $credential)->withSession(['_token' => 'csrf'])
-        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $credential)]);
+        ->withHeaders(['Origin' => secure_url('/'), 'X-CSRF-TOKEN' => 'csrf', 'X-Dashboard-Context' => hash_hmac('sha256', (string) $this->restaurant->id, $credential)]);
     $pairing = app(TerminalPairing::class);
     $browser = hash('sha256', 'terminal');
     $stage = $pairing->start($browser);
