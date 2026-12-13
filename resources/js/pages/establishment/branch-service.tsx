@@ -4,6 +4,7 @@ import {
     ChefHat,
     CircleAlert,
     CircleCheck,
+    CirclePause,
     LayoutGrid,
     ListTree,
     ShoppingBag,
@@ -21,7 +22,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { activate, modes } from '@/routes/establishment';
+import { activate, modes, suspend } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
 import AreaAssignmentsDialog from './area-assignments-dialog';
 import ProfileDialog, { useProfileSubmission } from './profile-dialog';
@@ -50,6 +51,7 @@ export type ServiceSetup = {
     areaAssignments: AreaAssignment[];
     blockers: string[];
     activationRevision: string | null;
+    suspensionRevision: string | null;
 };
 
 function hasTableDraft(table: DiningTable) {
@@ -70,7 +72,7 @@ export default function BranchService({
 }) {
     const { currentTeam, dashboard } = usePage().props;
     const [dialog, setDialog] = useState<
-        'modes' | 'tables' | 'zones' | 'areas' | 'assignments' | 'activate'
+        'modes' | 'tables' | 'zones' | 'areas' | 'assignments' | 'availability'
     >();
     const close = () => setDialog(undefined);
     const editable = branch.initialSetup && !dashboard!.readOnly;
@@ -260,15 +262,51 @@ export default function BranchService({
                         )}
                     </div>
                 )}
-            {branch.activationRevision && (
+            {branch.suspensionRevision && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                    <p className="flex items-center gap-2 font-medium">
+                        <CircleCheck className="size-4 text-emerald-600" />
+                        Service available
+                    </p>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Suspend branch /${branch.slug}`}
+                        onClick={() => setDialog('availability')}
+                    >
+                        <CirclePause /> Suspend branch
+                    </Button>
+                </div>
+            )}
+            {suspended && !dashboard!.readOnly && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
+                    <div className="flex items-start gap-2">
+                        <CirclePause className="mt-0.5 size-4 shrink-0" />
+                        <div>
+                            <p className="font-medium">Service suspended</p>
+                            <p>
+                                Customers see a temporary notice instead of the
+                                menu.
+                            </p>
+                        </div>
+                    </div>
+                    {branch.activationRevision && (
+                        <Button
+                            size="sm"
+                            onClick={() => setDialog('availability')}
+                        >
+                            Review reactivation
+                        </Button>
+                    )}
+                </div>
+            )}
+            {branch.activationRevision && !suspended && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 px-4 py-3 dark:bg-emerald-950/50">
                     <span className="flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-300">
                         <CircleCheck className="size-4" /> All requirements met
                     </span>
-                    <Button size="sm" onClick={() => setDialog('activate')}>
-                        {suspended
-                            ? 'Review reactivation'
-                            : 'Review activation'}
+                    <Button size="sm" onClick={() => setDialog('availability')}>
+                        Review activation
                     </Button>
                 </div>
             )}
@@ -311,13 +349,14 @@ export default function BranchService({
                     close={close}
                 />
             )}
-            {dialog === 'activate' && branch.activationRevision && (
-                <ActivationDialog
-                    branch={branch}
-                    selected={selected}
-                    close={close}
-                />
-            )}
+            {dialog === 'availability' &&
+                (branch.activationRevision || branch.suspensionRevision) && (
+                    <AvailabilityDialog
+                        branch={branch}
+                        selected={selected}
+                        close={close}
+                    />
+                )}
         </div>
     );
 }
@@ -391,7 +430,7 @@ function ModesDialog({
     );
 }
 
-function ActivationDialog({
+function AvailabilityDialog({
     branch,
     selected,
     close,
@@ -402,11 +441,32 @@ function ActivationDialog({
 }) {
     const { restaurant, options } = useProfileSubmission(close);
     const form = useForm({
-        revision: branch.activationRevision,
+        revision: branch.suspensionRevision ?? branch.activationRevision,
         confirmed: true,
     });
-    const suspended = branch.state === 'suspended';
-    const action = suspended ? 'Reactivate branch' : 'Activate branch';
+    const suspending = branch.state === 'active';
+    const initial = branch.state === 'pending';
+    const { action, pending, transition, note } = {
+        pending: {
+            action: 'Activate branch',
+            pending: 'Activating',
+            transition: 'Setup pending → Active',
+            note: 'You won’t be able to change service modes after activation.',
+        },
+        active: {
+            action: 'Suspend branch',
+            pending: 'Suspending',
+            transition: 'Active → Suspended',
+            note: 'PINs and device authorizations won’t change. You can reactivate this branch once it meets all requirements.',
+        },
+        suspended: {
+            action: 'Reactivate branch',
+            pending: 'Reactivating',
+            transition: 'Suspended → Active',
+            note: 'Staff must unlock terminals again. The current resource period continues and queued changes stay pending.',
+        },
+    }[branch.state];
+    const submit = suspending ? suspend : activate;
     return (
         <Dialog
             open
@@ -418,8 +478,9 @@ function ActivationDialog({
                 <DialogHeader className="text-left">
                     <DialogTitle>{action}?</DialogTitle>
                     <DialogDescription>
-                        Customers will see the published menu and authorized
-                        staff can enter Service.
+                        {suspending
+                            ? 'Staff will lose Service access here and terminals will lock. Customers will see a temporary notice instead of the menu.'
+                            : 'Customers will see the published menu and authorized staff can enter Service.'}
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-1 rounded-lg border bg-muted/40 p-4 text-sm">
@@ -427,24 +488,20 @@ function ActivationDialog({
                         {branch.name} /{branch.slug}
                     </p>
                     <p>{selected}</p>
-                    <p className="pt-2 text-muted-foreground">
-                        {suspended ? 'Suspended' : 'Setup pending'} → Active
-                    </p>
+                    <p className="pt-2 text-muted-foreground">{transition}</p>
                 </div>
                 <p className="text-sm text-muted-foreground">
-                    {suspended
-                        ? 'Reactivation keeps the current resource period. It won’t apply pending changes or restore ended sessions.'
-                        : 'You won’t be able to change service modes after activation.'}
-                    {!suspended &&
+                    {note}
+                    {initial &&
                         branch.tables.some(hasTableDraft) &&
                         ' Table drafts will stay unapplied.'}
-                    {!suspended &&
+                    {initial &&
                         branch.zones.some((zone) => zone.draft) &&
                         ' Zone drafts will stay unapplied.'}
-                    {!suspended &&
+                    {initial &&
                         branch.workAreas.some((area) => area.draft) &&
                         ' Work area drafts will stay unapplied.'}
-                    {!suspended &&
+                    {initial &&
                         branch.areaAssignments.some((item) => item.draft) &&
                         ' Assignment drafts will stay unapplied.'}
                 </p>
@@ -457,16 +514,13 @@ function ActivationDialog({
                         Cancel
                     </Button>
                     <PendingActionButton
+                        variant={suspending ? 'destructive' : 'default'}
                         processing={form.processing}
-                        pendingLabel={suspended ? 'Reactivating' : 'Activating'}
-                        status={
-                            suspended
-                                ? 'Reactivating branch'
-                                : 'Activating branch'
-                        }
+                        pendingLabel={pending}
+                        status={`${pending} branch`}
                         onClick={() =>
                             form.submit(
-                                activate([restaurant, branch.slug]),
+                                submit([restaurant, branch.slug]),
                                 options,
                             )
                         }

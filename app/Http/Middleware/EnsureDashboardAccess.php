@@ -63,7 +63,7 @@ class EnsureDashboardAccess
                 'reactivation.edit', 'terminal-management', 'terminals.index', 'terminals.review', 'owner-note', 'establishment.index' => false,
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
-                'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
+                'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate', 'establishment.suspend',
                 'establishment.confirmTableName', 'establishment.unqueueTableName',
                 'establishment.tableCapacityDraft', 'establishment.confirmTableCapacity', 'establishment.unqueueTableCapacity',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',

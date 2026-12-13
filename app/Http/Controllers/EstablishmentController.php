@@ -10,7 +10,7 @@ use App\Models\ProductAreaAssignment;
 use App\Models\Team;
 use App\Models\WorkArea;
 use App\Rules\PermanentSlug;
-use App\Services\BranchActivation;
+use App\Services\BranchAvailability;
 use App\Services\DashboardManagement;
 use App\Services\EstablishmentChanges;
 use DateTimeZone;
@@ -26,7 +26,7 @@ use Symfony\Component\Intl\Currencies;
 
 class EstablishmentController extends Controller
 {
-    public function __construct(private readonly BranchActivation $activation, private readonly EstablishmentChanges $changes) {}
+    public function __construct(private readonly BranchAvailability $availability, private readonly EstablishmentChanges $changes) {}
 
     public function index(Request $request, Team $current_team): Response
     {
@@ -488,11 +488,21 @@ class EstablishmentController extends Controller
     public function activate(Request $request, Team $current_team, Branch $branch): RedirectResponse
     {
         $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
-        if (! $this->activation->confirm($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
+        if (! $this->availability->activate($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
             return to_route('establishment.index', $current_team)->withErrors(['revision' => 'Branch readiness changed. Review the latest requirements before confirming again.']);
         }
 
         return $this->saved($current_team, "Branch /$branch->slug is active. Its menu is public and authorized staff can enter Service.");
+    }
+
+    public function suspend(Request $request, Team $current_team, Branch $branch): RedirectResponse
+    {
+        $data = $request->validate(['revision' => ['required', 'string', 'size:64'], 'confirmed' => ['accepted']]);
+        if (! $this->availability->suspend($current_team, $branch, $request->attributes->get('dashboardManagement'), $data['revision'])) {
+            return to_route('establishment.index', $current_team)->withErrors(['revision' => 'The branch changed. Review its current status before suspending it.']);
+        }
+
+        return $this->saved($current_team, "Branch /$branch->slug is suspended. Its menu and Service are temporarily unavailable.");
     }
 
     public function store(Request $request, Team $current_team): RedirectResponse
@@ -608,7 +618,7 @@ class EstablishmentController extends Controller
 
         // Publishing a new menu invalidates activation reviews, not unrelated profile edits.
         if ($includeReadiness) {
-            $reviews = $this->activation->reviews($restaurant, $locations);
+            $reviews = $this->availability->reviews($restaurant, $locations);
             foreach ($locations as $index => $branch) {
                 $branches[$index] += $reviews[$branch->id];
             }

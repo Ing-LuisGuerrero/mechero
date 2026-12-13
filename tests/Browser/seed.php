@@ -38,9 +38,14 @@ $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assi
 $patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
 $garden = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'zones@example.test']), 'Casa Roble', 'casa-roble', 'centro');
 $terrace = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'capacity@example.test']), 'Casa Palma', 'casa-palma', 'centro');
+$lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
+$terminalRestaurant = app(CreateTeam::class)->handle($lead, 'Casa Cobre', 'casa-cobre', 'centro');
+$centro = $terminalRestaurant->branches()->sole();
+$terminalRestaurant->renameBranch($centro, 'Centro');
+$centro->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
 $terrace->branches()->sole()->selectServiceModes(true, false);
-foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace] as $restaurant) {
+foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $terminalRestaurant] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
@@ -84,17 +89,14 @@ foreach (['Centro', 'Mirador'] as $name) {
 $other = app(CreateTeam::class)->handle($personal, 'Casa Roja');
 $other->branches()->create(['name' => 'Plaza', 'slug' => 'plaza', 'is_active' => true]);
 
-$lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => 'Inés Luna']);
-$counter = app(CreateTeam::class)->handle($lead, 'Casa Cobre');
-$counter->branches()->create(['name' => 'Centro', 'slug' => 'centro', 'is_active' => true]);
 $pins = app(ServicePinStore::class);
-$pins->replace($counter->memberships()->sole(), '731905');
-$definition = new RoleDefinition($counter->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
-$floor = $roles->create($counter, $lead, $definition, $definition->revision(), (string) Str::uuid());
+$pins->replace($terminalRestaurant->memberships()->sole(), '731905');
+$definition = new RoleDefinition($terminalRestaurant->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
+$floor = $roles->create($terminalRestaurant, $lead, $definition, $definition->revision(), (string) Str::uuid());
 foreach (['Alma Vidal', 'Mario Cruz', 'Nora Sol'] as $name) {
     $person = User::factory()->create(['name' => $name]);
-    $employment = $counter->memberships()->create(['user_id' => $person->id]);
-    $roles->assign($counter, $lead, $person, $floor);
+    $employment = $terminalRestaurant->memberships()->create(['user_id' => $person->id]);
+    $roles->assign($terminalRestaurant, $lead, $person, $floor);
     if ($name === 'Alma Vidal') {
         $pins->replace($employment, '047293');
     }

@@ -782,17 +782,21 @@ it('keeps table reviews and queued changes local to the selected branch and tabl
 });
 
 it('keeps the reviewed queue separate from reactivation and never reopens a suspended branch at a cutoff', function () {
-    $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    $suspend = fn () => $this->post("$this->index/branches/centro/suspend", ['revision' => ($this->view)()['suspensionRevision'], 'confirmed' => true])->assertSessionHasNoErrors();
     ($this->saveCapacity)(4);
     ($this->queueCapacity)();
+    $suspend();
+    expect($this->table->fresh()->queued_capacity)->toBe(['people' => 4]);
     ($this->draft)(false);
     ($this->queue)($this->table);
     $old = ($this->cutoff)();
     $this->post("$this->index/branches/centro/activate", ['revision' => ($this->view)()['activationRevision'], 'confirmed' => true])->assertSessionHasNoErrors();
+    expect($this->branch->fresh()->resource_period_started_at->equalTo($this->period))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
     expect($this->table->fresh()->queued_capacity)->toBe(['people' => 4])->and($this->table->fresh()->capacity)->toBeNull();
     expect($this->table->fresh()->queued_active)->toBeFalse()->and($this->table->fresh()->is_active)->toBeTrue();
     $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
-    $this->branch->fresh()->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    $suspend();
     $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
     expect($this->branch->fresh()->state())->toBe(BranchState::Suspended)->and(($this->view)()['activationRevision'])->toBeNull();
     $this->assertDatabaseEmpty('branch_readiness_notices');

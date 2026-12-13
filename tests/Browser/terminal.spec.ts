@@ -264,6 +264,77 @@ test('switching ends access in both tabs even if the next employee cancels or a 
     await admin.close();
 });
 
+test('suspending a branch locks its terminal and an old review cannot suspend it again after reactivation', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const owner = await browser.newContext({
+        baseURL,
+        ignoreHTTPSErrors: true,
+    });
+    const admin = await owner.newPage();
+    await openService(page, admin);
+    await unlock(page);
+    await expect(page.getByText('Service unlocked for')).toBeVisible();
+
+    await admin.setViewportSize({ width: 360, height: 740 });
+    const stale = await owner.newPage();
+    for (const tab of [admin, stale]) {
+        await tab.goto('/casa-cobre/establishment');
+        await tab
+            .getByRole('button', { name: 'Suspend branch /centro' })
+            .click();
+        await expect(tab.getByRole('dialog')).toContainText('Centro /centro');
+    }
+    const dialog = admin.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(admin.getByText('Service available')).toBeVisible();
+    await admin.getByRole('button', { name: 'Suspend branch /centro' }).click();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await admin.route('**/centro/suspend', async (route) => {
+        await gate;
+        await route.continue();
+    });
+    const confirm = dialog.getByRole('button', { name: 'Suspend branch' });
+    await confirm.click();
+    try {
+        await expect(confirm).toBeDisabled();
+        await expect(confirm).toContainText('Suspending');
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+    } finally {
+        release();
+    }
+    await expect(admin.getByText('Service suspended')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    await expect(page.locator('body')).not.toContainText(
+        /Alma Vidal|Inés Luna|Select your name/,
+    );
+
+    await admin.getByRole('button', { name: 'Review reactivation' }).click();
+    await expect(dialog).toContainText('Staff must unlock terminals again');
+    await dialog.getByRole('button', { name: 'Reactivate branch' }).click();
+    await expect(admin.getByText('Service available')).toBeVisible();
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('Select your name')).toBeVisible();
+    await unlock(page);
+    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await stale
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Suspend branch' })
+        .click();
+    await expect(stale.getByRole('alert')).toContainText('The branch changed');
+    await page.reload();
+    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await owner.close();
+});
+
 test('a resumed terminal rechecks deadlines, stale selections, branch access and remote revocation without renewing on reads', async ({
     page,
     browser,

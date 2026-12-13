@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\DashboardSessions;
 use App\Services\DatabaseClock;
 use App\Services\TerminalPairing;
+use App\Services\TerminalSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -68,6 +69,28 @@ it('requires a matching screen and fresh account verification even for the owner
     $confirm(['recovery_code' => 'single-use'])->assertConflict();
     expect($this->owner->fresh()->recoveryCodes())->not->toContain('single-use');
     $this->assertDatabaseEmpty('service_terminals');
+});
+
+it('lets the owner pair and renew a terminal during suspension without exposing employee names', function () {
+    $this->branch->update(['is_active' => true]);
+    $index = "https://localhost/{$this->restaurant->slug}/establishment";
+    $branches = $this->get($index)->assertOk()->inertiaProps('branches');
+    $review = collect($branches)->sole('slug', 'north');
+    $this->post("$index/branches/north/suspend", ['revision' => $review['suspensionRevision'], 'confirmed' => true])
+        ->assertRedirect($index)->assertSessionHasNoErrors();
+
+    $authorize = function (string $proof) {
+        $this->request = $this->pairing->pending($this->browser);
+        $data = ($this->review)();
+        $this->postJson("$this->url/confirm", $data)->assertOk();
+        $this->pairing->complete($this->browser, $data['code'], $data['revision'], $proof);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('terminals.0.status', 'authorized');
+        expect(ServiceTerminal::sole()->expiresAt()->equalTo($this->time->addDays(30)))->toBeTrue()
+            ->and(fn () => app(TerminalSessions::class)->screen($this->restaurant, $proof))->toThrow(HttpException::class);
+    };
+    $authorize($this->proof);
+    $this->time = $this->time->addMinute();
+    $authorize($this->pairing->start($this->browser)['proof']);
 });
 
 it('binds a single use to the original screen and never extends the deadline on a second start', function () {

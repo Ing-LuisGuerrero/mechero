@@ -35,8 +35,9 @@ try {
     }
     echo 'completed';
 } catch (HttpException $error) {
-    if ($error->getStatusCode() !== 409) {
-        throw $error;
-    }
-    echo 'denied';
+    echo match ($error->getStatusCode()) {
+        403 => 'unavailable',
+        409 => 'denied',
+        default => throw $error,
+    };
 }
