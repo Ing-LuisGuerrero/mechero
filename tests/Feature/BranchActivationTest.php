@@ -157,6 +157,24 @@ it('requires an applied active table in this branch for :dataset', function (boo
     expect($this->branch->fresh()->state())->toBe(BranchState::Active);
 })->with(['table service alone' => false, 'mixed service' => true]);
 
+it('lets the owner rename an applied table before activation without applying another draft at launch', function () {
+    $this->branch->selectServiceModes(true, false);
+    $table = $this->branch->tables()->create(['name' => 'Porch']);
+    $url = "$this->url/tables/$table->id/name/confirm";
+    $review = fn () => ['revision' => ($this->readiness)()['tables'][0]['revision'], 'confirmed' => true];
+    $this->post($url, $review() + ['timing' => 'now'])->assertForbidden();
+    $this->branch->applyInitialTable($table->id);
+    $this->post("$this->url/tables/draft", ($this->review)() + ['draft' => $table->id, 'name' => 'Courtyard'])->assertSessionHasNoErrors();
+    $this->post($url, $review() + ['timing' => 'cutoff'])->assertForbidden();
+    $this->post($url, $review() + ['timing' => 'now'])->assertSessionHasNoErrors();
+    $activation = ($this->confirm)();
+    $this->post("$this->url/tables/draft", ($this->review)() + ['draft' => $table->id, 'name' => '12'])->assertSessionHasNoErrors();
+    $this->post("$this->url/activate", $activation)->assertSessionHasErrors('revision');
+    $this->post("$this->url/activate", ($this->confirm)())->assertSessionHasNoErrors();
+    expect(($this->readiness)()['tables'][0])->toMatchArray(['name' => 'Courtyard', 'draftName' => '12', 'queuedName' => null, 'active' => true]);
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
 it('lets the owner explicitly switch to takeaway without applying a table draft', function () {
     $this->branch->selectServiceModes(true, true);
     $table = $this->branch->tables()->create(['name' => 'Patio']);

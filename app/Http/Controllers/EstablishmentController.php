@@ -152,18 +152,42 @@ class EstablishmentController extends Controller
     {
         $this->checkReview($request, $current_team, ManagementAction::ConfigureTables, $branch);
         abort_unless($branch->isInInitialSetup() || $branch->hasResourcePeriod(), 403);
-        $request->validate(['draft' => ['nullable', 'integer', 'min:1']]);
-        $draft = $request->filled('draft') ? $branch->tables()->whereNull(['applied_at', 'queued_active'])->findOrFail($request->integer('draft')) : null;
-        $unique = Rule::unique('dining_tables', 'name')->where('branch_id', $branch->id);
-        if ($draft) {
-            $unique->ignore($draft);
-        }
-        $data = $request->validate(['name' => ['required', 'string', 'max:255', $unique]], [
-            'name.unique' => 'This branch already has a table or draft with that name or number.',
+        $data = $request->validate([
+            'draft' => ['nullable', 'integer', 'min:1'],
+            'name' => ['required', 'string', 'max:255'],
         ]);
-        $branch->saveTableDraft($data['name'], $draft);
+        $table = $request->filled('draft') ? $branch->tables()->findOrFail($request->integer('draft')) : new DiningTable;
+        abort_if(! $table->applied_at && $table->queued_active !== null, 404);
+        if (! $table->saveDraft($branch, $data['name'])) {
+            return back()->withErrors(['name' => 'Another table at this branch already uses or reserves that name.']);
+        }
 
-        return $this->resourceResult($current_team, 'Table draft saved. The current configuration is unchanged.');
+        return $this->resourceResult($current_team, $table->applied_at && $table->draft_name === null
+            ? 'Name draft cleared. The current name and queue are unchanged.'
+            : 'Table draft saved. The current configuration is unchanged.');
+    }
+
+    public function confirmTableName(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        $data = $request->validate(['confirmed' => ['accepted'], 'timing' => ['required', 'in:now,cutoff']]);
+        $queue = $data['timing'] === 'cutoff';
+        abort_unless($table->applied_at && $table->draft_name !== null && (! $queue || $branch->hasResourcePeriod()), 403);
+        if (! $table->confirmName($branch, $queue)) {
+            return back()->withErrors(['revision' => 'That table name is no longer available. Review the draft and choose another name.']);
+        }
+
+        return $this->resourceResult($current_team, $queue ? 'Name queued. The current table name is unchanged.' : 'Table renamed. Availability is unchanged.');
+    }
+
+    public function unqueueTableName(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
+    {
+        $this->checkTableReview($request, $branch, $table);
+        $request->validate(['confirmed' => ['accepted']]);
+        abort_unless($branch->hasResourcePeriod() && $table->queued_name !== null, 403);
+        $table->unqueueName($branch);
+
+        return $this->resourceResult($current_team, 'Name removed from the queue. The draft is still available.');
     }
 
     public function applyTable(Request $request, Team $current_team, Branch $branch): RedirectResponse
@@ -179,7 +203,7 @@ class EstablishmentController extends Controller
     public function tableAvailability(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
     {
         $this->checkTableReview($request, $branch, $table);
-        abort_unless($table->applied_at && $table->queued_active === null, 403);
+        abort_unless($branch->hasResourcePeriod() && $table->applied_at && $table->queued_active === null, 403);
         $request->validate(['active' => ['required', 'boolean']]);
         $branch->saveAvailabilityDraft($table, $request->boolean('active'));
 
@@ -189,6 +213,7 @@ class EstablishmentController extends Controller
     public function tableQueue(Request $request, Team $current_team, Branch $branch, DiningTable $table): RedirectResponse
     {
         $this->checkTableReview($request, $branch, $table);
+        abort_unless($branch->hasResourcePeriod(), 403);
         $request->validate(['confirmed' => ['accepted']]);
         $remove = $request->isMethod('delete');
         abort_unless($remove ? $table->queued_active !== null : $table->availabilityDraft() !== null, 403);
@@ -200,7 +225,7 @@ class EstablishmentController extends Controller
     private function checkTableReview(Request $request, Branch $branch, DiningTable $table): void
     {
         $request->attributes->get('dashboardManagement')->require(ManagementAction::ConfigureTables, $branch);
-        abort_unless($branch->hasResourcePeriod(), 403);
+        abort_unless($branch->isInInitialSetup() || $branch->hasResourcePeriod(), 403);
         $request->validate(['revision' => ['required', 'string', Rule::in([$branch->tableRevision($table)])]], [
             'revision.in' => 'The table changed. Review the latest details before trying again.',
         ]);
@@ -411,6 +436,8 @@ class EstablishmentController extends Controller
             ])->all(),
             'tables' => $branch->tables->map(fn (DiningTable $table) => [
                 'id' => $table->id, 'name' => $table->name, 'active' => $table->is_active,
+                'draftName' => $table->draft_name, 'queuedName' => $table->queued_name,
+                'renamedAt' => $table->renamed_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),
                 'draftActive' => $table->availabilityDraft(), 'queuedActive' => $table->queued_active,
                 'revision' => $branch->tableRevision($table),
                 'appliedAt' => $table->applied_at?->setTimezone($branch->time_zone ?? 'UTC')->format('Y-m-d H:i:s e'),

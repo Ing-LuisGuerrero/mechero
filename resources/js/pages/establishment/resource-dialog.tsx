@@ -15,6 +15,7 @@ import {
 import { resourceCutoff } from '@/routes/establishment';
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
+import type { DiningTable } from './tables-dialog';
 
 export type AreaSettings = { name: string; active: boolean };
 
@@ -42,6 +43,10 @@ export type WorkArea = {
 
 export function availability(active: boolean) {
     return active ? 'Active' : 'Inactive';
+}
+
+export function hasQueuedTableChange(table: DiningTable) {
+    return table.queuedActive !== null || table.queuedName !== null;
 }
 
 export function areaLabel(settings: AreaSettings | null) {
@@ -85,7 +90,7 @@ export function AreaImpact({
 }
 
 function CutoffReview({ branch }: { branch: ServiceSetup }) {
-    const tables = branch.tables.filter((table) => table.queuedActive !== null);
+    const tables = branch.tables.filter(hasQueuedTableChange);
     const areas = branch.workAreas.filter((area) => area.queued);
     const assignments = branch.areaAssignments.filter((item) => item.queued);
     const losesTableService =
@@ -109,13 +114,16 @@ function CutoffReview({ branch }: { branch: ServiceSetup }) {
                     >
                         <span className="font-medium">
                             Table · {table.name}
+                            {table.queuedName && ` → ${table.queuedName}`}
                         </span>
-                        <span className="text-muted-foreground">
-                            {table.appliedAt
-                                ? availability(table.active)
-                                : 'Not applied'}{' '}
-                            → {availability(table.queuedActive!)}
-                        </span>
+                        {table.queuedActive !== null && (
+                            <span className="text-muted-foreground">
+                                {table.appliedAt
+                                    ? availability(table.active)
+                                    : 'Not applied'}{' '}
+                                → {availability(table.queuedActive)}
+                            </span>
+                        )}
                     </li>
                 ))}
                 {areas.map((area) => (
@@ -189,9 +197,7 @@ export default function ResourceDialog({
     const busy = submission.processing || form.processing;
     const result = usePage().flash.resourceResult;
     const listing = !review && !cancel;
-    const tables = branch.tables.filter(
-        (table) => table.queuedActive !== null,
-    ).length;
+    const tables = branch.tables.filter(hasQueuedTableChange).length;
     const areas = branch.workAreas.filter((area) => area.queued).length;
     const assignments = branch.areaAssignments.filter(
         (item) => item.queued,

@@ -8,10 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
     applyTable,
+    confirmTableName,
     queueTable,
     tableAvailability,
     tableDraft,
     unqueueTable,
+    unqueueTableName,
 } from '@/routes/establishment';
 import type { ServiceSetup } from './branch-service';
 import { useProfileSubmission } from './profile-dialog';
@@ -20,6 +22,9 @@ import ResourceDialog, { availability } from './resource-dialog';
 export type DiningTable = {
     id: number;
     name: string;
+    draftName: string | null;
+    queuedName: string | null;
+    renamedAt: string | null;
     appliedAt: string | null;
     active: boolean;
     draftActive: boolean | null;
@@ -28,11 +33,29 @@ export type DiningTable = {
 };
 
 type Review = {
-    action: 'apply' | 'queue' | 'remove' | 'change' | 'discard';
+    action: keyof typeof actions;
     table: DiningTable;
 };
 
 const actions = {
+    rename: {
+        title: 'Review table name',
+        label: 'Apply name now',
+        pending: 'Applying',
+        timing: 'Only the name changes when you confirm. Availability stays the same.',
+    },
+    queueName: {
+        title: 'Review table name',
+        label: 'Queue name',
+        pending: 'Queueing',
+        timing: 'The current name stays in place until you confirm the next resource cutoff.',
+    },
+    removeName: {
+        title: 'Remove the queued name?',
+        label: 'Remove queued name',
+        pending: 'Removing',
+        timing: 'The current name and availability won’t change.',
+    },
     apply: {
         title: 'Apply this table now?',
         label: 'Apply now',
@@ -46,8 +69,8 @@ const actions = {
         timing: 'Next resource cutoff only. Save a draft, then review it to add it to the queue.',
     },
     discard: {
-        title: 'Discard this draft?',
-        label: 'Discard draft',
+        title: 'Discard this status draft?',
+        label: 'Discard status draft',
         pending: 'Discarding',
         timing: 'The table will keep its current availability.',
     },
@@ -65,8 +88,96 @@ const actions = {
     },
 };
 
-function TableReview({ review }: { review: Review }) {
+function TableReview({
+    review,
+    initial,
+    processing,
+    setReview,
+}: {
+    review: Review;
+    initial: boolean;
+    processing: boolean;
+    setReview: (review: Review) => void;
+}) {
     const { action, table } = review;
+
+    if (
+        action === 'rename' ||
+        action === 'queueName' ||
+        action === 'removeName'
+    ) {
+        return (
+            <>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg border bg-muted/40 p-4 wrap-anywhere">
+                    <dt className="text-muted-foreground">Current</dt>
+                    <dd>{table.name}</dd>
+                    {table.queuedName && (
+                        <>
+                            <dt className="text-muted-foreground">Queued</dt>
+                            <dd>{table.queuedName}</dd>
+                        </>
+                    )}
+                    {table.draftName && (
+                        <>
+                            <dt className="text-muted-foreground">Draft</dt>
+                            <dd className="font-semibold">{table.draftName}</dd>
+                        </>
+                    )}
+                </dl>
+                {!initial && action !== 'removeName' && (
+                    <fieldset
+                        disabled={processing}
+                        className="grid gap-2 sm:grid-cols-2"
+                    >
+                        <legend className="mb-2 font-medium">
+                            When should the name change?
+                        </legend>
+                        {(['rename', 'queueName'] as const).map((choice) => (
+                            <label
+                                key={choice}
+                                className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-muted/40 has-checked:border-primary has-checked:bg-muted/50"
+                            >
+                                <input
+                                    type="radio"
+                                    name="timing"
+                                    className="size-4 shrink-0 accent-primary"
+                                    checked={action === choice}
+                                    onChange={() =>
+                                        setReview({ action: choice, table })
+                                    }
+                                />
+                                {choice === 'rename'
+                                    ? 'Now'
+                                    : 'At the next cutoff'}
+                            </label>
+                        ))}
+                    </fieldset>
+                )}
+                <p>
+                    {actions[action].timing}{' '}
+                    {action === 'removeName'
+                        ? table.draftName
+                            ? 'Your newer draft will stay in place.'
+                            : 'The queued name will return to drafts.'
+                        : action === 'queueName' && table.queuedName
+                          ? 'This replaces the previously queued name.'
+                          : null}
+                </p>
+                {action === 'rename' && table.queuedName && (
+                    <p className="wrap-anywhere text-amber-800 dark:text-amber-300">
+                        The name “{table.queuedName}” will still replace this
+                        one at the next cutoff.
+                    </p>
+                )}
+                {table.queuedActive !== null && (
+                    <p className="text-muted-foreground">
+                        The status change to {availability(table.queuedActive)}{' '}
+                        stays queued.
+                    </p>
+                )}
+            </>
+        );
+    }
 
     return (
         <>
@@ -88,6 +199,11 @@ function TableReview({ review }: { review: Review }) {
                     )}
                 </span>
             </div>
+            {table.queuedName && (
+                <p className="wrap-anywhere text-muted-foreground">
+                    The name “{table.queuedName}” stays queued separately.
+                </p>
+            )}
         </>
     );
 }
@@ -111,9 +227,14 @@ function TableRow({
     const draft = table.draftActive !== null;
     const next = table.queuedActive ?? table.draftActive;
     return (
-        <li className="flex flex-wrap items-center justify-between gap-2 py-3 last:pb-0">
+        <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-4 last:pb-0">
             <div className="min-w-0 space-y-1 wrap-anywhere">
                 <p className="font-semibold">{table.name}</p>
+                {table.renamedAt && (
+                    <p className="text-xs text-muted-foreground">
+                        Renamed {table.renamedAt}
+                    </p>
+                )}
                 <p className="text-xs text-muted-foreground">
                     {table.appliedAt
                         ? `${availability(table.active)} · Applied ${table.appliedAt}`
@@ -127,15 +248,29 @@ function TableRow({
                     </p>
                 )}
             </div>
-            {editable && (!initial || !table.appliedAt) && (
-                <fieldset disabled={disabled} className="flex flex-wrap gap-2">
+            {editable && (
+                <fieldset
+                    disabled={disabled}
+                    className="flex min-w-0 flex-wrap gap-2"
+                >
+                    {table.appliedAt && !table.draftName && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => edit(table)}
+                        >
+                            Rename
+                        </Button>
+                    )}
                     {queued && (
                         <Button
                             variant="outline"
                             size="sm"
                             onClick={() => review({ action: 'remove', table })}
                         >
-                            Remove from queue
+                            {table.appliedAt
+                                ? 'Remove queued status'
+                                : 'Remove from queue'}
                         </Button>
                     )}
                     {draft && (
@@ -150,7 +285,7 @@ function TableRow({
                                 }
                             >
                                 {table.appliedAt
-                                    ? 'Discard draft'
+                                    ? actions.discard.label
                                     : 'Edit draft'}
                             </Button>
                             <Button
@@ -163,11 +298,11 @@ function TableRow({
                                     })
                                 }
                             >
-                                Review
+                                {table.appliedAt ? 'Review status' : 'Review'}
                             </Button>
                         </>
                     )}
-                    {!queued && !draft && (
+                    {!initial && !queued && !draft && (
                         <Button
                             size="sm"
                             variant="outline"
@@ -177,6 +312,54 @@ function TableRow({
                         </Button>
                     )}
                 </fieldset>
+            )}
+            {table.queuedName && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
+                    <p className="font-medium wrap-anywhere text-sky-800 dark:text-sky-300">
+                        Queued name → {table.queuedName}
+                    </p>
+                    {editable && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={disabled}
+                            onClick={() =>
+                                review({ action: 'removeName', table })
+                            }
+                        >
+                            Remove queued name
+                        </Button>
+                    )}
+                </div>
+            )}
+            {table.draftName && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                    <p className="font-medium wrap-anywhere">
+                        Draft name → {table.draftName}
+                    </p>
+                    {editable && (
+                        <fieldset
+                            className="flex min-w-0 flex-wrap gap-2"
+                            disabled={disabled}
+                        >
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => edit(table)}
+                            >
+                                Edit name
+                            </Button>
+                            <Button
+                                size="sm"
+                                onClick={() =>
+                                    review({ action: 'rename', table })
+                                }
+                            >
+                                Review name
+                            </Button>
+                        </fieldset>
+                    )}
+                </div>
             )}
         </li>
     );
@@ -200,13 +383,36 @@ export default function TablesDialog({
     const { data, processing, setData } = form;
     const target: [string, string] = [restaurant, branch.slug];
     const initial = branch.initialSetup;
+    const table = branch.tables.find((row) => row.id === data.draft);
+    const rename = table?.appliedAt ? table : undefined;
+    const name = data.name.trim();
+    const queuedName = name === rename?.queuedName;
+    let guidance = initial
+        ? 'Save a draft, then review and apply it before activation. Saving alone won’t make a table active.'
+        : 'Next resource cutoff only. Saving a draft won’t queue or activate the table.';
+    if (rename) {
+        guidance = initial
+            ? 'Save a draft, then review and apply the name before activation.'
+            : 'Save a draft, then review it to apply the name now or queue it for the next resource cutoff. Availability is separate.';
+        if (rename.draftName && (name === rename.name || queuedName)) {
+            guidance =
+                'Saving clears this name draft. The current name and queue won’t change.';
+        } else if (queuedName) {
+            guidance =
+                'To apply this name now, remove it from the queue and review the draft.';
+        }
+    }
     const saveDraft = (
         <SaveButton
             draft
             data-test="table-draft-save"
             form="table-draft"
             processing={processing}
-            disabled={!data.name.trim()}
+            disabled={
+                !name ||
+                name === (table?.draftName ?? table?.name) ||
+                (!table?.draftName && queuedName)
+            }
         />
     );
 
@@ -217,7 +423,7 @@ export default function TablesDialog({
     }
 
     function edit(table: DiningTable) {
-        setData({ name: table.name, draft: table.id });
+        setData({ name: table.draftName ?? table.name, draft: table.id });
         setEditing(true);
     }
 
@@ -230,6 +436,14 @@ export default function TablesDialog({
         }
         const { action, table } = review;
         const row: [string, string, number] = [...target, table.id];
+        if (action === 'rename' || action === 'queueName') {
+            form.transform(() => ({
+                revision: table.revision,
+                timing: action === 'rename' ? 'now' : 'cutoff',
+                confirmed: true,
+            }));
+            return form.submit(confirmTableName(row), done);
+        }
         if (action === 'apply') {
             form.transform(() => ({
                 revision,
@@ -246,6 +460,8 @@ export default function TablesDialog({
             return form.submit(tableAvailability(row), done);
         }
         form.transform(() => ({ revision: table.revision, confirmed: true }));
+        if (action === 'removeName')
+            return form.submit(unqueueTableName(row), done);
         form.submit(
             action === 'queue' ? queueTable(row) : unqueueTable(row),
             done,
@@ -267,11 +483,13 @@ export default function TablesDialog({
             title={
                 review
                     ? actions[review.action].title
-                    : editing
-                      ? data.draft
-                          ? 'Edit draft'
-                          : 'Add table'
-                      : 'Tables'
+                    : rename
+                      ? 'Rename table'
+                      : editing
+                        ? data.draft
+                            ? 'Edit draft'
+                            : 'Add table'
+                        : 'Tables'
             }
             action={
                 review ? (
@@ -281,7 +499,10 @@ export default function TablesDialog({
                         status={`${actions[review.action].pending} table changes`}
                         onClick={submit}
                     >
-                        {actions[review.action].label}
+                        {review.action === 'queueName' &&
+                        review.table.queuedName
+                            ? 'Replace queued name'
+                            : actions[review.action].label}
                     </PendingActionButton>
                 ) : (
                     editing && saveDraft
@@ -289,7 +510,12 @@ export default function TablesDialog({
             }
         >
             {review ? (
-                <TableReview review={review} />
+                <TableReview
+                    review={review}
+                    initial={initial}
+                    processing={processing}
+                    setReview={setReview}
+                />
             ) : (
                 <>
                     {editable && (initial || editing) && (
@@ -301,10 +527,22 @@ export default function TablesDialog({
                                 submit();
                             }}
                         >
-                            <Label htmlFor="table-name">
-                                {data.draft
-                                    ? 'Edit draft name or number'
-                                    : 'Table name or number'}
+                            {rename && (
+                                <div className="space-y-1 rounded-lg border bg-muted/40 p-3 wrap-anywhere">
+                                    <p>
+                                        Current: <strong>{rename.name}</strong>
+                                    </p>
+                                    {rename.queuedName && (
+                                        <p>Queued: {rename.queuedName}</p>
+                                    )}
+                                </div>
+                            )}
+                            <Label className="block" htmlFor="table-name">
+                                {rename
+                                    ? 'New name or number'
+                                    : data.draft
+                                      ? 'Edit draft name or number'
+                                      : 'Table name or number'}
                             </Label>
                             <Input
                                 id="table-name"
@@ -315,16 +553,13 @@ export default function TablesDialog({
                                 readOnly={processing}
                                 value={data.name}
                                 aria-invalid={!!form.errors.name}
-                                onChange={(event) =>
-                                    setData('name', event.target.value)
-                                }
+                                onChange={(event) => {
+                                    form.clearErrors('name');
+                                    setData('name', event.target.value);
+                                }}
                             />
                             <InputError message={form.errors.name} />
-                            <p className="text-muted-foreground">
-                                {initial
-                                    ? 'Save a draft, then review and apply it before activation. Saving alone won’t make a table active.'
-                                    : 'Next resource cutoff only. Saving a draft won’t queue or activate the table.'}
-                            </p>
+                            <p className="text-muted-foreground">{guidance}</p>
                             {!editing && (
                                 <div className="flex justify-end">
                                     {saveDraft}

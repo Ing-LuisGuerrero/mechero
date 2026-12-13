@@ -61,7 +61,7 @@ final readonly class EstablishmentChanges
     {
         $current = $restaurant->branches()->with(['tables', 'workAreas', 'areaAssignments.product:id,name'])->findOrFail($branch->id);
         $management->require(ManagementAction::ViewBranchResources, $current);
-        $tables = $current->tables->whereNotNull('queued_active');
+        $tables = $current->tables->filter->hasQueuedChange();
         $areas = $current->workAreas->whereNotNull('queued');
         $assignments = $current->areaAssignments->where('is_queued', true);
         if ($tables->isNotEmpty()) {
@@ -76,7 +76,7 @@ final readonly class EstablishmentChanges
         if ($restaurant->withdrawn_at || $current->cutoffRevision() !== $revision) {
             return false;
         }
-        if ($tables->contains(fn (DiningTable $table) => $table->queued_active === $table->is_active || $table->draft_active !== null)
+        if (! $current->hasValidTableQueue()
             || $areas->contains(fn (WorkArea $area) => ! $area->hasValidQueuedChange())
             || $assignments->contains(fn (ProductAreaAssignment $assignment) => ! $assignment->hasValidQueuedChange($current))) {
             return false;
@@ -84,7 +84,7 @@ final readonly class EstablishmentChanges
 
         $hadTable = $current->hasActiveTable();
         $now = $this->clock->now()->startOfSecond();
-        $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'is_active', 'applied_at']))->values();
+        $previousTables = $current->tables->whereNotNull('applied_at')->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'is_active', 'applied_at']))->values();
         $previousAreas = $current->workAreas->whereNotNull('applied_at')->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at']))->values();
         $previousAssignments = $current->areaAssignments->whereNotNull('area_id')
             ->map(fn (ProductAreaAssignment $assignment) => $assignment->only(['product_id', 'area_id', 'applied_at']))->values();
@@ -94,10 +94,7 @@ final readonly class EstablishmentChanges
             'product_assignments' => $previousAssignments->toJson(),
         ]);
         foreach ($tables as $table) {
-            $table->is_active = $table->queued_active;
-            $table->applied_at = $now;
-            $table->queued_active = null;
-            $table->save();
+            $table->applyQueuedChanges($now);
         }
         foreach ($areas as $area) {
             $area->effective = $area->queued;

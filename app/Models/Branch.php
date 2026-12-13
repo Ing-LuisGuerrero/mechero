@@ -87,15 +87,6 @@ class Branch extends Model
         $this->save();
     }
 
-    public function saveTableDraft(string $name, ?DiningTable $draft): void
-    {
-        if ((! $this->isInInitialSetup() && ! $this->hasResourcePeriod())
-            || ($draft && ($draft->branch_id !== $this->id || $draft->applied_at !== null || $draft->queued_active !== null))) {
-            throw new LogicException('Only an unqueued draft at this branch can change.');
-        }
-        $this->tables()->save(($draft ?? new DiningTable)->fill(['name' => $name]));
-    }
-
     public function applyInitialTable(int $draftId): DiningTable
     {
         if (! $this->isInInitialSetup()) {
@@ -111,7 +102,7 @@ class Branch extends Model
 
     public function tableRevision(DiningTable $table): string
     {
-        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->resource_queue_version, $table], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->id, $this->name, $this->state(), $this->time_zone, $this->resource_queue_version, $table], JSON_THROW_ON_ERROR));
     }
 
     public function saveAvailabilityDraft(DiningTable $table, bool $active): void
@@ -140,16 +131,34 @@ class Branch extends Model
         $this->increment('resource_queue_version');
     }
 
+    public function hasValidTableQueue(): bool
+    {
+        $names = array_fill_keys($this->tables->pluck('name')->all(), true);
+        foreach ($this->tables as $table) {
+            if ($table->queued_active !== null && ($table->queued_active === $table->is_active || $table->draft_active !== null)) {
+                return false;
+            }
+            if ($table->queued_name !== null) {
+                if (! $table->applied_at || blank($table->queued_name) || isset($names[$table->queued_name])) {
+                    return false;
+                }
+                $names[$table->queued_name] = true;
+            }
+        }
+
+        return true;
+    }
+
     public function cutoffRevision(): ?string
     {
-        if (! $this->hasResourcePeriod() || ($this->tables->whereNotNull('queued_active')->isEmpty()
+        if (! $this->hasResourcePeriod() || (! $this->tables->contains->hasQueuedChange()
             && $this->workAreas->whereNotNull('queued')->isEmpty() && $this->areaAssignments->where('is_queued', true)->isEmpty())) {
             return null;
         }
 
         // A later draft is outside the review. Removing and re-queueing the same values still changes the version.
-        $tables = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->queued_active !== null)
-            ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'applied_at', 'is_active', 'queued_active']))->values();
+        $tables = $this->tables->filter(fn (DiningTable $table) => $table->applied_at || $table->hasQueuedChange())
+            ->map(fn (DiningTable $table) => $table->only(['id', 'name', 'renamed_at', 'queued_name', 'applied_at', 'is_active', 'queued_active']))->values();
         $areas = $this->workAreas->filter(fn (WorkArea $area) => $area->effective || $area->queued)
             ->map(fn (WorkArea $area) => $area->only(['id', 'effective', 'applied_at', 'queued']))->values();
         $assignments = $this->areaAssignments->filter(fn (ProductAreaAssignment $assignment) => $assignment->area_id || $assignment->is_queued)

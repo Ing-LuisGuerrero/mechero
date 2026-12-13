@@ -137,15 +137,15 @@ test('an owner must review the whole queue again when another tab changes the ne
     await expect(dialog).toContainText('Active → Inactive');
     await click('Save draft');
     await expect(dialog).toContainText('Draft → Inactive');
-    await click('Review');
+    await click('Review status');
     await expect(dialog).toContainText('Next resource cutoff only');
     await click('Queue change');
     await expect(dialog).toContainText('No cutoff has been confirmed yet');
     await expect(dialog).toContainText('Active · Applied');
-    await click('Remove from queue');
+    await click('Remove queued status');
     await click('Remove from queue');
     await expect(dialog).toContainText('Draft → Inactive');
-    await click('Review');
+    await click('Review status');
     await click('Queue change');
     await click('Review cutoff (1)');
     await expect(dialog).toContainText('no active tables');
@@ -188,6 +188,131 @@ test('an owner must review the whole queue again when another tab changes the ne
     await expect(
         page.getByText('1 active table', { exact: true }),
     ).toBeVisible();
+});
+
+test('an owner can rename a table immediately or at the next cutoff without applying a newer draft', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/casa-laurel/establishment');
+    await page.getByLabel('Email address').fill('names@example.test');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const row = dialog.getByRole('listitem').first();
+    const click = (name: string) =>
+        dialog.getByRole('button', { name, exact: true }).click();
+    const name = dialog.getByLabel('New name or number');
+    const tables = page.getByRole('button', { name: 'Tables for centro' });
+    await tables.click();
+    const period = dialog.getByText(
+        /Current period started.*America\/Monterrey/,
+    );
+    const startedAt = await period.innerText();
+    await row.getByRole('button', { name: 'Rename' }).click();
+    await expect(dialog).toContainText('apply the name now or queue it');
+    await name.fill(' Window 4 ');
+    await click('Save draft');
+    await expect(dialog).toContainText('Another table at this branch');
+    await name.fill('Patio 2');
+    await click('Save draft');
+    await expect(row).toContainText('Terrace 2');
+    await expect(row).toContainText('Draft name → Patio 2');
+    const stale = await context.newPage();
+    await stale.goto(page.url());
+    await stale.getByRole('button', { name: 'Tables for centro' }).click();
+    await stale.getByRole('button', { name: 'Review name' }).click();
+    await click('Edit name');
+    await name.fill('Patio 3');
+    await click('Save draft');
+    await expect(row).toContainText('Draft name → Patio 3');
+    await stale.getByRole('button', { name: 'Apply name now' }).click();
+    await expect(stale.getByRole('alert')).toContainText('The table changed');
+    await stale.close();
+    await click('Review name');
+    await expect(dialog).toContainText('Terrace 2');
+    await expect(dialog).toContainText('Patio 3');
+    const later = dialog.getByRole('radio', { name: 'At the next cutoff' });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(
+        '**/tables/*/name/confirm',
+        async (route) => {
+            await gate;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await click('Apply name now');
+    try {
+        await expect(later).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Cancel' }),
+        ).toBeDisabled();
+        await expect(
+            dialog.getByRole('button', { name: 'Apply name now' }),
+        ).toHaveText('Applying');
+    } finally {
+        release();
+    }
+    await expect(row).toContainText(/Renamed .*America\/Monterrey/);
+    await expect(row).toContainText('Active · Applied');
+    await expect(row).not.toContainText('Terrace 2');
+    expect(await period.innerText()).toBe(startedAt);
+    await row.getByRole('button', { name: 'Rename' }).click();
+    await name.fill('Garden');
+    await click('Save draft');
+    await click('Review name');
+    await later.check();
+    await click('Queue name');
+    await expect(row).toContainText('Queued name → Garden');
+    await row.getByRole('button', { name: 'Change status' }).click();
+    await click('Save draft');
+    await click('Review status');
+    await click('Queue change');
+    await expect(row).toContainText('Queued → Inactive');
+    await row.getByRole('button', { name: 'Rename' }).click();
+    await name.fill('Courtyard');
+    await click('Save draft');
+    await click('Review name');
+    await expect(dialog).toContainText('will still replace');
+    await later.check();
+    await expect(
+        dialog.getByRole('button', { name: 'Replace queued name' }),
+    ).toBeVisible();
+    await click('Cancel');
+    await click('Remove queued name');
+    await expect(dialog).toContainText('Your newer draft will stay in place');
+    await click('Cancel');
+    expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await click('Done');
+    await page.getByRole('button', { name: 'Work areas for centro' }).click();
+    await click('Review cutoff (1)');
+    await expect(dialog).toContainText('Patio 3 → Garden');
+    await expect(dialog).toContainText('Active → Inactive');
+    await expect(dialog).not.toContainText('Courtyard');
+    await click('Apply next-period changes');
+    await expect(dialog.getByRole('status')).toContainText(
+        'All queued changes applied',
+    );
+    await click('Done');
+    await tables.click();
+    await expect(row).toContainText('Garden');
+    await expect(row).toContainText('Inactive · Applied');
+    await expect(row).toContainText('Draft name → Courtyard');
+    await expect(row).not.toContainText('Queued');
+    await row.getByRole('button', { name: 'Change status' }).click();
+    await click('Save draft');
+    await expect(row).toContainText('Draft → Active');
+    await click('Discard status draft');
+    await click('Discard status draft');
+    await expect(row).not.toContainText('Draft → Active');
+    await expect(row).toContainText('Draft name → Courtyard');
 });
 
 test('the owner reviews tables and work areas together and can keep a separate draft for the next cutoff', async ({

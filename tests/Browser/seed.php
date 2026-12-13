@@ -35,8 +35,9 @@ $launch = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'la
 $dining = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'tables@example.test']), 'Casa Olivo', 'casa-olivo', 'centro');
 $kitchen = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'areas@example.test']), 'Casa Pino', 'casa-pino', 'centro');
 $cafe = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'assignments@example.test']), 'Casa Cedro', 'casa-cedro', 'centro');
+$patio = app(CreateTeam::class)->handle(User::factory()->create(['email' => 'names@example.test']), 'Casa Laurel', 'casa-laurel', 'centro');
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
-foreach ([$launch, $dining, $kitchen, $cafe] as $restaurant) {
+foreach ([$launch, $dining, $kitchen, $cafe, $patio] as $restaurant) {
     $restaurant->forceFill(['country' => 'MX', 'currency' => 'MXN', 'language' => 'es', 'date_format' => 'DD/MM/YYYY', 'clock' => '24'])->save();
     $restaurant->branches()->sole()->forceFill([
         'time_zone' => 'America/Monterrey', 'location' => ['city' => 'Monterrey', 'address' => 'Mercado del Norte, stall 12'],
@@ -55,9 +56,12 @@ foreach (['Bar', 'Kitchen'] as $name) {
 foreach (['Café de olla', 'Chilaquiles', 'Horchata'] as $name) {
     $cafe->products()->create(compact('name'));
 }
-$diningRoom = $dining->branches()->sole();
-$diningRoom->forceFill(['table_service' => true, 'is_active' => true, 'resource_period_started_at' => now()->subDays(2)])->save();
-$diningRoom->tables()->create(['name' => 'Terrace 2'])->forceFill(['is_active' => true, 'applied_at' => now()->subDays(2)])->save();
+foreach ([$dining, $patio] as $restaurant) {
+    $diningRoom = $restaurant->branches()->sole();
+    $diningRoom->forceFill(['table_service' => true, 'is_active' => true, 'resource_period_started_at' => now()->subDays(2)])->save();
+    $diningRoom->tables()->create(['name' => 'Terrace 2'])->forceFill(['is_active' => true, 'applied_at' => now()->subDays(2)])->save();
+}
+$patio->branches()->sole()->tables()->create(['name' => 'Window 4'])->forceFill(['is_active' => true, 'applied_at' => now()->subDays(2)])->save();
 
 $manager = User::factory()->create(['email' => 'resume@example.test', 'name' => 'Julia Mora']);
 app(CreateTeam::class)->handle($manager, 'Casa Azul');

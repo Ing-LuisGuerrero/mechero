@@ -24,7 +24,11 @@ import { activate, modes } from '@/routes/establishment';
 import { index as products } from '@/routes/products';
 import AreaAssignmentsDialog from './area-assignments-dialog';
 import ProfileDialog, { useProfileSubmission } from './profile-dialog';
-import type { AreaAssignment, WorkArea } from './resource-dialog';
+import {
+    type AreaAssignment,
+    hasQueuedTableChange,
+    type WorkArea,
+} from './resource-dialog';
 import TablesDialog, { type DiningTable } from './tables-dialog';
 import WorkAreasDialog from './work-areas-dialog';
 
@@ -43,6 +47,10 @@ export type ServiceSetup = {
     blockers: string[];
     activationRevision: string | null;
 };
+
+function hasTableDraft(table: DiningTable) {
+    return table.draftActive !== null || table.draftName !== null;
+}
 
 export default function BranchService({
     branch,
@@ -69,9 +77,7 @@ export default function BranchService({
     const queuedAssignments = branch.areaAssignments.filter(
         (item) => item.queued,
     ).length;
-    const queued = branch.tables.filter(
-        (table) => table.queuedActive !== null,
-    ).length;
+    const queued = branch.tables.filter(hasQueuedTableChange).length;
     const selected = [
         branch.tableService && 'Table service',
         branch.takeaway && 'Takeaway',
@@ -98,9 +104,8 @@ export default function BranchService({
                     {(branch.tableService || branch.tables.length > 0) && (
                         <p className="mt-1 text-muted-foreground">
                             {active} active {active === 1 ? 'table' : 'tables'}
-                            {branch.tables.some(
-                                (table) => table.draftActive !== null,
-                            ) && ' · Unapplied drafts'}
+                            {branch.tables.some(hasTableDraft) &&
+                                ' · Unapplied drafts'}
                             {queued > 0 && ` · ${queued} queued`}
                         </p>
                     )}
@@ -394,7 +399,7 @@ function ActivationDialog({
                         ? 'Reactivation keeps the current resource period. It won’t apply pending changes or restore ended sessions.'
                         : 'You won’t be able to change service modes after activation.'}
                     {!suspended &&
-                        branch.tables.some((table) => !table.appliedAt) &&
+                        branch.tables.some(hasTableDraft) &&
                         ' Table drafts will stay unapplied.'}
                     {!suspended &&
                         branch.workAreas.some((area) => area.draft) &&

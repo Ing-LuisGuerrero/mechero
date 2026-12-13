@@ -64,6 +64,7 @@ class EnsureDashboardAccess
                 'establishment.store', 'establishment.headquarters', 'establishment.rename', 'establishment.renameBranch',
                 'establishment.region', 'establishment.business', 'establishment.location', 'establishment.hours',
                 'establishment.modes', 'establishment.tableDraft', 'establishment.applyTable', 'establishment.activate',
+                'establishment.confirmTableName', 'establishment.unqueueTableName',
                 'establishment.tableAvailability', 'establishment.queueTable', 'establishment.unqueueTable', 'establishment.resourceCutoff',
                 'establishment.workAreaDraft', 'establishment.applyWorkArea', 'establishment.queueWorkArea', 'establishment.unqueueWorkArea',
                 'establishment.areaAssignmentDraft', 'establishment.applyAreaAssignment', 'establishment.queueAreaAssignment', 'establishment.unqueueAreaAssignment',

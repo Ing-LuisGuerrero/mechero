@@ -43,6 +43,13 @@ beforeEach(function () {
     $this->queue = function (DiningTable $table) {
         $this->post("$this->url/$table->id/queue", ($this->reviewTable)($table))->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
+    $this->tableName = "$this->url/{$this->table->id}/name";
+    $this->saveName = function (string $name) {
+        $this->post("$this->url/draft", ($this->review)() + ['draft' => $this->table->id, 'name' => $name])->assertSessionHasNoErrors();
+    };
+    $this->confirmName = function (string $timing) {
+        $this->post("$this->tableName/confirm", ($this->reviewTable)($this->table) + compact('timing'))->assertRedirect($this->index)->assertSessionHasNoErrors();
+    };
     $this->saveArea = function (string $name, bool $active, ?int $id = null) {
         $this->post("$this->areas/draft", ($this->review)() + compact('name', 'active') + ['work_area' => $id])->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
@@ -51,6 +58,120 @@ beforeEach(function () {
         $this->post("$this->assignments/draft", ($this->review)() + ['product' => $this->product->id, 'area' => $area])->assertRedirect($this->index)->assertSessionHasNoErrors();
     };
     $this->assignmentReview = fn () => ['revision' => ($this->view)()['areaAssignments'][0]['revision'], 'confirmed' => true];
+});
+
+it('renames an applied table only on fresh confirmation without advancing the period or changing its queued status', function () {
+    ($this->draft)(false);
+    ($this->queue)($this->table);
+    $cutoff = ($this->cutoff)();
+    ($this->saveName)(' Patio ');
+    $row = ($this->view)()['tables'][0];
+    expect($row)->toMatchArray(['name' => 'Terrace', 'draftName' => 'Patio', 'queuedName' => null, 'renamedAt' => null]);
+    $url = "$this->tableName/confirm";
+    $review = ($this->reviewTable)($this->table);
+    $this->post($url, $review)->assertSessionHasErrors('timing');
+    $this->post($url, ['revision' => $row['revision'], 'timing' => 'now'])->assertSessionHasErrors('confirmed');
+    ($this->saveName)('0');
+    $this->post($url, $review + ['timing' => 'now'])->assertSessionHasErrors('revision');
+    expect($this->table->fresh()->name)->toBe('Terrace');
+    $latest = ($this->reviewTable)($this->table) + ['timing' => 'now'];
+    $this->post($url, $latest + ['name' => 'Not reviewed', 'active' => false])->assertSessionHasNoErrors();
+    $this->post($url, $latest)->assertSessionHasErrors('revision');
+    $this->post($this->cutoffUrl, $cutoff)->assertSessionHasErrors('revision');
+    $view = ($this->view)();
+    expect($view['tables'][0])->toMatchArray(['name' => '0', 'draftName' => null, 'active' => true, 'queuedActive' => false, 'appliedAt' => $row['appliedAt']])
+        ->and($view['tables'][0]['renamedAt'])->toContain('America/Monterrey')
+        ->and($this->branch->fresh()->resource_period_started_at->equalTo($this->period))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
+});
+
+it('keeps a later name draft out of the reviewed cutoff and records the previous table identity', function () {
+    ($this->saveName)('Window 1');
+    ($this->confirmName)('cutoff');
+    ($this->draft)(false);
+    $nameOnly = ($this->cutoff)();
+    ($this->saveName)('Window 2');
+    $this->post($this->cutoffUrl, $nameOnly)->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view['tables'][0])->toMatchArray(['name' => 'Window 1', 'queuedName' => null, 'draftName' => 'Window 2', 'active' => true,
+        'draftActive' => false, 'renamedAt' => $view['periodStartedAt']])
+        ->and($this->table->fresh()->applied_at->equalTo($this->period))->toBeTrue();
+    ($this->queue)($this->table);
+    ($this->confirmName)('cutoff');
+    $both = ($this->cutoff)();
+    $this->post($this->cutoffUrl, $both)->assertSessionHasNoErrors();
+    $this->post($this->cutoffUrl, $both)->assertSessionHasErrors('revision');
+    $view = ($this->view)();
+    expect($view['tables'][0])->toMatchArray(['name' => 'Window 2', 'queuedName' => null, 'active' => false, 'queuedActive' => null,
+        'renamedAt' => $view['periodStartedAt'], 'appliedAt' => $view['periodStartedAt']]);
+    $history = DB::table('branch_resource_periods')->orderBy('id')->pluck('tables');
+    expect($history)->toHaveCount(2)->and(json_decode($history[0], true)[0]['name'])->toBe('Terrace')
+        ->and(json_decode($history[1], true)[0])->toMatchArray(['name' => 'Window 1', 'is_active' => true]);
+    $this->assertDatabaseCount('branch_readiness_notices', 1);
+});
+
+it('preserves an independently queued name until the owner explicitly replaces or removes it', function () {
+    $this->branch->forceFill(['is_active' => false, 'suspended_at' => now()])->save();
+    $this->table->forceFill(['is_active' => false])->save();
+    ($this->saveName)('Bar');
+    ($this->confirmName)('cutoff');
+    $old = ($this->cutoff)();
+    ($this->saveName)('Corner');
+    ($this->saveName)('Terrace');
+    expect(($this->view)()['tables'][0])->toMatchArray(['name' => 'Terrace', 'queuedName' => 'Bar', 'draftName' => null]);
+    ($this->saveName)('Window');
+    ($this->confirmName)('now');
+    expect(($this->view)()['tables'][0])->toMatchArray(['name' => 'Window', 'queuedName' => 'Bar', 'active' => false]);
+    ($this->saveName)('Patio');
+    ($this->confirmName)('cutoff');
+    $this->post($this->cutoffUrl, $old)->assertSessionHasErrors('revision');
+    $queued = ($this->cutoff)();
+    $this->delete("$this->tableName/queue", ($this->reviewTable)($this->table))->assertSessionHasNoErrors();
+    expect($this->table->fresh()->draft_name)->toBe('Patio');
+    ($this->confirmName)('cutoff');
+    $this->post($this->cutoffUrl, $queued)->assertSessionHasErrors('revision');
+    $remove = ($this->reviewTable)($this->table);
+    ($this->saveName)('Later');
+    $this->delete("$this->tableName/queue", $remove)->assertSessionHasErrors('revision');
+    $this->delete("$this->tableName/queue", ($this->reviewTable)($this->table))->assertSessionHasNoErrors();
+    $view = ($this->view)();
+    expect($view)->toMatchArray(['state' => 'suspended', 'cutoffRevision' => null])
+        ->and($view['tables'][0])->toMatchArray(['name' => 'Window', 'draftName' => 'Later', 'queuedName' => null, 'active' => false]);
+    $this->assertDatabaseEmpty('branch_resource_periods');
+});
+
+it('reserves current, draft and queued table names only in their own branch', function () {
+    $east = $this->restaurant->createPendingBranch('east');
+    $other = $east->tables()->create(['name' => 'Patio']);
+    $counter = $this->branch->tables()->create(['name' => 'Counter'])->forceFill(['applied_at' => $this->period]);
+    $counter->save();
+    ($this->saveName)('Patio');
+    ($this->confirmName)('cutoff');
+    ($this->saveName)('12');
+    $review = ($this->review)();
+    foreach (['Terrace', ' Patio ', '12'] as $name) {
+        $this->post("$this->url/draft", $review + compact('name'))->assertSessionHasErrors('name');
+        $this->post("$this->url/draft", $review + compact('name') + ['draft' => $counter->id])->assertSessionHasErrors('name');
+    }
+    $this->post("$this->url/draft", $review + ['name' => 'Changed', 'draft' => $other->id])->assertNotFound();
+    $this->post("$this->url/$other->id/name/confirm", ($this->reviewTable)($this->table) + ['timing' => 'now'])->assertNotFound();
+    $this->post("$this->url/$counter->id/name/confirm", ($this->reviewTable)($this->table) + ['timing' => 'now'])->assertSessionHasErrors('revision');
+    expect($other->fresh()->name)->toBe('Patio')->and($counter->fresh()->draft_name)->toBeNull();
+});
+
+it('rejects a conflicting name before applying any part of a mixed cutoff', function () {
+    ($this->draft)(false);
+    ($this->queue)($this->table);
+    ($this->saveName)('Bar');
+    $this->branch->tables()->create(['name' => 'Bar']);
+    $this->post("$this->tableName/confirm", ($this->reviewTable)($this->table) + ['timing' => 'now'])->assertSessionHasErrors('revision');
+    $this->table->forceFill(['draft_name' => null, 'queued_name' => 'Bar'])->save();
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasErrors('revision');
+    expect($this->table->fresh()->name)->toBe('Terrace')->and($this->table->fresh()->is_active)->toBeTrue()
+        ->and($this->branch->fresh()->resource_period_started_at->equalTo($this->period))->toBeTrue();
+    $this->assertDatabaseEmpty('branch_resource_periods');
+    $this->assertDatabaseEmpty('branch_readiness_notices');
 });
 
 it('applies a new or reactivated area with its product, preserves later drafts and records the previous assignment on removal', function (bool $reactivation) {
