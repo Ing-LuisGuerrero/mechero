@@ -66,10 +66,10 @@ export default function RestaurantAvailability({
                     </div>
                     <Button
                         variant="outline"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="border-current/60 bg-red-500/5 text-red-800 hover:bg-red-500/15 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200"
                         onClick={() => setOpen(true)}
                     >
-                        Withdraw restaurant
+                        <CirclePause /> Withdraw restaurant
                     </Button>
                 </div>
             )}
