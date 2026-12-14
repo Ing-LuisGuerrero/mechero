@@ -6,6 +6,7 @@ import PasswordInput from '@/components/password-input';
 import SaveButton from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { accountLoggedOut, notifyServiceTabs } from '@/lib/browser-mode';
 import { edit } from '@/routes/security';
 import type { Props as ManagePasskeysProps } from '@/components/manage-passkeys';
 import ManagePasskeys from '@/components/manage-passkeys';
@@ -44,14 +45,15 @@ export default function Security(props: Props) {
                         Update password
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                        Updating your password signs you out of all employee
-                        sessions on every device. Your account stays signed in.
+                        Changing your password signs you out on every device,
+                        including this one. Your Service PINs stay the same.
                     </p>
 
                     <Form
                         {...SecurityController.update.form()}
                         options={{
-                            preserveScroll: true,
+                            preserveScroll: 'errors',
+                            replace: true,
                         }}
                         resetOnError={[
                             'password',
@@ -60,8 +62,11 @@ export default function Security(props: Props) {
                             'code',
                             'recovery_code',
                         ]}
-                        resetOnSuccess
-                        setDefaultsOnSuccess
+                        onSuccess={({ flash }) => {
+                            if (!flash.passwordChanged) return;
+                            accountLoggedOut();
+                            notifyServiceTabs('recheck');
+                        }}
                         onError={(errors) => {
                             if (errors.password) {
                                 passwordInput.current?.focus();
@@ -73,13 +78,7 @@ export default function Security(props: Props) {
                         }}
                         className="space-y-6"
                     >
-                        {({
-                            errors,
-                            processing,
-                            wasSuccessful,
-                            isDirty,
-                            clearErrors,
-                        }) => (
+                        {({ errors, processing, clearErrors }) => (
                             <>
                                 <div className="grid gap-2">
                                     <Label htmlFor="current_password">
@@ -231,11 +230,6 @@ export default function Security(props: Props) {
                                 <div className="flex flex-wrap items-center gap-3 border-t pt-4">
                                     <SaveButton
                                         processing={processing}
-                                        successMessage={
-                                            wasSuccessful && !isDirty
-                                                ? 'Password updated.'
-                                                : undefined
-                                        }
                                         data-test="update-password-button"
                                     />
                                 </div>

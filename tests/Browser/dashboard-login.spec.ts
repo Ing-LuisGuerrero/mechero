@@ -8,9 +8,9 @@ async function password(page: Page, email: string) {
     await submitPassword(page, email);
 }
 
-async function submitPassword(page: Page, email: string) {
+async function submitPassword(page: Page, email: string, value = 'password') {
     await page.getByLabel('Email address').fill(email);
-    await page.locator('#password').fill('password');
+    await page.locator('#password').fill(value);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
@@ -1185,6 +1185,66 @@ test('a recipient reviews the full offer before explicitly accepting in account 
         page.locator('[data-test="team-row"]').filter({ hasText: 'Café Sur' }),
     ).toBeVisible();
     await expect(page.getByText('Review invitation')).toHaveCount(0);
+});
+
+test('a successful password change signs out Settings, Dashboard and personal Service tabs until fresh sign-in', async ({
+    page,
+    context,
+}) => {
+    const email = 'password-change@example.test';
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/login');
+    await submitPassword(page, email);
+    await expect(page).toHaveURL('/settings/teams');
+    await page.goto('/settings/security');
+    await page.locator('#password').fill('password');
+    await page.getByRole('button', { name: 'Confirm password' }).click();
+    await expect(page).toHaveURL('/settings/security');
+
+    const dashboard = await context.newPage();
+    await dashboard.goto('/dashboard');
+    const restaurant = dashboard.getByRole('link', { name: 'Casa Rosa' });
+    await expect(restaurant).toBeVisible();
+    const service = await context.newPage();
+    await service.goto('/service-login');
+    await submitPassword(service, email);
+    const serviceSignOut = service.getByRole('button', {
+        name: 'Sign out of Service',
+    });
+    await expect(serviceSignOut).toBeVisible();
+
+    const changePassword = async (current: string) => {
+        await page.locator('#current_password').fill(current);
+        await page.locator('#password').fill('new-password');
+        await page.locator('#password_confirmation').fill('new-password');
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+    };
+    await changePassword('incorrect');
+    await expect(
+        page.getByText('The current password is incorrect.'),
+    ).toBeVisible();
+    await dashboard.reload();
+    await expect(restaurant).toBeVisible();
+    await service.reload();
+    await expect(serviceSignOut).toBeVisible();
+
+    await changePassword('password');
+    await expect(page).toHaveURL('/login');
+    await expect(
+        page.getByRole('status').filter({ hasText: 'Password updated' }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(dashboard).toHaveURL('/login?dashboard=1');
+    await expect(service).toHaveURL('/service-login');
+    await page.goBack();
+    await expect(page).toHaveURL('/login');
+    await expect(page.locator('#current_password')).toHaveCount(0);
+
+    await submitPassword(dashboard, email, 'new-password');
+    await expect(restaurant).toBeVisible();
+    await page.goto('/settings/profile');
+    await expect(page.locator('#email')).toHaveValue(email);
+    await service.goto('/service');
+    await expect(service).toHaveURL('/service-login');
 });
 
 test('Dashboard logout ends the Fortify session across Dashboard and Settings tabs', async ({

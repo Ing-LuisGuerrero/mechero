@@ -8,7 +8,11 @@ Fortify signs both areas in through `/login` and out through `POST /logout`. Lar
 
 Signing out ends access to both areas in this browser. Where supported, BroadcastChannel tells other open tabs to leave the signed-in page. Other devices and personal Service stay signed in. Switching to terminal mode clears both personal logins and unfinished sign-ins on this browser. Leaving terminal mode does not restore them.
 
-Laravel’s `auth.session` middleware checks the password hash on subsequent requests. A password change requires the current password and configured MFA. It rotates the initiating browser’s Laravel session and invalidates old logins on other devices. A password reset also invalidates restaurant PINs. Neither changes employment, role assignments or terminal device authorization.
+## Changing a password signs the account out everywhere
+
+After verifying the current password and configured MFA, a successful change ends the shared session in this browser. Laravel’s `auth.session` middleware rejects other browsers on their next request. One fresh sign-in with the new password and configured MFA restores access to Settings and Dashboard, subject to current permissions. Failed changes leave sessions intact.
+
+Both a successful change and a completed password reset end the account’s personal Service and terminal employee sessions. A change preserves valid restaurant PINs. A reset invalidates them in every restaurant. Neither clears failed PIN attempts, shortens a pause, revokes a terminal or signs out other employees.
 
 ## Dashboard links keep their destination
 

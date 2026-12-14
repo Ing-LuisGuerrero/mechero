@@ -28,6 +28,7 @@ if (! $app->environment('testing') || ! getenv('MECHERO_BROWSER_DATABASE')
 Team::query()->where('name', 'Test restaurant')->sole()->forceFill(['currency' => 'MXN'])->save();
 User::factory()->create(['email' => 'idle@example.test']);
 User::factory()->create(['email' => 'blocked-deletion@example.test']);
+app(CreateTeam::class)->handle(User::factory()->create(['email' => 'password-change@example.test', 'name' => 'Julia Mora']), 'Casa Rosa');
 User::factory()->unverified()->create(['email' => 'unverified@example.test']);
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'profile@example.test']), 'Casa Lima', 'casa-lima', 'centro');
 app(CreateTeam::class)->handle(User::factory()->create(['email' => 'hours@example.test']), 'Casa Miel', 'casa-miel', 'centro');

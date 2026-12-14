@@ -120,6 +120,29 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await expect(page.locator('#email')).toHaveValue('service@example.test');
 });
 
+test('Service opens and signs out across tabs without BroadcastChannel', async ({
+    page,
+    context,
+}) => {
+    await context.addInitScript(() => {
+        Reflect.deleteProperty(window, 'BroadcastChannel');
+    });
+    await page.goto('/service');
+    await signIn(page, 'service@example.test');
+    await page.getByRole('link', { name: 'Mirador at Casa Verde' }).click();
+    await expect(page.getByRole('heading', { name: 'Mirador' })).toBeVisible();
+
+    const other = await context.newPage();
+    await other.goto('/service');
+    await expect(
+        other.getByRole('heading', { name: 'Choose a branch' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out of Service' }).click();
+    await expect(page).toHaveURL('/service-login');
+    await expect(other).toHaveURL('/service-login');
+    await expectAreaCookies(context);
+});
+
 test('a direct branch survives sign-in even if another tab requests a different restaurant', async ({
     page,
     context,

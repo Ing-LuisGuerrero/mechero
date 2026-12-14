@@ -71,7 +71,7 @@ test('security page renders without two factor when feature is disabled', functi
         );
 });
 
-test('password can be updated', function () {
+it('signs out the account after a password change even without two-factor authentication', function () {
     $user = User::factory()->create();
 
     $response = $this
@@ -85,8 +85,9 @@ test('password can be updated', function () {
 
     $response
         ->assertSessionHasNoErrors()
-        ->assertRedirect(route('security.edit'));
+        ->assertRedirectToRoute('login');
 
+    $this->assertGuest('web');
     expect(Hash::check('new-password', $user->refresh()->password))->toBeTrue();
 });
 
@@ -167,44 +168,60 @@ describe('employee sessions after a password change', function () {
         'mismatched new password with valid recovery' => [['password_confirmation' => 'different', 'recovery_code' => 'unused-recovery-code'], 'password'],
     ]);
 
-    it('keeps the verified browser signed in but invalidates the other browser after fresh password and MFA', function (string $factor) {
+    it('signs out both browsers when the employee changes their password with :dataset', function (string $factor) {
         $proof = $factor === 'recovery'
             ? ['recovery_code' => 'unused-recovery-code']
             : ['code' => (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP')];
 
-        $this->from(route('security.edit'))
+        $browser = session()->getId();
+        $this->withSession(['auth.password_confirmed_at' => time()])->from(route('security.edit'))
             ->put(route('user-password.update'), [...$this->input, ...$proof])
-            ->assertSessionHasNoErrors()->assertRedirect(route('security.edit'));
+            ->assertSessionHasNoErrors()->assertSessionMissing('auth.password_confirmed_at')
+            ->assertRedirectToRoute('login');
 
+        $this->assertGuest('web');
         expect(Hash::check('new-password', $this->employee->fresh()->password))->toBeTrue();
-        $this->withCookie(config('session.cookie'), session()->getId());
-        session()->flush();
-        Auth::forgetGuards();
-        $this->get(route('profile.edit'))->assertOk();
-        $this->get(route('dashboard', $this->restaurant))->assertOk();
-        $this->assertAuthenticatedAs($this->employee, 'web');
+        foreach ([$browser, session()->getId()] as $cookie) {
+            session()->flush();
+            Auth::forgetGuards();
+            $this->withCookie(config('session.cookie'), $cookie)->get(route('profile.edit'))->assertRedirectToRoute('login');
+            $this->get(route('dashboard', $this->restaurant))->assertRedirectToRoute('login', [
+                'dashboard' => 1, 'restaurant' => $this->restaurant->slug,
+            ]);
+        }
         ($this->visitPhone)()->assertUnauthorized();
         $this->assertGuest('web');
         if ($factor === 'recovery') {
             expect($this->employee->fresh()->recoveryCodes())->not->toContain('unused-recovery-code');
         }
-    })->with(['authenticator', 'recovery']);
+    })->with(['an authenticator code' => 'authenticator', 'a recovery code' => 'recovery']);
 
-    it('allows fresh Dashboard entry after the password changes without reviving the old sessions', function () {
+    it('requires the new password and fresh MFA for one sign-in to Settings and Dashboard', function () {
         $this->put(route('user-password.update'), [
             ...$this->input, 'recovery_code' => 'unused-recovery-code',
         ])->assertSessionHasNoErrors();
 
-        $this->withCookie(config('session.cookie'), session()->getId())->post(route('logout'))->assertRedirect();
-        $this->assertGuest('web');
         $this->withCookie(config('session.cookie'), session()->getId())
-            ->post(route('login.store'), ['email' => $this->employee->email, 'password' => 'new-password'])
+            ->post(route('login.store'), ['email' => $this->employee->email, 'password' => 'password'])
+            ->assertSessionHasErrors('email');
+        $this->assertGuest('web');
+        $this->post(route('login.store'), ['email' => $this->employee->email, 'password' => 'new-password'])
             ->assertRedirectToRoute('two-factor.login');
+        $this->assertGuest('web');
         $this->post(route('two-factor.login.store'), [
             'attempt' => session('login.attempt'), 'code' => (new Google2FA)->getCurrentOtp('JBSWY3DPEHPK3PXP'),
         ])->assertRedirectToRoute('teams.index');
         $this->assertAuthenticatedAs($this->employee, 'web');
-        $this->withCookie(config('session.cookie'), session()->getId())->get(route('dashboard', $this->restaurant))->assertOk();
+
+        $this->withCookie(config('session.cookie'), session()->getId());
+        foreach ([route('profile.edit'), route('dashboard', $this->restaurant)] as $url) {
+            app()->forgetScopedInstances();
+            session()->flush();
+            Auth::forgetGuards();
+            $this->get($url)->assertOk();
+            $this->assertAuthenticatedAs($this->employee, 'web');
+        }
+
         ($this->visitPhone)()->assertUnauthorized();
         $this->assertGuest('web');
     });

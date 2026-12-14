@@ -8,12 +8,15 @@ use App\Enums\RoleTemplate;
 use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DatabaseClock;
+use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use App\Services\ServicePinStore;
 use App\Services\TerminalSessions;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -190,6 +193,37 @@ it('rejects a previous employee selection even when the terminal missed the enti
     expect(($this->unlock)())->toBeTrue();
 });
 
+it('ends only the employee’s personal and terminal Service sessions after :dataset', function (bool $reset) {
+    $service = app(PersonalServiceSessions::class);
+    $employee = $service->authenticateWithPassword($this->user->email, 'password');
+    $coworker = $service->authenticateWithPassword($this->owner->email, 'password');
+    expect(($this->unlock)())->toBeTrue()->and(($this->unlock)('second', 'Sonia', '731905'))->toBeTrue();
+    $devices = DB::table('service_terminals')->orderBy('id')->get();
+    DB::table('service_pin_retries')->insert(['membership_id' => $this->member->id, 'failures' => 5, 'paused_until' => $this->time->addMinutes(5)]);
+    $pause = DB::table('service_pin_retries')->sole();
+    $password = ['password' => 'new-password', 'password_confirmation' => 'new-password'];
+
+    if ($reset) {
+        $this->post(route('password.update'), $password + [
+            'email' => $this->user->email, 'token' => Password::createToken($this->user),
+        ])->assertSessionHasNoErrors()->assertRedirectToRoute('login');
+    } else {
+        $this->actingAs($this->user)->put(route('user-password.update'), $password + ['current_password' => 'password'])
+            ->assertSessionHasNoErrors()->assertRedirectToRoute('login');
+    }
+
+    expect(fn () => $service->authenticatedUser($employee))->toThrow(AuthorizationException::class)
+        ->and($service->authenticatedUser($coworker)->is($this->owner))->toBeTrue()
+        ->and(($this->screen)()['actor'])->toBeNull()
+        ->and(($this->screen)('second')['actor']['name'])->toBe('Sonia')
+        ->and(DB::table('service_terminals')->orderBy('id')->get())->toEqual($devices)
+        ->and(DB::table('service_pin_retries')->sole())->toEqual($pause)
+        ->and(($this->unlock)())->toBeFalse();
+
+    $this->time = $this->time->addMinutes(5);
+    expect(($this->unlock)())->toBe(! $reset);
+})->with(['an authenticated password change' => false, 'a completed password reset' => true]);
+
 it('requires fresh entry even if access returns before the next request after :dataset', function (string $event) {
     expect(($this->unlock)())->toBeTrue();
     match ($event) {
@@ -198,8 +232,7 @@ it('requires fresh entry even if access returns before the next request after :d
         'employment deactivation' => [$this->member->update(['status' => EmploymentStatus::Inactive]), $this->member->update(['status' => EmploymentStatus::Active])],
         'Service removal' => [$this->roles->remove($this->team, $this->owner, $this->user, $this->role), ($this->assign)()],
         'PIN replacement' => $this->pins->replace($this->member, '834092'),
-        'a password change' => $this->user->increment('employee_session_version'),
         'missing PIN state' => DB::table('service_pins')->where('membership_id', $this->member->id)->delete(),
     };
     expect(($this->screen)()['actor'])->toBeNull()->and(($this->unlock)('first', 'Sonia', '731905'))->toBeTrue();
-})->with(['a branch suspension', 'restaurant withdrawal', 'employment deactivation', 'Service removal', 'PIN replacement', 'a password change', 'missing PIN state']);
+})->with(['a branch suspension', 'restaurant withdrawal', 'employment deactivation', 'Service removal', 'PIN replacement', 'missing PIN state']);

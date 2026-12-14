@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/input-otp';
 import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
+import { notifyServiceTabs } from '@/lib/browser-mode';
 
 type PendingLogin = { attempt_id: number; requires_mfa: boolean };
 type PasskeyChallenge = {
@@ -159,9 +160,7 @@ export default function AreaLogin({ destination }: { destination: string }) {
             attempt_id: login.attempt_id,
             ...factor,
         });
-        const channel = new BroadcastChannel('mechero-service');
-        channel.postMessage('recheck');
-        channel.close();
+        notifyServiceTabs('recheck');
         if (alive.current) {
             setPending(null);
             window.location.replace(destination);

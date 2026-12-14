@@ -61,7 +61,7 @@ class SecurityController extends Controller
     public function update(PasswordUpdateRequest $request, ChangeAccountPassword $changePassword): RedirectResponse
     {
         try {
-            $current = $changePassword->handle(
+            $changePassword->handle(
                 $request->user(), $request->validated('current_password'), $request->validated('password'),
                 $request->validated('code'), $request->validated('recovery_code'),
             );
@@ -71,10 +71,12 @@ class SecurityController extends Controller
             throw ValidationException::withMessages(['code' => __('Enter a valid authenticator or unused recovery code.')]);
         }
 
-        // The password change verified this browser's password and configured second factor.
-        Auth::guard('web')->setUser($current);
-        $request->session()->regenerate(true);
+        Auth::logoutCurrentDevice();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+        Inertia::clearHistory();
+        Inertia::flash('passwordChanged', true);
 
-        return back();
+        return to_route('login')->with('status', __('Password updated. Sign in again with your new password.'));
     }
 }

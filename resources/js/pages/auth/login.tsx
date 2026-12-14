@@ -129,6 +129,14 @@ export default function Login({
     return (
         <>
             <Head title="Sign in" />
+            {status && (
+                <div
+                    role="status"
+                    className="rounded-md border bg-muted p-3 text-sm text-foreground"
+                >
+                    {status}
+                </div>
+            )}
             <PasskeyVerify
                 routes={{ options: loginOptions(), submit: login({ query }) }}
             />
@@ -145,14 +153,6 @@ export default function Login({
                     />
                 )}
             </Form>
-            {status && (
-                <div
-                    role="status"
-                    className="rounded-md border bg-muted p-3 text-sm text-foreground"
-                >
-                    {status}
-                </div>
-            )}
         </>
     );
 }

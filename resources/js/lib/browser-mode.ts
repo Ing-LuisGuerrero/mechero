@@ -13,15 +13,52 @@ function replacePage(path: string) {
     window.location.replace(path);
 }
 
-const accountChannel =
-    typeof window !== 'undefined' && 'BroadcastChannel' in window
-        ? new BroadcastChannel('mechero-dashboard')
+function openChannel(name: string) {
+    return typeof window !== 'undefined' &&
+        typeof window.BroadcastChannel === 'function'
+        ? new BroadcastChannel(name)
         : null;
+}
+
+const accountChannel = openChannel('mechero-dashboard');
+const serviceSignal = 'mechero-service';
 
 export function accountLoggedOut() {
     router.flushAll();
     router.clearHistory();
     accountChannel?.postMessage('logout');
+}
+
+export function notifyServiceTabs(message: string) {
+    const channel = openChannel(serviceSignal);
+    if (channel) {
+        channel.postMessage(message);
+        channel.close();
+        return;
+    }
+
+    // Ask peers to recheck with the server without storing a session identifier.
+    try {
+        localStorage.setItem(serviceSignal, 'recheck');
+        localStorage.removeItem(serviceSignal);
+    } catch {
+        // With storage blocked, tabs still recheck on resume and activity.
+    }
+}
+
+export function watchServiceTabs(receive: (message: string) => void) {
+    const channel = openChannel(serviceSignal);
+    if (channel) {
+        channel.onmessage = (event) => receive(event.data);
+        return () => channel.close();
+    }
+
+    function sync(event: StorageEvent) {
+        if (event.key === serviceSignal && event.newValue === 'recheck')
+            receive('recheck');
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
 }
 
 export function useAccountLogout(dashboard = false) {

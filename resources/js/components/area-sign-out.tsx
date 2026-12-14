@@ -3,7 +3,12 @@ import { LogOut } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { accountLoggedOut, useAccountLogout } from '@/lib/browser-mode';
+import {
+    accountLoggedOut,
+    notifyServiceTabs,
+    useAccountLogout,
+    watchServiceTabs,
+} from '@/lib/browser-mode';
 import { logout, serviceSignIn } from '@/routes';
 
 function conceal(hidden: boolean) {
@@ -90,7 +95,6 @@ function ServiceSignOut({
         let expiry: number;
         let deadline = 0;
         let lastActivity = -Infinity;
-        const channel = new BroadcastChannel('mechero-service');
 
         async function check(activity = false) {
             const current = ++generation;
@@ -154,13 +158,13 @@ function ServiceSignOut({
             void check(true);
         }
         const events = ['keydown', 'click', 'touchstart', 'wheel'];
-        channel.onmessage = (event) => {
-            if (event.data === 'recheck') resume();
-            if (event.data === session) {
+        const stopWatching = watchServiceTabs((message) => {
+            if (message === 'recheck') resume();
+            if (message === session) {
                 hide();
                 leave();
             }
-        };
+        });
         const restore = (event: PageTransitionEvent) => {
             if (event.persisted) resume();
         };
@@ -174,7 +178,7 @@ function ServiceSignOut({
         return () => {
             generation++;
             clearTimeout(expiry);
-            channel.close();
+            stopWatching();
             window.removeEventListener('pagehide', hide);
             window.removeEventListener('pageshow', restore);
             window.removeEventListener('popstate', resume, true);
@@ -191,9 +195,7 @@ function ServiceSignOut({
         async function endSession() {
             const response = await send('DELETE');
             if (![204, 401, 409].includes(response.status)) throw new Error();
-            const channel = new BroadcastChannel('mechero-service');
-            channel.postMessage(session);
-            channel.close();
+            notifyServiceTabs(session);
             leave();
         }
         try {
