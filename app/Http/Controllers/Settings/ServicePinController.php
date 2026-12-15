@@ -18,8 +18,6 @@ class ServicePinController extends Controller
 {
     public function edit(Request $request, Team $restaurant, ManageServicePin $pins): Response
     {
-        Inertia::encryptHistory();
-
         return Inertia::render('settings/service-pin', [
             'restaurant' => $restaurant->only('slug', 'name'),
             'review' => $pins->review($restaurant, $request->user(), $request->session()->getId()),

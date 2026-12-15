@@ -389,6 +389,10 @@ test('an owner can change and resend a pending invitation without extending its 
     page,
     context,
 }) => {
+    // Exercise the UUID fallback used by browsers on local HTTP.
+    await page.addInitScript(() => {
+        Reflect.deleteProperty(Crypto.prototype, 'randomUUID');
+    });
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Casa Norte' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();

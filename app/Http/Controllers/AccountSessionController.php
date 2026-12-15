@@ -22,6 +22,7 @@ class AccountSessionController extends Controller
             'canResetPassword' => Features::enabled(Features::resetPasswords()),
             'status' => $request->session()->get('status'),
             'destination' => $destination,
+            'localHttp' => app()->isLocal() && ! $request->isSecure(),
         ]);
     }
 }

@@ -95,7 +95,11 @@ it('keeps HTTPS denials as JSON for sign-in endpoints and explicit JSON clients'
 it('allows insecure Dashboard access only in local development or an opted-in test', function (string $environment, bool $enabled, int $status) {
     $this->app['env'] = $environment;
     config(['auth.allow_insecure_dashboard' => $enabled]);
-    $this->get('http://localhost/login?dashboard=1')->assertStatus($status)->assertHeader('Cache-Control', 'no-store, private');
+    $response = $this->get('http://mechero.test/login?dashboard=1')->assertStatus($status)->assertHeader('Cache-Control', 'no-store, private');
+    if ($status === 200) {
+        $response->assertInertia(fn (AssertableInertia $page) => $page->component('auth/login')
+            ->where('destination', '/dashboard')->where('localHttp', $environment === 'local'));
+    }
 })->with([['testing', false, 400], ['testing', true, 200], ['local', false, 200], ['staging', true, 400], ['production', true, 400]]);
 
 it('uses one Fortify login for Dashboard and Settings without remembering the browser', function () {

@@ -7,6 +7,7 @@ import {
     accountLoggedOut,
     notifyServiceTabs,
     useAccountLogout,
+    useServiceLoginLock,
     watchServiceTabs,
 } from '@/lib/browser-mode';
 import { logout, serviceSignIn } from '@/routes';
@@ -64,6 +65,8 @@ function ServiceSignOut({
     session: string;
     revision: string;
 }) {
+    const lock = useServiceLoginLock();
+
     function leave() {
         conceal(true);
         window.location.replace(serviceSignIn.url());
@@ -199,7 +202,7 @@ function ServiceSignOut({
             leave();
         }
         try {
-            await navigator.locks.request('mechero-service-login', endSession);
+            await lock.run(endSession);
         } catch {
             setFailed(true);
             setPending(false);

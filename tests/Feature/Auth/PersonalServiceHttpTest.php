@@ -49,7 +49,7 @@ it('keeps personal Service available after Fortify logout without restoring the 
 it('signs into personal Service over local HTTP while still checking the origin and page token', function () {
     $this->app['env'] = 'local';
     $this->withHeader('Origin', 'http://localhost');
-    $this->get('http://localhost/service-login')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-login'));
+    $this->get('http://localhost/service-login')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-login')->where('localHttp', true));
     $password = 'http://localhost/service-auth/password';
     $input = ['email' => $this->employee->email, 'password' => 'password'];
     $this->postJson($password, $input, ['Origin' => 'http://other.test'])->assertForbidden();
@@ -59,7 +59,8 @@ it('signs into personal Service over local HTTP while still checking the origin 
     $complete = $this->postJson('http://localhost/service-auth/complete', ['attempt_id' => $pending->json('attempt_id')])
         ->assertNoContent()->assertCookieExpired('mechero_personal_service_pending_local')->assertCookieMissing('__Host-mechero_personal_service');
     $this->withCookie('mechero_personal_service_local', $complete->getCookie('mechero_personal_service_local')->getValue());
-    $this->get('http://localhost/service')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-branches'));
+    $this->get('http://localhost/service')->assertOk()->assertInertia(fn ($page) => $page->component('auth/service-branches')->where('localHttp', true));
+    $this->get('https://localhost/service-login')->assertInertia(fn ($page) => $page->where('localHttp', false));
     $this->get('https://localhost/service')->assertRedirect('/service-login');
 });
 

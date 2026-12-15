@@ -17,7 +17,6 @@ class EmploymentOfferController extends Controller
     public function show(Request $request, int $offer, EmployeeInvitations $invitations): Response
     {
         $restaurant = $this->restaurant($request, $offer);
-        Inertia::encryptHistory();
 
         return Inertia::render('settings/employment-offer', [
             'id' => $offer,

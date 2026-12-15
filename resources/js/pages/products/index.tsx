@@ -21,6 +21,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { randomUuid } from '@/lib/uuid';
 import { show } from '@/routes/menu';
 import { create } from '@/routes/products';
 import type { Currency } from './price-field';
@@ -398,7 +399,7 @@ export default function Products({
                                                             event.currentTarget;
                                                         setSelected({
                                                             id: item.id,
-                                                            key: `catalog:${restaurant}:${item.id}:${crypto.randomUUID()}`,
+                                                            key: `catalog:${restaurant}:${item.id}:${randomUuid()}`,
                                                         });
                                                     }}
                                                     aria-haspopup="dialog"

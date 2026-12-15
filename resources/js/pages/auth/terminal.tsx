@@ -4,9 +4,10 @@ import { useState } from 'react';
 import PendingActionButton from '@/components/pending-action-button';
 import TerminalSetup from '@/components/terminal-setup';
 import { Button } from '@/components/ui/button';
-import { switchBrowserMode } from '@/lib/browser-mode';
+import { switchBrowserMode, useServiceLoginLock } from '@/lib/browser-mode';
 
 export default function Terminal({ active }: { active: boolean }) {
+    const lock = useServiceLoginLock();
     const [pending, setPending] = useState(false);
     const [failed, setFailed] = useState(false);
     const [connected, setConnected] = useState(false);
@@ -15,7 +16,7 @@ export default function Terminal({ active }: { active: boolean }) {
         setPending(true);
         setFailed(false);
         try {
-            await switchBrowserMode(!active);
+            await lock.run(() => switchBrowserMode(!active));
         } catch {
             setFailed(true);
             setPending(false);

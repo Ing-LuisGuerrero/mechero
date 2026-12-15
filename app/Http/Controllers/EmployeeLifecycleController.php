@@ -78,7 +78,6 @@ class EmployeeLifecycleController extends Controller
         if ($target->status === EmploymentStatus::Terminated) {
             return to_route('teams.index');
         }
-        Inertia::encryptHistory();
 
         return Inertia::render('settings/departure', [
             'restaurant' => $restaurant->only('name', 'slug'),

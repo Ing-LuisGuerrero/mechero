@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { terminalRequest } from '@/lib/browser-mode';
+import { randomUuid } from '@/lib/uuid';
 
 type Screen = {
     restaurant: string;
@@ -189,7 +190,7 @@ export function useTerminalScreen() {
             writing.current = false;
             setPending('');
             try {
-                localStorage.setItem(changed, crypto.randomUUID());
+                localStorage.setItem(changed, randomUuid());
                 void check(undefined, message);
             } catch {
                 setError(

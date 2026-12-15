@@ -22,8 +22,6 @@ class ProfileController extends Controller
      */
     public function edit(Request $request, DeleteAccount $deletion): Response
     {
-        Inertia::encryptHistory();
-
         return Inertia::render('settings/profile', [
             'deletion' => fn () => $deletion->review($request->user(), $request->session()->getId()),
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,

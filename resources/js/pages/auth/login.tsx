@@ -18,6 +18,7 @@ type Props = {
     status?: string;
     canResetPassword: boolean;
     destination?: string;
+    localHttp: boolean;
 };
 
 function LoginFields({
@@ -97,6 +98,7 @@ export default function Login({
     status,
     canResetPassword,
     destination,
+    localHttp,
 }: Props) {
     const url =
         typeof window === 'undefined' ? undefined : new URL(location.href);
@@ -111,7 +113,12 @@ export default function Login({
         window.addEventListener('hashchange', capture);
         return () => window.removeEventListener('hashchange', capture);
     }, [destination]);
-    if (destination && url?.protocol === 'http:' && !window.isSecureContext) {
+    if (
+        destination &&
+        !localHttp &&
+        url?.protocol === 'http:' &&
+        !window.isSecureContext
+    ) {
         return (
             <SecureLoginLink
                 destination={destination + pairingFragment(url.hash)}

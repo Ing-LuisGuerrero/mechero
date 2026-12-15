@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/input-otp';
 import { Label } from '@/components/ui/label';
 import { OTP_MAX_LENGTH } from '@/hooks/use-two-factor-auth';
-import { notifyServiceTabs } from '@/lib/browser-mode';
+import { notifyServiceTabs, useServiceLoginLock } from '@/lib/browser-mode';
 
 type PendingLogin = { attempt_id: number; requires_mfa: boolean };
 type PasskeyChallenge = {
@@ -38,6 +38,8 @@ class LoginRequestError extends Error {
 }
 
 export default function AreaLogin({ destination }: { destination: string }) {
+    const lock = useServiceLoginLock();
+
     async function request<T>(
         path: string,
         method: 'POST' | 'DELETE',
@@ -45,7 +47,7 @@ export default function AreaLogin({ destination }: { destination: string }) {
     ): Promise<T> {
         // Hold the browser-profile lock through response-body reading. Do not abort
         // mutations on unmount: a late Set-Cookie must finish before the next write.
-        return navigator.locks.request('mechero-service-login', async () => {
+        return lock.run(async () => {
             const options = {
                 credentials: 'same-origin',
                 cache: 'no-store',
@@ -105,12 +107,12 @@ export default function AreaLogin({ destination }: { destination: string }) {
 
     useEffect(() => {
         alive.current = true;
-        setSupported(typeof navigator.locks?.request === 'function');
+        setSupported(lock.supported);
         return () => {
             alive.current = false;
             WebAuthnAbortService.cancelCeremony();
         };
-    }, []);
+    }, [lock.supported]);
 
     async function run(
         next: NonNullable<typeof action>,
@@ -404,17 +406,19 @@ export default function AreaLogin({ destination }: { destination: string }) {
                             </AuthSubmitButton>
                         </fieldset>
                     </form>
-                    <PendingActionButton
-                        type="button"
-                        variant="outline"
-                        processing={action === 'passkey'}
-                        disabled={!supported || processing}
-                        pendingLabel="Waiting for passkey"
-                        status="Waiting for your passkey"
-                        onClick={passkey}
-                    >
-                        Sign in with a passkey
-                    </PendingActionButton>
+                    {window.isSecureContext && (
+                        <PendingActionButton
+                            type="button"
+                            variant="outline"
+                            processing={action === 'passkey'}
+                            disabled={!supported || processing}
+                            pendingLabel="Waiting for passkey"
+                            status="Waiting for your passkey"
+                            onClick={passkey}
+                        >
+                            Sign in with a passkey
+                        </PendingActionButton>
+                    )}
                     {challenge !== null && (
                         <Button
                             type="button"

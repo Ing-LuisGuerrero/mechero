@@ -27,13 +27,14 @@ it('keeps local HTTP terminal mode and pairing cookies separate from HTTPS', fun
     $this->app['env'] = 'local';
     $this->withHeader('Origin', 'http://localhost');
     $url = 'http://localhost/terminal';
-    $this->get($url)->assertOk();
+    $this->get($url)->assertOk()->assertInertia(fn ($page) => $page->where('localHttp', true));
     $mode = $this->postJson("$url/enter", ['confirmed' => true])->assertNoContent()
         ->assertCookieMissing(SelectBrowserMode::COOKIE)->getCookie('mechero_terminal_mode_local');
     expect($mode->isSecure())->toBeFalse()->and($mode->isHttpOnly())->toBeTrue();
     $this->withCookie('mechero_terminal_mode_local', $mode->getValue());
     $this->get('http://localhost/dashboard')->assertRedirect($url);
-    $this->get($this->url)->assertInertia(fn ($page) => $page->where('active', false));
+    $this->get($url)->assertInertia(fn ($page) => $page->where('active', true)->where('localHttp', true));
+    $this->get($this->url)->assertInertia(fn ($page) => $page->where('active', false)->where('localHttp', false));
     $this->withSession(['_token' => 'csrf']);
     $pairing = $this->postJson("$url/pairing")->assertOk();
     $code = $pairing->json('pairing.code');

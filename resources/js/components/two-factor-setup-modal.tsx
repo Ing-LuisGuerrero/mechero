@@ -73,6 +73,8 @@ function TwoFactorSetupStep({
 }) {
     const { resolvedAppearance } = useAppearance();
     const [copiedText, copy] = useClipboard();
+    const keyInput = useRef<HTMLInputElement>(null);
+    const [manualCopy, setManualCopy] = useState(false);
     const IconComponent = copiedText === manualSetupKey ? Check : Copy;
 
     return (
@@ -129,6 +131,7 @@ function TwoFactorSetupStep({
                             ) : (
                                 <>
                                     <input
+                                        ref={keyInput}
                                         id="manual-setup-key"
                                         type="text"
                                         readOnly
@@ -138,7 +141,15 @@ function TwoFactorSetupStep({
                                     <button
                                         type="button"
                                         aria-label="Copy setup key"
-                                        onClick={() => copy(manualSetupKey)}
+                                        onClick={async () => {
+                                            const copied =
+                                                await copy(manualSetupKey);
+                                            setManualCopy(!copied);
+                                            if (!copied) {
+                                                keyInput.current?.focus();
+                                                keyInput.current?.select();
+                                            }
+                                        }}
                                         className="border-l border-border px-3 hover:bg-muted"
                                     >
                                         <IconComponent className="w-4" />
@@ -147,6 +158,15 @@ function TwoFactorSetupStep({
                             )}
                         </div>
                     </div>
+                    {manualCopy && (
+                        <p
+                            role="status"
+                            className="text-sm text-muted-foreground"
+                        >
+                            Key selected. Use your device’s Copy command to copy
+                            it.
+                        </p>
+                    )}
                 </>
             )}
         </>

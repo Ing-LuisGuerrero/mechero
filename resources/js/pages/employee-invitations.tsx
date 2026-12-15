@@ -18,6 +18,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { randomUuid } from '@/lib/uuid';
 import { cancel, replace, resend, store } from '@/routes/employee-invitations';
 
 type Offer = {
@@ -182,7 +183,7 @@ export default function EmployeeInvitations({
         if (busy) return;
         const key = JSON.stringify([action, data]);
         if (attempt.current?.key !== key)
-            attempt.current = { key, id: crypto.randomUUID() };
+            attempt.current = { key, id: randomUuid() };
         router.visit(action, {
             data: { ...data, attempt: attempt.current.id },
             headers: { 'X-Dashboard-Context': dashboard!.binding },

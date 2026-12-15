@@ -13,14 +13,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-test('profile page is displayed', function () {
-    $user = User::factory()->create();
+test('profile history is encrypted over HTTPS but remains navigable over local HTTP', function () {
+    $this->app['env'] = 'local';
+    $this->actingAs(User::factory()->create());
 
-    $response = $this
-        ->actingAs($user)
-        ->get(route('profile.edit'));
-
-    $response->assertOk();
+    $this->get('https://mechero.test/settings/profile')->assertOk()->assertViewHas('page.encryptHistory', true);
+    $this->get('http://mechero.test/settings/profile')->assertOk()->assertViewMissing('page.encryptHistory');
 });
 
 test('profile information can be updated', function () {

@@ -39,13 +39,16 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
-        if ($request->isSecure()) {
-            Inertia::encryptHistory();
-        }
+        // Inertia needs Web Crypto to write encrypted history entries.
+        Inertia::encryptHistory($request->isSecure());
+        $areaProps = [
+            'name' => config('app.name'),
+            'localHttp' => app()->isLocal() && ! $request->isSecure(),
+        ];
         if ($request->routeIs('terminal.*')) {
             Inertia::pullFlashed($request);
 
-            return ['name' => config('app.name')];
+            return $areaProps;
         }
 
         // Laravel's redirect flash is shared by both browser lanes. Only the
@@ -64,7 +67,7 @@ class HandleInertiaRequests extends Middleware
             return ['name' => config('app.name'), 'restaurants' => $request->attributes->get('restaurants')];
         }
         if ($areaPage) {
-            return ['name' => config('app.name')];
+            return $areaProps;
         }
         if ($request->routeIs('dashboard', 'establishment.*', 'employees', 'roles', 'terminal-management', 'deactivation.*', 'termination.*', 'reactivation.*', 'delegation.*', 'assignments.*', 'employee-invitations.*', 'products.*')) {
             return [

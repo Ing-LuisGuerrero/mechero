@@ -25,8 +25,6 @@ class ReactivationResponseController extends Controller
 
     public function show(Request $request, int $id): Response
     {
-        Inertia::encryptHistory();
-
         return DB::transaction(function () use ($request, $id) {
             [$restaurant,$offer] = $this->load($request, $id, false);
             $status = $offer->currentStatus($restaurant, $this->clock->now());

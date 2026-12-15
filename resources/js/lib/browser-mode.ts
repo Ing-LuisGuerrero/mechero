@@ -1,5 +1,6 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
+import { randomUuid } from '@/lib/uuid';
 import { login } from '@/routes';
 
 // A change signal only. The encrypted HttpOnly cookie selects the server context.
@@ -22,6 +23,27 @@ function openChannel(name: string) {
 
 const accountChannel = openChannel('mechero-dashboard');
 const serviceSignal = 'mechero-service';
+
+export function useServiceLoginLock() {
+    const { localHttp } = usePage().props;
+    const hasLocks =
+        typeof navigator !== 'undefined' &&
+        typeof navigator.locks?.request === 'function';
+    const fallback =
+        !hasLocks &&
+        localHttp === true &&
+        typeof window !== 'undefined' &&
+        location.protocol === 'http:' &&
+        !window.isSecureContext;
+
+    function run<T>(operation: () => Promise<T>) {
+        // Only local HTTP development can run without cross-tab serialization.
+        if (fallback) return operation();
+        return navigator.locks.request('mechero-service-login', operation);
+    }
+
+    return { supported: hasLocks || fallback, run };
+}
 
 export function accountLoggedOut() {
     router.flushAll();
@@ -77,7 +99,7 @@ export function useAccountLogout(dashboard = false) {
 }
 
 export function watchBrowserMode() {
-    if (typeof window === 'undefined' || !window.isSecureContext) return;
+    if (typeof window === 'undefined') return;
     let initial: string | null;
     try {
         initial = localStorage.getItem(signal);
@@ -102,23 +124,20 @@ export function watchBrowserMode() {
 }
 
 export async function switchBrowserMode(enter: boolean) {
-    // Wait for any outstanding Service login response before switching modes.
-    await navigator.locks.request('mechero-service-login', async () => {
-        // Refuse before submission if we cannot invalidate the other tabs.
-        const change = `${enter ? 'terminal' : 'personal'}:${crypto.randomUUID()}`;
-        localStorage.setItem(`${signal}-check`, change);
-        try {
-            const response = await terminalRequest(enter ? 'enter' : 'leave', {
-                confirmed: true,
-            });
-            if (!response.ok) throw new Error();
-        } finally {
-            // A lost response may already have ended the personal sessions.
-            localStorage.setItem(signal, change);
-            router.clearHistory();
-        }
-        replacePage(enter ? '/terminal' : '/');
-    });
+    // Refuse before submission if we cannot invalidate the other tabs.
+    const change = `${enter ? 'terminal' : 'personal'}:${randomUuid()}`;
+    localStorage.setItem(`${signal}-check`, change);
+    try {
+        const response = await terminalRequest(enter ? 'enter' : 'leave', {
+            confirmed: true,
+        });
+        if (!response.ok) throw new Error();
+    } finally {
+        // A lost response may already have ended the personal sessions.
+        localStorage.setItem(signal, change);
+        router.clearHistory();
+    }
+    replacePage(enter ? '/terminal' : '/');
 }
 
 export function terminalRequest(path: string, data?: object) {
