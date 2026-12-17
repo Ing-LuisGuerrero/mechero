@@ -978,8 +978,14 @@ test('removal does not promise Service access when roles overlap only at a close
     await password(page, 'directory@example.test');
     await page.getByRole('link', { name: 'Café Sur' }).click();
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
-    await openEmployee(page, 'Eva Luna');
-    await page.getByRole('link', { name: /Manage roles for Eva Luna/ }).click();
+    const profile = await openEmployee(page, 'Eva Luna');
+    await expect(profile.getByText('1 of 3 branches')).toBeVisible();
+    await profile.getByText('View permissions').click();
+    const dialog = page.getByRole('dialog');
+    const matrix = dialog.getByRole('table', { name: 'Service grants' });
+    await expect(matrix).toContainText('Garden');
+    await expect(matrix).not.toContainText('Terrace');
+    await dialog.getByRole('link', { name: 'Manage roles' }).click();
     await expect(
         page.getByRole('article').getByText('Terrace (closed), Garden'),
     ).toBeVisible();
@@ -989,6 +995,21 @@ test('removal does not promise Service access when roles overlap only at a close
     await expect(
         page.getByText(/still have access through another role/),
     ).toHaveCount(0);
+    await page
+        .getByRole('article')
+        .filter({ hasText: 'Outdoor team' })
+        .getByRole('button', { name: 'Preview Service access' })
+        .click();
+    await expect(dialog).toContainText(
+        'Eva Luna loses Service entry at Garden.',
+    );
+    await expect(dialog).not.toContainText('keeps Service entry');
+    await expect(matrix).not.toContainText('Terrace');
+    await expect(dialog.getByText('Affected only (1)')).toBeVisible();
+    await dialog.getByText('Role details').click();
+    await expect(
+        dialog.getByRole('listitem').getByText('Terrace (closed), Garden'),
+    ).toBeVisible();
 });
 
 test('the directory and catalog identify the closed branch without hiding the rest of a role', async ({

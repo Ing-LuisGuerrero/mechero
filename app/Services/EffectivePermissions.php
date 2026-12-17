@@ -47,7 +47,7 @@ class EffectivePermissions
 
         $labels = Branch::labels($branches);
         $matrix = [];
-        foreach ($branches as $branch) {
+        foreach ($branches->whereNull('closed_at') as $branch) {
             $sources = [];
             foreach ([AccessPermission::AccessService, AccessPermission::ViewFloor] as $permission) {
                 $ids = [];

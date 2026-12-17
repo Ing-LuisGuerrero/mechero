@@ -60,18 +60,10 @@ function tone(cell: Cell) {
         : 'bg-orange-600/10 text-orange-900 dark:text-orange-300';
 }
 
-function EntryWarning({
-    branches,
-    closed,
-}: {
-    branches: ServiceSources;
-    closed: ReadonlySet<number>;
-}) {
+function EntryWarning({ branches }: { branches: ServiceSources }) {
     const gaps = branches.filter(
-        ({ id, sources }) =>
-            !closed.has(id) &&
-            sources['floor:view'].length &&
-            !sources['service:access'].length,
+        ({ sources }) =>
+            sources['floor:view'].length && !sources['service:access'].length,
     );
     if (!gaps.length) return null;
     return (
@@ -91,7 +83,6 @@ export function ServiceSummary({
     closed: ReadonlySet<number>;
     children: ReactNode;
 }) {
-    const open = branches.filter((branch) => !closed.has(branch.id));
     return (
         <section
             aria-label="Service access"
@@ -109,12 +100,12 @@ export function ServiceSummary({
                     <span>{permissions[permission]}</span>
                     <span className="text-muted-foreground">
                         {
-                            open.filter(
+                            branches.filter(
                                 (branch) => branch.sources[permission].length,
                             ).length
                         }{' '}
-                        of {open.length}{' '}
-                        {open.length === 1 ? 'branch' : 'branches'}
+                        of {branches.length}{' '}
+                        {branches.length === 1 ? 'branch' : 'branches'}
                     </span>
                 </div>
             ))}
@@ -123,7 +114,7 @@ export function ServiceSummary({
                     Counts exclude closed branches.
                 </p>
             )}
-            <EntryWarning branches={branches} closed={closed} />
+            <EntryWarning branches={branches} />
         </section>
     );
 }
@@ -358,7 +349,7 @@ function MatrixBody({
             const unchanged = grants.filter((source) => source !== change?.id);
             return {
                 id,
-                name: closed.has(id) ? `${name} (closed)` : name,
+                name,
                 permission,
                 before: change?.assigned ? grants : unchanged,
                 after: change?.assigned ? unchanged : grants,
@@ -464,11 +455,7 @@ function MatrixBody({
                     )}
                 </div>
             )}
-            {change ? (
-                warning
-            ) : (
-                <EntryWarning branches={branches} closed={closed} />
-            )}
+            {change ? warning : <EntryWarning branches={branches} />}
             {change &&
                 !capabilities.some(
                     (permission) => change.grants[permission],
