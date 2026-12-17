@@ -28,6 +28,20 @@ async function openEmploymentActions(page: Page, name: string) {
     await profile.getByRole('button', { name: `Actions for ${name}` }).click();
 }
 
+function trackAssignmentWrites(page: Page) {
+    const writes: string[] = [];
+    page.on('request', (request) => {
+        if (
+            ['PUT', 'DELETE'].includes(request.method()) &&
+            /\/employees\/\d+\/roles\/\d+$/.test(
+                new URL(request.url()).pathname,
+            )
+        )
+            writes.push(request.method());
+    });
+    return writes;
+}
+
 test('Settings and Dashboard share one sign-in page and Service stays separate', async ({
     page,
 }) => {
@@ -500,16 +514,7 @@ test('cancelling an optional Service access preview leaves the employee without 
     await expect(
         entry.getByRole('button', { name: 'Assign role' }),
     ).toBeEnabled();
-    const assignmentRequests: string[] = [];
-    page.on('request', (request) => {
-        if (
-            ['PUT', 'DELETE'].includes(request.method()) &&
-            /\/employees\/\d+\/roles\/\d+$/.test(
-                new URL(request.url()).pathname,
-            )
-        )
-            assignmentRequests.push(`${request.method()} ${request.url()}`);
-    });
+    const assignmentRequests = trackAssignmentWrites(page);
     await entry.getByRole('button', { name: 'Preview Service access' }).click();
     const matrix = entry.getByRole('region', { name: 'Service access' });
     await matrix
@@ -591,6 +596,7 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
             exact: true,
         }),
     });
+    const assignmentRequests = trackAssignmentWrites(page);
     await role.getByText('Review removal').click();
     await expect(
         cell('South, Access Service: Yes (1) → Yes (1)'),
@@ -604,10 +610,13 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.reload();
+    expect(assignmentRequests).toEqual([]);
     await role.getByText('Review removal').click();
     await cell('South, View floor: Yes (1) → No').click();
+    expect(assignmentRequests).toEqual([]);
     await role.getByText('Remove role').click();
     await expect(page.getByText('Role removed.')).toBeVisible();
+    expect(assignmentRequests).toEqual(['DELETE']);
     await page.reload();
     await role.getByText('Review assignment').click();
     await expect(cell('South, View floor: No → Yes (1)')).toBeVisible();
@@ -619,6 +628,7 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     await expect(readers).toHaveText([north]);
     await expect(cell('South, View floor: No')).toBeVisible();
     await expect(cell('South, Access Service: Yes (1)')).toBeVisible();
+    expect(assignmentRequests).toEqual(['DELETE']);
 });
 
 test('a custom floor role warns only about missing entry in the proposed assignments', async ({
