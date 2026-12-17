@@ -271,13 +271,18 @@ export default function ServiceMatrix({
     ...props
 }: MatrixProps & { children: ReactNode }) {
     const { change, employee } = props;
+    const title = useRef<HTMLHeadingElement>(null);
     return (
         <DialogContent
-            className="flex h-dvh max-w-full flex-col gap-0 overflow-hidden rounded-none border-0 bg-card p-0 sm:h-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl"
+            className="flex h-dvh max-w-full scroll-pb-18 flex-col gap-0 overflow-y-auto overscroll-contain rounded-none border-0 bg-card p-0 sm:h-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl"
             overlayClassName="bg-black/45"
+            onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                title.current?.focus({ preventScroll: true });
+            }}
         >
             <header className="border-b py-4 pr-12 pl-4 wrap-anywhere sm:pl-6">
-                <DialogTitle>
+                <DialogTitle ref={title} tabIndex={-1} className="outline-none">
                     {change
                         ? `${change.assigned ? 'Remove' : 'Assign'} ${roleName(change)}?`
                         : 'Service permissions'}
@@ -287,7 +292,7 @@ export default function ServiceMatrix({
                 </DialogDescription>
             </header>
             <MatrixBody {...props} />
-            <footer className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t p-3 sm:px-6 [&_button]:min-h-11">
+            <footer className="sticky bottom-0 z-20 mt-auto flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-card p-3 sm:px-6 [&_button]:min-h-11">
                 {children}
             </footer>
         </DialogContent>
@@ -435,7 +440,7 @@ function MatrixBody({
     return (
         <section
             aria-label="Service access"
-            className="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-3 text-[13px] wrap-anywhere sm:space-y-3 sm:p-6"
+            className="shrink-0 space-y-2 p-3 text-[13px] wrap-anywhere sm:space-y-3 sm:p-6"
         >
             {change && (
                 <div

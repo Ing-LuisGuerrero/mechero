@@ -247,3 +247,6 @@ foreach ([
     $roles->assign($venue, $matrixOwner, $ana, $role);
 }
 $venue->createPendingBranch('patio', 'Patio');
+$venue->members()->attach(User::factory()->create(['name' => str_repeat('Alexandra ', 25).'Reyes']));
+$longRole = new RoleDefinition($venue->id, str_repeat('Floor ', 15).'Supervisor', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id]]]);
+$roles->create($venue, $matrixOwner, $longRole, $longRole->revision(), (string) Str::uuid());

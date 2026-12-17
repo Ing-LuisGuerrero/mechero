@@ -556,12 +556,52 @@ test('review shortcuts reveal the target cell above and below a short viewport',
     await expect(north).toBeInViewport({ ratio: 1 });
     await expect(north).toBeFocused();
     await dialog.getByRole('button', { name: 'Next branch' }).click();
+    await expect(dialog.getByText('2–3 of 6 branches')).toBeVisible();
     await dialog.getByText('Role details').click();
+    await dialog.getByRole('listitem').scrollIntoViewIfNeeded();
     await expect(north).not.toBeInViewport();
     await dialog.getByRole('button', { name: 'Show cell' }).click();
     await expect(north).toBeInViewport({ ratio: 1 });
     await expect(north).toBeFocused();
     await expect(dialog.getByText('1–2 of 6 branches')).toBeVisible();
+});
+
+test('long employee and role names leave the warning, matrix and review actions reachable', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Alexandra '.repeat(25) + 'Reyes');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    await page.setViewportSize({ width: 375, height: 320 });
+    await page
+        .getByRole('article')
+        .filter({ hasText: 'Supervisor' })
+        .getByRole('button', { name: 'Review assignment' })
+        .click();
+    const dialog = page.getByRole('dialog');
+    const confirm = dialog.getByRole('button', { name: 'Assign role' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    await expect(
+        dialog.getByRole('heading', { name: /Assign Floor/ }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    const warning = dialog.getByRole('alert');
+    await expect(warning).toContainText('without Service entry at North');
+    await warning.scrollIntoViewIfNeeded();
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    await warning.click({ trial: true });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    const cell = dialog.getByRole('button', {
+        name: 'North, View floor: Gains access',
+    });
+    await cell.click();
+    await expect(cell).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await cancel.click();
+    await expect(dialog).toHaveCount(0);
 });
 
 test('cancelling an optional Service access preview leaves the employee without an assignment', async ({
