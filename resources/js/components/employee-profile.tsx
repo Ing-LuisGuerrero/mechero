@@ -25,8 +25,9 @@ import {
     templateNames,
     type Role,
 } from '@/components/role-details';
-import ServiceMatrix from '@/components/service-matrix';
+import ServiceMatrix, { ServiceSummary } from '@/components/service-matrix';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogClose, DialogTrigger } from '@/components/ui/dialog';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -316,11 +317,40 @@ export default function EmployeeProfile({
                 </div>
             )}
             {employee.serviceSources && (
-                <ServiceMatrix
+                <ServiceSummary
                     branches={employee.serviceSources}
-                    roles={employee.roles}
                     closed={closed}
-                />
+                >
+                    <Dialog>
+                        <DialogTrigger asChild>
+                            <Button
+                                variant="link"
+                                className="h-11 px-0 text-[13px]"
+                            >
+                                View permissions
+                            </Button>
+                        </DialogTrigger>
+                        <ServiceMatrix
+                            employee={employee}
+                            branches={employee.serviceSources}
+                            roles={employee.roles}
+                            closed={closed}
+                        >
+                            <DialogClose asChild>
+                                <Button variant="outline" className="h-11">
+                                    Back to profile
+                                </Button>
+                            </DialogClose>
+                            {canAssign && (
+                                <Button asChild className="h-11">
+                                    <Link href={assignments(target)}>
+                                        Manage roles
+                                    </Link>
+                                </Button>
+                            )}
+                        </ServiceMatrix>
+                    </Dialog>
+                </ServiceSummary>
             )}
             <section className="space-y-3 border-t border-border/60 pt-5">
                 <h3 className="flex items-center gap-2 font-semibold tracking-tight">

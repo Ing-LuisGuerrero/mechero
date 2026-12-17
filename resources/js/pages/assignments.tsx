@@ -11,6 +11,7 @@ import ServiceMatrix, {
     type ServiceSources,
 } from '@/components/service-matrix';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { employees } from '@/routes';
 import { assign, remove } from '@/routes/assignments';
 
@@ -58,6 +59,98 @@ export default function Assignments({
                 setReview(null);
             },
         });
+    }
+
+    function actions(role: Assignment) {
+        if (role.assigned && !role.removable) return null;
+        const required = hasFloor || role.template === 'custom_service';
+        const reviewing = review === role.id;
+        const warning = role.floorWithoutEntry.length > 0 && (
+            <p
+                role="alert"
+                className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+            >
+                {employee.name} would have View floor without Service entry at{' '}
+                {role.floorWithoutEntry.join(', ')}. You can still confirm this
+                change.
+            </p>
+        );
+        const trigger = (
+            <Button
+                disabled={pending !== null}
+                variant={role.assigned || !required ? 'outline' : 'default'}
+                onClick={serviceSources ? undefined : () => setReview(role.id)}
+            >
+                {!required
+                    ? 'Preview Service access'
+                    : role.assigned
+                      ? 'Review removal'
+                      : 'Review assignment'}
+            </Button>
+        );
+        const confirm = (
+            <PendingActionButton
+                processing={pending === role.id}
+                disabled={pending !== null || (review !== null && !reviewing)}
+                variant={
+                    role.assigned && !(reviewing && serviceSources)
+                        ? 'outline'
+                        : 'default'
+                }
+                onClick={() => change(role)}
+                pendingLabel={role.assigned ? 'Removing…' : 'Assigning…'}
+                status={role.assigned ? 'Removing role' : 'Assigning role'}
+            >
+                {role.assigned ? 'Remove role' : 'Assign role'}
+            </PendingActionButton>
+        );
+        const cancel = (
+            <Button
+                disabled={pending !== null}
+                variant="ghost"
+                onClick={() => setReview(null)}
+            >
+                Cancel
+            </Button>
+        );
+        if (!serviceSources) {
+            if (required && !reviewing) return trigger;
+            return (
+                <>
+                    {reviewing && warning}
+                    <div className="flex flex-wrap gap-2">
+                        {confirm}
+                        {reviewing && cancel}
+                    </div>
+                </>
+            );
+        }
+        return (
+            <div className="flex flex-wrap gap-2">
+                <Dialog
+                    open={reviewing}
+                    onOpenChange={(open) => {
+                        if (pending === null) setReview(open ? role.id : null);
+                    }}
+                >
+                    <DialogTrigger asChild>{trigger}</DialogTrigger>
+                    {reviewing && (
+                        <ServiceMatrix
+                            branches={serviceSources}
+                            employee={employee}
+                            closed={closed}
+                            roles={roles.filter((item) => item.assigned)}
+                            change={role}
+                            warning={warning}
+                        >
+                            {cancel}
+                            {confirm}
+                        </ServiceMatrix>
+                    )}
+                </Dialog>
+                {!required && !reviewing && confirm}
+            </div>
+        );
     }
 
     return (
@@ -135,115 +228,7 @@ export default function Assignments({
                                             through another role.
                                         </p>
                                     )}
-                                    {serviceSources && review === role.id && (
-                                        <ServiceMatrix
-                                            branches={serviceSources}
-                                            closed={closed}
-                                            roles={roles.filter(
-                                                (item) => item.assigned,
-                                            )}
-                                            change={role}
-                                        />
-                                    )}
-                                    {review === role.id &&
-                                        role.floorWithoutEntry.length > 0 && (
-                                            <p
-                                                role="alert"
-                                                className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
-                                            >
-                                                {employee.name} would have View
-                                                floor without Service entry at{' '}
-                                                {role.floorWithoutEntry.join(
-                                                    ', ',
-                                                )}
-                                                . You can still confirm this
-                                                change.
-                                            </p>
-                                        )}
-                                    {(!assigned || role.removable) &&
-                                        (review !== role.id &&
-                                        (hasFloor ||
-                                            role.template ===
-                                                'custom_service') ? (
-                                            <Button
-                                                disabled={pending !== null}
-                                                variant={
-                                                    assigned
-                                                        ? 'outline'
-                                                        : 'default'
-                                                }
-                                                onClick={() =>
-                                                    setReview(role.id)
-                                                }
-                                            >
-                                                {assigned
-                                                    ? 'Review removal'
-                                                    : 'Review assignment'}
-                                            </Button>
-                                        ) : (
-                                            <div className="flex flex-wrap gap-2">
-                                                {serviceSources &&
-                                                    review !== role.id && (
-                                                        <Button
-                                                            variant="outline"
-                                                            disabled={
-                                                                pending !== null
-                                                            }
-                                                            onClick={() =>
-                                                                setReview(
-                                                                    role.id,
-                                                                )
-                                                            }
-                                                        >
-                                                            Preview Service
-                                                            access
-                                                        </Button>
-                                                    )}
-                                                <PendingActionButton
-                                                    processing={
-                                                        pending === role.id
-                                                    }
-                                                    disabled={
-                                                        pending !== null ||
-                                                        (review !== null &&
-                                                            review !== role.id)
-                                                    }
-                                                    variant={
-                                                        assigned
-                                                            ? 'outline'
-                                                            : 'default'
-                                                    }
-                                                    onClick={() => change(role)}
-                                                    pendingLabel={
-                                                        assigned
-                                                            ? 'Removing…'
-                                                            : 'Assigning…'
-                                                    }
-                                                    status={
-                                                        assigned
-                                                            ? 'Removing role'
-                                                            : 'Assigning role'
-                                                    }
-                                                >
-                                                    {assigned
-                                                        ? 'Remove role'
-                                                        : 'Assign role'}
-                                                </PendingActionButton>
-                                                {review === role.id && (
-                                                    <Button
-                                                        disabled={
-                                                            pending !== null
-                                                        }
-                                                        variant="ghost"
-                                                        onClick={() =>
-                                                            setReview(null)
-                                                        }
-                                                    >
-                                                        Cancel
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        ))}
+                                    {actions(role)}
                                 </article>
                             ))}
                         </div>

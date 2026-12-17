@@ -231,6 +231,9 @@ $matrixOwner = User::factory()->create(['name' => 'Flora Reyes', 'email' => 'mat
 $venue = app(CreateTeam::class)->handle($matrixOwner, 'Casa Flora', 'casa-flora', 'north');
 $north = $venue->branches()->sole();
 $venue->renameBranch($north, 'North');
+foreach (['West', 'Centro', 'Garden'] as $name) {
+    $venue->createPendingBranch(strtolower($name), $name);
+}
 $south = $venue->createPendingBranch('south', 'South');
 $ana = User::factory()->create(['name' => 'Ana Cruz']);
 $venue->members()->attach($ana);
@@ -243,3 +246,4 @@ foreach ([
     $role = $roles->create($venue, $matrixOwner, $definition, $definition->revision(), (string) Str::uuid());
     $roles->assign($venue, $matrixOwner, $ana, $role);
 }
+$venue->createPendingBranch('patio', 'Patio');

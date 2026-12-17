@@ -516,15 +516,16 @@ test('cancelling an optional Service access preview leaves the employee without 
     ).toBeEnabled();
     const assignmentRequests = trackAssignmentWrites(page);
     await entry.getByRole('button', { name: 'Preview Service access' }).click();
-    const matrix = entry.getByRole('region', { name: 'Service access' });
+    const matrix = page.getByRole('dialog');
     await matrix
-        .getByRole('button', { name: 'South, Access Service: No → Yes (1)' })
+        .getByRole('button', { name: 'South, Access Service: Gains access' })
         .click();
-    await expect(matrix.getByText('No grant')).toBeVisible();
+    await matrix.getByText('Role details').click();
+    await expect(matrix.getByText('No access', { exact: true })).toBeVisible();
     await expect(matrix.getByRole('listitem')).toHaveText([
-        /Entry #\d+\s*All branches\. Includes current and future branches\./,
+        /Entry #\d+\s*All branches\. Includes current and future branches\.\s*Role added/,
     ]);
-    await entry.getByRole('button', { name: 'Cancel' }).click();
+    await matrix.getByRole('button', { name: 'Cancel' }).click();
     await expect(matrix).toHaveCount(0);
     await page.reload();
     await expect(page.getByText('No assigned roles.')).toBeVisible();
@@ -545,31 +546,33 @@ test('removing an ordinary entry role preserves the protected owner grant in the
     await entry.getByRole('button', { name: 'Assign role' }).click();
     await expect(page.getByText('Role assigned.')).toBeVisible();
     await entry.getByRole('button', { name: 'Preview Service access' }).click();
-    const matrix = entry.getByRole('region', { name: 'Service access' });
+    const matrix = page.getByRole('dialog');
     await matrix
         .getByRole('button', {
-            name: 'North, Access Service: Yes (2) → Yes (1)',
+            name: 'North, Access Service: Keeps access',
         })
         .click();
+    await matrix.getByText('Role details').click();
     const protectedGrant =
         /Protected owner grant\s*All current and future branches/;
-    await expect(matrix.getByRole('list')).toHaveCount(2);
-    await expect(
-        matrix.getByRole('list').first().getByRole('listitem'),
-    ).toHaveText([protectedGrant, /Entry #\d+/]);
-    await expect(
-        matrix.getByRole('list').last().getByRole('listitem'),
-    ).toHaveText([protectedGrant]);
-    await expect(entry.getByRole('alert')).toHaveCount(0);
-    await entry.getByRole('button', { name: 'Remove role' }).click();
+    await expect(matrix.getByRole('listitem')).toHaveText([
+        protectedGrant,
+        /Entry #\d+.*Role removed/,
+    ]);
+    await expect(matrix.getByRole('listitem').first()).toContainText(
+        'Still grants access',
+    );
+    await expect(matrix.getByRole('alert')).toHaveCount(0);
+    await matrix.getByRole('button', { name: 'Remove role' }).click();
     await expect(page.getByText('Role removed.')).toBeVisible();
     await page.goto('/casa-flora/employees');
     await openEmployee(page, 'Flora Reyes');
-    const access = profile.getByRole('region', { name: 'Service access' });
-    await access
-        .getByRole('button', { name: 'North, Access Service: Yes (1)' })
+    await profile.getByText('View permissions').click();
+    await matrix
+        .getByRole('button', { name: 'North, Access Service: Has access' })
         .click();
-    await expect(access.getByRole('listitem')).toHaveText([protectedGrant]);
+    await matrix.getByText('Role details').click();
+    await expect(matrix.getByRole('listitem')).toHaveText([protectedGrant]);
 });
 
 test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
@@ -577,11 +580,18 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
 }) => {
     await page.goto('/casa-flora/employees');
     await submitPassword(page, 'matrix-owner@example.test');
-    const matrix = page.getByRole('region', { name: 'Service access' });
+    const matrix = page
+        .getByRole('dialog')
+        .getByRole('region', { name: 'Service access' });
     const cell = (name: string) =>
         matrix.getByRole('button', { name, exact: true });
     const profile = await openEmployee(page, 'Ana Cruz');
-    await cell('North, View floor: Yes (2)').click();
+    await expect(profile.getByText('2 of 6 branches')).toBeVisible();
+    await profile.getByText('View permissions').click();
+    await expect(cell('Patio, Access Service: Has access')).toBeVisible();
+    await expect(cell('Patio, View floor: No access')).toBeVisible();
+    await cell('North, View floor: Has access').click();
+    await matrix.getByText('Role details').click();
     const readers = matrix.getByRole('listitem');
     await expect(readers).toHaveText([
         /Reader #\d+\s*North, South$/,
@@ -589,7 +599,10 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     ]);
     const [both, north] = await readers.allTextContents();
 
-    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    await page
+        .getByRole('dialog')
+        .getByRole('link', { name: 'Manage roles' })
+        .click();
     const role = page.getByRole('article').filter({
         has: page.getByRole('heading', {
             name: both.match(/Reader #\d+/)![0],
@@ -599,35 +612,62 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     const assignmentRequests = trackAssignmentWrites(page);
     await role.getByText('Review removal').click();
     await expect(
-        cell('South, Access Service: Yes (1) → Yes (1)'),
+        matrix.getByText('Ana Cruz loses floor access at South.'),
     ).toBeVisible();
-    await cell('North, View floor: Yes (2) → Yes (1)').click();
-    await expect(readers).toHaveText([both, north, north]);
-    await cell('South, View floor: Yes (1) → No').click();
-    await expect(matrix.getByText('No grant')).toBeVisible();
-    await role.getByText('Cancel').click();
+    await expect(
+        matrix.getByText('Ana Cruz keeps floor access at North.'),
+    ).toBeVisible();
+    await expect(cell('South, Access Service: Has access')).toBeVisible();
+    await cell('North, View floor: Keeps access').click();
+    await matrix.getByText('Role details').click();
+    await expect(readers).toHaveText([
+        both + 'Role removed',
+        north + 'Still grants access',
+    ]);
+    await cell('South, View floor: Loses access').click();
+    await expect(matrix.getByText(/is the only role/)).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
     await expect(matrix).toHaveCount(0);
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.reload();
     expect(assignmentRequests).toEqual([]);
     await role.getByText('Review removal').click();
-    await cell('South, View floor: Yes (1) → No').click();
+    await matrix.getByRole('button', { name: 'Next branch' }).click();
+    await expect(matrix.getByText('2–3 of 6 branches')).toBeVisible();
+    await matrix.getByText('Show cell').click();
+    await expect(matrix.getByText('1–2 of 6 branches')).toBeVisible();
+    await matrix.getByText('See South').click();
+    await expect(cell('South, View floor: Loses access')).toBeInViewport();
+    await matrix.getByLabel(/Affected only/).check();
+    await expect(matrix.getByRole('columnheader')).toHaveText([
+        'Permission',
+        'North',
+        'South',
+    ]);
+    await expect(cell('South, View floor: Loses access')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    );
     expect(assignmentRequests).toEqual([]);
-    await role.getByText('Remove role').click();
+    await page.getByRole('button', { name: 'Remove role' }).click();
     await expect(page.getByText('Role removed.')).toBeVisible();
     expect(assignmentRequests).toEqual(['DELETE']);
     await page.reload();
     await role.getByText('Review assignment').click();
-    await expect(cell('South, View floor: No → Yes (1)')).toBeVisible();
-    await role.getByText('Cancel').click();
+    await expect(cell('South, View floor: Gains access')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
 
     await page.goto('/casa-flora/employees');
     await openEmployee(page, 'Ana Cruz');
-    await cell('North, View floor: Yes (1)').click();
+    await profile.getByText('View permissions').click();
+    await cell('North, View floor: Has access').click();
+    await matrix.getByText('Role details').click();
     await expect(readers).toHaveText([north]);
-    await expect(cell('South, View floor: No')).toBeVisible();
-    await expect(cell('South, Access Service: Yes (1)')).toBeVisible();
+    await expect(cell('South, View floor: No access')).toBeVisible();
+    await expect(cell('South, Access Service: Has access')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to profile' }).click();
+    await expect(profile.getByText('View permissions')).toBeFocused();
     expect(assignmentRequests).toEqual(['DELETE']);
 });
 
@@ -670,14 +710,14 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(page.getByText('No assigned roles.')).toBeVisible();
     await reader.getByText('Review assignment').click();
     await expect(warning).toBeVisible();
-    await reader.getByText('Assign role').click();
+    await button('Assign role').click();
     await expect(page.getByText('Role assigned.')).toBeVisible();
     await page.reload();
     await expect(reader.getByText('North', { exact: true })).toBeVisible();
     await expect(reader.getByText('North, South')).toBeVisible();
     await entry.getByText('Review assignment').click();
     await expect(warning).toHaveCount(0);
-    await entry.getByText('Assign role').click();
+    await button('Assign role').click();
     await expect(entry.getByText('Review removal')).toBeVisible();
     await entry.getByText('Review removal').click();
     await expect(warning).toBeVisible();
@@ -694,11 +734,17 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(
         profile.getByText('View floor without Service entry at South.'),
     ).toBeVisible();
+    await profile.getByText('View permissions').click();
     await expect(
-        profile.getByRole('button', { name: 'South, Access Service: No' }),
+        page
+            .getByRole('dialog')
+            .getByText('View floor without Service entry at South.'),
     ).toBeVisible();
     await expect(
-        profile.getByRole('button', { name: 'South, View floor: Yes (1)' }),
+        page.getByRole('button', { name: 'South, Access Service: No access' }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'South, View floor: Has access' }),
     ).toBeVisible();
 });
 

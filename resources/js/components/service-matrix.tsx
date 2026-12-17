@@ -1,5 +1,17 @@
-import { useState } from 'react';
-import { permissions, scopeLabel, type Role } from '@/components/role-details';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+    PermissionList,
+    permissions,
+    scopeLabel,
+    type Role,
+} from '@/components/role-details';
+import { Button } from '@/components/ui/button';
+import {
+    DialogContent,
+    DialogDescription,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 const capabilities = ['service:access', 'floor:view'] as const;
@@ -10,167 +22,554 @@ export type ServiceSources = {
     name: string;
     sources: Record<Capability, Source[]>;
 }[];
+type Change = Role & { assigned: boolean };
+type Cell = {
+    id: number;
+    name: string;
+    permission: Capability;
+    before: Source[];
+    after: Source[];
+};
 
-function result(ids: Source[]) {
-    return ids.length ? `Yes (${ids.length})` : 'No';
+function result({ before, after }: Cell) {
+    if (before.length === after.length)
+        return after.length ? 'Has access' : 'No access';
+    if (!after.length) return 'Loses access';
+    return before.length ? 'Keeps access' : 'Gains access';
 }
 
+function roleName(role: Role) {
+    return `${role.name} #${role.id}`;
+}
+
+function sourceName(id: Source, roles: Map<number, Role>) {
+    return id === 'owner' ? 'Protected owner grant' : roleName(roles.get(id)!);
+}
+
+function tone(cell: Cell) {
+    if (cell.before.length === cell.after.length)
+        return 'text-muted-foreground';
+    return cell.after.length
+        ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+        : 'bg-orange-600/10 text-orange-900 dark:text-orange-300';
+}
+
+function EntryWarning({
+    branches,
+    closed,
+}: {
+    branches: ServiceSources;
+    closed: ReadonlySet<number>;
+}) {
+    const gaps = branches.filter(
+        ({ id, sources }) =>
+            !closed.has(id) &&
+            sources['floor:view'].length &&
+            !sources['service:access'].length,
+    );
+    if (!gaps.length) return null;
+    return (
+        <p className="rounded-lg bg-amber-500/10 p-2 wrap-anywhere">
+            View floor without Service entry at{' '}
+            {gaps.map((branch) => branch.name).join(', ')}.
+        </p>
+    );
+}
+
+export function ServiceSummary({
+    branches,
+    closed,
+    children,
+}: {
+    branches: ServiceSources;
+    closed: ReadonlySet<number>;
+    children: ReactNode;
+}) {
+    const open = branches.filter((branch) => !closed.has(branch.id));
+    return (
+        <section
+            aria-label="Service access"
+            className="space-y-2 rounded-xl border p-3.5 text-[13px]"
+        >
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <h3 className="text-base font-semibold">Service access</h3>
+                {children}
+            </div>
+            {capabilities.map((permission) => (
+                <div
+                    className="flex flex-wrap justify-between gap-x-2"
+                    key={permission}
+                >
+                    <span>{permissions[permission]}</span>
+                    <span className="text-muted-foreground">
+                        {
+                            open.filter(
+                                (branch) => branch.sources[permission].length,
+                            ).length
+                        }{' '}
+                        of {open.length}{' '}
+                        {open.length === 1 ? 'branch' : 'branches'}
+                    </span>
+                </div>
+            ))}
+            {closed.size > 0 && (
+                <p className="text-xs text-muted-foreground">
+                    Counts exclude closed branches.
+                </p>
+            )}
+            <EntryWarning branches={branches} closed={closed} />
+        </section>
+    );
+}
+
+function CellDetail({
+    cell,
+    roles,
+    closed,
+    change,
+    children,
+}: {
+    cell: Cell;
+    roles: Map<number, Role>;
+    closed: ReadonlySet<number>;
+    change?: Change;
+    children: ReactNode;
+}) {
+    const { before, after, permission } = cell;
+    const ids = new Set([...before, ...after]);
+    const excluded = [...roles.values()].filter((role) => !ids.has(role.id));
+    const remaining = after.filter((id) => id !== change?.id);
+    const names = remaining.map((id) => sourceName(id, roles)).join(', ');
+    const action =
+        permission === 'floor:view' ? 'view the floor' : 'enter Service';
+    function explanation() {
+        if (!ids.size) return 'No assigned role grants this permission here.';
+        if (!change || before.length === after.length)
+            return `Access comes from ${names}.`;
+        if (!after.length)
+            return `${roleName(change)} is the only role that grants this permission here.`;
+        if (!before.length)
+            return `With ${roleName(change)}, the employee will have permission to ${action}.`;
+        return change.assigned
+            ? `Access continues through ${names} after you remove ${roleName(change)}.`
+            : `Access already comes from ${names}. ${roleName(change)} will also grant it.`;
+    }
+    return (
+        <div className="rounded-xl border bg-card px-3 pt-3">
+            <div aria-live="polite" aria-atomic="true">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                    <h4 className="text-sm font-semibold">
+                        {cell.name} · {permissions[permission]}
+                    </h4>
+                    <span
+                        className={cn(
+                            'rounded-md px-2 py-1 text-xs font-semibold',
+                            tone(cell),
+                        )}
+                    >
+                        {result(cell)}
+                    </span>
+                </div>
+                <p className="mt-1">{explanation()}</p>
+            </div>
+            <div className="relative min-h-11">
+                <details key={`${cell.id}:${permission}`}>
+                    <summary className="w-fit cursor-pointer py-3 font-medium text-primary">
+                        Role details
+                    </summary>
+                    {change && (
+                        <div className="flex justify-between gap-4 border-t py-2 text-xs">
+                            <div>
+                                Now
+                                <strong className="block">
+                                    {before.length ? 'Has access' : 'No access'}
+                                </strong>
+                            </div>
+                            <div>
+                                After{' '}
+                                {change.assigned ? 'removing' : 'assigning'}{' '}
+                                {roleName(change)}
+                                <strong className="block">
+                                    {after.length ? 'Has access' : 'No access'}
+                                </strong>
+                            </div>
+                        </div>
+                    )}
+                    <ul>
+                        {[...ids].map((id) => (
+                            <li
+                                key={id}
+                                className="flex items-center justify-between gap-3 border-t py-2"
+                            >
+                                <div className="font-medium">
+                                    {sourceName(id, roles)}
+                                    <span className="block text-xs font-normal text-muted-foreground">
+                                        {id === 'owner'
+                                            ? 'All current and future branches'
+                                            : scopeLabel(
+                                                  roles.get(id)!.grants[
+                                                      permission
+                                                  ],
+                                                  closed,
+                                              )}
+                                    </span>
+                                </div>
+                                {change && (
+                                    <span className="max-w-1/2 text-right text-xs font-medium">
+                                        {!after.includes(id)
+                                            ? 'Role removed'
+                                            : !before.includes(id)
+                                              ? 'Role added'
+                                              : 'Still grants access'}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                    {excluded.length > 0 && (
+                        <details className="border-t">
+                            <summary className="cursor-pointer py-3 font-medium text-primary">
+                                Why other roles don’t apply ({excluded.length})
+                            </summary>
+                            {excluded.map((role) => (
+                                <p className="pb-2 text-xs" key={role.id}>
+                                    <b>{roleName(role)}</b> ·{' '}
+                                    {role.grants[permission]
+                                        ? `Only covers ${scopeLabel(role.grants[permission], closed)}.`
+                                        : `Does not grant permission to ${action}.`}
+                                </p>
+                            ))}
+                        </details>
+                    )}
+                    {!roles.size && !ids.size && (
+                        <p className="pb-3">No roles assigned.</p>
+                    )}
+                </details>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+type MatrixProps = {
+    branches: ServiceSources;
+    roles: Role[];
+    closed: ReadonlySet<number>;
+    change?: Change;
+    employee: { name: string; membership_id: number };
+    warning?: ReactNode;
+};
+
 export default function ServiceMatrix({
+    children,
+    ...props
+}: MatrixProps & { children: ReactNode }) {
+    const { change, employee } = props;
+    return (
+        <DialogContent
+            className="flex h-dvh max-w-full flex-col gap-0 overflow-hidden rounded-none border-0 bg-card p-0 sm:h-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl"
+            overlayClassName="bg-black/45"
+        >
+            <header className="border-b py-4 pr-12 pl-4 wrap-anywhere sm:pl-6">
+                <DialogTitle>
+                    {change
+                        ? `${change.assigned ? 'Remove' : 'Assign'} ${roleName(change)}?`
+                        : 'Service permissions'}
+                </DialogTitle>
+                <DialogDescription className="mt-1">
+                    {employee.name} · Employee #{employee.membership_id}
+                </DialogDescription>
+            </header>
+            <MatrixBody {...props} />
+            <footer className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t p-3 sm:px-6 [&_button]:min-h-11">
+                {children}
+            </footer>
+        </DialogContent>
+    );
+}
+
+function impact(changed: Cell[], total: number, employee: string) {
+    if (!changed.length) return <p>Service permissions stay the same.</p>;
+    const groups = Map.groupBy(
+        changed,
+        (cell) => `${cell.permission}:${result(cell)}`,
+    );
+    return Array.from(groups, ([key, cells]) => {
+        const [cell] = cells;
+        const access =
+            cell.permission === 'floor:view' ? 'floor access' : 'Service entry';
+        const retained = cell.before.length && cell.after.length;
+        const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
+        const locations =
+            cells.length === total
+                ? 'all branches'
+                : cells.length > 2
+                  ? `${cells.length} branches`
+                  : cells.map((item) => item.name).join(', ');
+        return (
+            <p
+                key={key}
+                className={cn(!retained && 'font-semibold')}
+            >{`${employee} ${verb} ${access} at ${locations}.`}</p>
+        );
+    });
+}
+
+function cellNote(cell: Cell, roles: Map<number, Role>, change?: Change) {
+    if (!change) return '';
+    if (cell.before.length === cell.after.length) return 'Unchanged';
+    if (!cell.after.length) return `Only ${roleName(change)}`;
+    const source = cell.after.find((id) => id !== change.id) ?? change.id;
+    return `Via ${sourceName(source, roles)}`;
+}
+
+function MatrixBody({
     branches,
     roles,
     closed,
     change,
-}: {
-    branches: ServiceSources;
-    roles: Role[];
-    closed: ReadonlySet<number>;
-    change?: Role & { assigned: boolean };
-}) {
-    const [selection, select] = useState<string>();
-    const current = new Map(roles.map((role) => [role.id, role]));
-    const proposed = new Map(current);
-    if (change?.assigned) proposed.delete(change.id);
-    else if (change) proposed.set(change.id, change);
-
-    const rows = capabilities.map((permission) =>
-        branches.map(({ id, name, sources }) => {
+    employee,
+    warning,
+}: MatrixProps) {
+    const [selection, select] = useState<{
+        id: number;
+        permission: Capability;
+    }>();
+    const [filtered, filter] = useState(false);
+    const known = new Map(roles.map((role) => [role.id, role]));
+    if (change) known.set(change.id, change);
+    const columns = branches.map(({ id, name, sources }) =>
+        capabilities.map((permission) => {
             const ids = sources[permission];
+            const grants = ids.filter(
+                (source) => source === 'owner' || known.has(source),
+            );
+            const unchanged = grants.filter((source) => source !== change?.id);
             return {
-                key: `${id}:${permission}`,
+                id,
+                name: closed.has(id) ? `${name} (closed)` : name,
                 permission,
-                name,
-                before: ids.filter(
-                    (source) => source === 'owner' || current.has(source),
-                ),
-                after: ids.filter(
-                    (source) => source === 'owner' || proposed.has(source),
-                ),
+                before: change?.assigned ? grants : unchanged,
+                after: change?.assigned ? unchanged : grants,
             };
         }),
     );
-    const cells = rows.flat();
+    const changed = columns
+        .flat()
+        .filter((cell) => cell.before.length !== cell.after.length);
+    const affected = new Set(changed.map((cell) => cell.id));
+    const visible = filtered
+        ? columns.filter(([cell]) => affected.has(cell.id))
+        : columns;
     const selected =
-        cells.find((cell) => cell.key === selection) ??
-        cells.find((cell) => cell.before.length !== cell.after.length) ??
-        cells[0];
-    const gaps = rows[1].filter(
-        (cell, index) =>
-            cell.after.length &&
-            !rows[0][index].after.length &&
-            !closed.has(branches[index].id),
+        visible
+            .flat()
+            .find(
+                (cell) =>
+                    cell.id === selection?.id &&
+                    cell.permission === selection.permission,
+            ) ??
+        changed[0] ??
+        visible[0]?.[0];
+    const priority =
+        changed.find((cell) => !cell.after.length || !cell.before.length) ??
+        changed[0];
+    const scroller = useRef<HTMLDivElement>(null);
+    const [first, setFirst] = useState(0);
+    const [width, setWidth] = useState(0);
+    const pin = 84;
+    const count = Math.min(
+        visible.length,
+        Math.max(2, Math.floor((width - pin) / 104)),
     );
-
-    function sources(label: string, ids: Source[]) {
-        return (
-            <div>
-                <h5 className="font-medium">{label}</h5>
-                {!ids.length && (
-                    <p className="text-muted-foreground">No grant</p>
-                )}
-                <ul className="space-y-1">
-                    {ids.map((id) => {
-                        const role =
-                            id === 'owner'
-                                ? null
-                                : (current.get(id) ?? proposed.get(id))!;
-                        return (
-                            <li key={id}>
-                                {role
-                                    ? `${role.name} #${role.id}`
-                                    : 'Protected owner grant'}
-                                <span className="block text-muted-foreground">
-                                    {role
-                                        ? scopeLabel(
-                                              role.grants[selected.permission],
-                                              closed,
-                                          )
-                                        : 'All current and future branches'}
-                                </span>
-                            </li>
-                        );
-                    })}
-                </ul>
-            </div>
-        );
+    const overflow = visible.length > count;
+    const step = (width - pin - (overflow ? 16 : 0)) / (count || 1);
+    const index = visible.findIndex(([cell]) => cell.id === selected?.id);
+    useLayoutEffect(() => {
+        const box = scroller.current;
+        if (!box) return;
+        const observer = new ResizeObserver(() => setWidth(box.clientWidth));
+        observer.observe(box);
+        return () => observer.disconnect();
+    }, []);
+    function move(to: number) {
+        scroller.current?.scrollTo({ left: to * step });
     }
-
+    useLayoutEffect(() => {
+        const box = scroller.current;
+        if (!box || !width) return;
+        const start = Math.round(box.scrollLeft / step);
+        if (index < start || index >= start + count)
+            box.scrollTo({ left: index * step, behavior: 'instant' });
+        setFirst(Math.round(box.scrollLeft / step));
+    }, [index, count, step, width, filtered]);
+    const last = first + count - 1;
+    const drag = useRef<{ x: number; left: number } | null>(null);
     return (
         <section
             aria-label="Service access"
-            className="space-y-2 border-t pt-4 text-[13px] wrap-anywhere"
+            className="min-h-0 space-y-2 overflow-y-auto overscroll-contain p-3 text-[13px] wrap-anywhere sm:space-y-3 sm:p-6"
         >
-            <h3 className="text-sm font-semibold">Service access by branch</h3>
-            <p className="text-muted-foreground">
-                {change && 'Current → proposed. '}Select a cell to see its grant
-                sources. Grants alone do not guarantee a live session.
-            </p>
-            <div className="overflow-x-auto rounded-lg border">
-                <table
-                    className="w-full text-center text-xs"
-                    aria-label="Service grants"
+            {change && (
+                <div
+                    className={cn(
+                        'flex items-center justify-between gap-2 rounded-xl bg-muted p-3',
+                        priority && tone(priority),
+                    )}
                 >
-                    <thead className="bg-muted/60">
+                    <div>{impact(changed, branches.length, employee.name)}</div>
+                    {priority && (
+                        <Button
+                            variant="outline"
+                            className="h-auto min-h-11 max-w-2/5 shrink-0 px-2 text-xs whitespace-normal"
+                            onClick={() => {
+                                select(priority);
+                                move(
+                                    visible.findIndex(
+                                        ([cell]) => cell.id === priority.id,
+                                    ),
+                                );
+                            }}
+                        >
+                            See {priority.name}
+                        </Button>
+                    )}
+                </div>
+            )}
+            {change ? (
+                warning
+            ) : (
+                <EntryWarning branches={branches} closed={closed} />
+            )}
+            {change &&
+                !capabilities.some(
+                    (permission) => change.grants[permission],
+                ) && <PermissionList role={change} closed={closed} />}
+            <div className="flex flex-wrap items-center justify-between gap-1">
+                <h3 className="text-sm font-semibold">Access by branch</h3>
+                {affected.size > 0 && affected.size < branches.length && (
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs">
+                        <input
+                            type="checkbox"
+                            className="size-4 accent-primary"
+                            checked={filtered}
+                            onChange={(e) => filter(e.target.checked)}
+                        />
+                        Affected only ({affected.size})
+                    </label>
+                )}
+            </div>
+            <div
+                ref={scroller}
+                className="snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overscroll-x-contain rounded-xl border motion-safe:scroll-smooth"
+                style={{ scrollPaddingLeft: pin }}
+                onKeyDown={(event) => {
+                    if (
+                        !overflow ||
+                        !['ArrowLeft', 'ArrowRight'].includes(event.key)
+                    )
+                        return;
+                    event.preventDefault();
+                    move(first + (event.key === 'ArrowLeft' ? -1 : 1));
+                }}
+                onScroll={(e) =>
+                    setFirst(
+                        Math.max(
+                            0,
+                            Math.min(
+                                visible.length - count,
+                                Math.round(e.currentTarget.scrollLeft / step),
+                            ),
+                        ),
+                    )
+                }
+                onPointerDown={(e) => {
+                    if (overflow && e.pointerType === 'mouse' && e.button === 0)
+                        drag.current = {
+                            x: e.clientX,
+                            left: e.currentTarget.scrollLeft,
+                        };
+                }}
+                onPointerMove={(e) => {
+                    const box = e.currentTarget;
+                    if (!drag.current || !e.buttons) return;
+                    const delta = drag.current.x - e.clientX;
+                    if (Math.abs(delta) > 5) {
+                        box.setPointerCapture(e.pointerId);
+                        box.style.scrollSnapType = 'none';
+                        box.scrollTo({
+                            left: drag.current.left + delta,
+                            behavior: 'instant',
+                        });
+                    }
+                }}
+                onPointerUp={() => {
+                    drag.current = null;
+                }}
+                onLostPointerCapture={(e) => {
+                    drag.current = null;
+                    e.currentTarget.style.scrollSnapType = '';
+                }}
+            >
+                <table
+                    aria-label="Service grants"
+                    className="table-fixed text-center text-xs select-none"
+                    style={{
+                        width: width ? pin + step * visible.length : '100%',
+                    }}
+                >
+                    <thead className="bg-muted">
                         <tr>
                             <th
                                 scope="col"
-                                className="sticky left-0 bg-card p-2 text-left"
+                                style={{ width: pin }}
+                                className="sticky left-0 z-10 bg-muted p-2 text-left"
                             >
                                 Permission
                             </th>
-                            {branches.map((branch) => (
+                            {visible.map(([cell]) => (
                                 <th
-                                    key={branch.id}
+                                    key={cell.id}
                                     scope="col"
-                                    className="min-w-20 p-2"
+                                    className="snap-start border-l p-2.5"
                                 >
-                                    {branch.name}
-                                    {closed.has(branch.id) && ' (closed)'}
+                                    {cell.name}
                                 </th>
                             ))}
                         </tr>
                     </thead>
                     <tbody>
-                        {rows.map((row, index) => (
-                            <tr key={capabilities[index]} className="border-t">
+                        {capabilities.map((permission, i) => (
+                            <tr key={permission} className="border-t">
                                 <th
                                     scope="row"
-                                    className="sticky left-0 w-24 min-w-20 bg-card p-2 text-left font-medium"
+                                    className="sticky left-0 z-10 bg-card p-2 text-left font-medium shadow-sm"
                                 >
-                                    {permissions[capabilities[index]]}
+                                    {permissions[permission]}
                                 </th>
-                                {row.map((cell) => {
-                                    const text =
-                                        result(cell.before) +
-                                        (change
-                                            ? ` → ${result(cell.after)}`
-                                            : '');
+                                {visible.map((column) => {
+                                    const cell = column[i];
+                                    const note = cellNote(cell, known, change);
                                     return (
-                                        <td key={cell.key} className="p-0.5">
+                                        <td
+                                            key={cell.id}
+                                            className="border-l p-1"
+                                        >
                                             <button
                                                 type="button"
-                                                aria-pressed={
-                                                    selected.key === cell.key
-                                                }
-                                                aria-label={`${cell.name}, ${permissions[cell.permission]}: ${text}`}
-                                                onClick={() => select(cell.key)}
+                                                aria-label={`${cell.name}, ${permissions[permission]}: ${result(cell)}`}
+                                                aria-pressed={selected === cell}
+                                                onClick={() => select(cell)}
                                                 className={cn(
-                                                    'min-h-11 w-full cursor-pointer rounded-md p-1 font-medium hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:ring-1 aria-pressed:ring-primary',
-                                                    cell.after.length
-                                                        ? 'text-emerald-800 dark:text-emerald-400'
-                                                        : 'text-muted-foreground',
+                                                    'min-h-14 w-full cursor-pointer rounded-lg px-1 py-2 font-semibold hover:ring-1 hover:ring-border aria-pressed:ring-2 aria-pressed:ring-primary',
+                                                    tone(cell),
                                                 )}
                                             >
-                                                <span className="whitespace-nowrap">
-                                                    {result(cell.before)}
-                                                </span>
-                                                {change && (
-                                                    <>
-                                                        {' '}
-                                                        →{' '}
-                                                        <span className="whitespace-nowrap">
-                                                            {result(cell.after)}
-                                                        </span>
-                                                    </>
+                                                {result(cell)}
+                                                {note && (
+                                                    <span className="mt-1 block text-[11px] font-normal">
+                                                        {note}
+                                                    </span>
                                                 )}
                                             </button>
                                         </td>
@@ -181,31 +580,72 @@ export default function ServiceMatrix({
                     </tbody>
                 </table>
             </div>
-            {!change && gaps.length > 0 && (
-                <p className="rounded-lg bg-amber-500/10 p-2">
-                    View floor without Service entry at{' '}
-                    {gaps.map((cell) => cell.name).join(', ')}.
-                </p>
-            )}
-            {selected && (
-                <div
-                    aria-live="polite"
-                    className="space-y-2 rounded-lg bg-muted/40 p-3"
-                >
-                    <h4 className="font-semibold">
-                        {selected.name} · {permissions[selected.permission]}
-                    </h4>
-                    <div
-                        className={cn('grid gap-3', change && 'sm:grid-cols-2')}
+            {overflow && (
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs">
+                    <Button
+                        variant="link"
+                        aria-label="Previous branch"
+                        className="h-11 justify-start truncate px-0! text-xs disabled:invisible"
+                        disabled={first <= 0}
+                        onClick={() => move(first - 1)}
                     >
-                        {sources(
-                            change ? 'Current' : 'Grant sources',
-                            selected.before,
-                        )}
-                        {change && sources('Proposed', selected.after)}
-                    </div>
+                        <ChevronLeft />
+                        <span className="truncate">
+                            {visible[first - 1]?.[0].name}
+                        </span>
+                    </Button>
+                    <span
+                        aria-live="polite"
+                        className="text-center text-muted-foreground tabular-nums"
+                    >
+                        {first + 1}–{last + 1} of {visible.length} branches
+                        <span className="mt-1 block h-1 overflow-hidden rounded bg-muted">
+                            <span
+                                className="block h-full rounded bg-primary"
+                                style={{
+                                    width: `${(100 * count) / visible.length}%`,
+                                    marginLeft: `${(100 * first) / visible.length}%`,
+                                }}
+                            />
+                        </span>
+                    </span>
+                    <Button
+                        variant="link"
+                        aria-label="Next branch"
+                        className="h-11 justify-end truncate px-0! text-xs disabled:invisible"
+                        disabled={last >= visible.length - 1}
+                        onClick={() => move(first + 1)}
+                    >
+                        <span className="truncate">
+                            {visible[last + 1]?.[0].name}
+                        </span>
+                        <ChevronRight />
+                    </Button>
                 </div>
             )}
+            {selected ? (
+                <CellDetail
+                    cell={selected}
+                    roles={known}
+                    closed={closed}
+                    change={change}
+                >
+                    {(index < first || index > last) && (
+                        <Button
+                            variant="link"
+                            className="absolute top-0 right-0 h-11 text-xs"
+                            onClick={() => move(index)}
+                        >
+                            Show cell
+                        </Button>
+                    )}
+                </CellDetail>
+            ) : (
+                <p>No branches to display.</p>
+            )}
+            <p className="text-xs text-muted-foreground">
+                Permissions alone do not guarantee a live session.
+            </p>
         </section>
     );
 }
