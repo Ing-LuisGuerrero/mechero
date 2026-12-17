@@ -1,5 +1,11 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+    useLayoutEffect,
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type ReactNode,
+} from 'react';
 import {
     PermissionList,
     permissions,
@@ -395,6 +401,27 @@ function MatrixBody({
     function move(to: number) {
         scroller.current?.scrollTo({ left: to * step });
     }
+    function focusCell(cell: Cell) {
+        const button = scroller.current?.querySelector<HTMLButtonElement>(
+            `[data-cell="${cell.id}:${cell.permission}"]`,
+        );
+        button?.focus({ preventScroll: true });
+        button?.scrollIntoView({
+            block: 'nearest',
+            inline: 'nearest',
+            behavior: 'instant',
+        });
+    }
+    function navigateRow(
+        event: KeyboardEvent<HTMLButtonElement>,
+        row: number,
+        position: number,
+    ) {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const next = visible[position + (event.key === 'ArrowLeft' ? -1 : 1)];
+        if (next) focusCell(next[row]);
+    }
     useLayoutEffect(() => {
         const box = scroller.current;
         if (!box || !width) return;
@@ -424,11 +451,7 @@ function MatrixBody({
                             className="h-auto min-h-11 max-w-2/5 shrink-0 px-2 text-xs whitespace-normal"
                             onClick={() => {
                                 select(priority);
-                                move(
-                                    visible.findIndex(
-                                        ([cell]) => cell.id === priority.id,
-                                    ),
-                                );
+                                focusCell(priority);
                             }}
                         >
                             See {priority.name}
@@ -463,15 +486,6 @@ function MatrixBody({
                 ref={scroller}
                 className="snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overscroll-x-contain rounded-xl border motion-safe:scroll-smooth"
                 style={{ scrollPaddingLeft: pin }}
-                onKeyDown={(event) => {
-                    if (
-                        !overflow ||
-                        !['ArrowLeft', 'ArrowRight'].includes(event.key)
-                    )
-                        return;
-                    event.preventDefault();
-                    move(first + (event.key === 'ArrowLeft' ? -1 : 1));
-                }}
                 onScroll={(e) =>
                     setFirst(
                         Math.max(
@@ -547,7 +561,7 @@ function MatrixBody({
                                 >
                                     {permissions[permission]}
                                 </th>
-                                {visible.map((column) => {
+                                {visible.map((column, position) => {
                                     const cell = column[i];
                                     const note = cellNote(cell, known, change);
                                     return (
@@ -557,11 +571,19 @@ function MatrixBody({
                                         >
                                             <button
                                                 type="button"
+                                                data-cell={`${cell.id}:${permission}`}
                                                 aria-label={`${cell.name}, ${permissions[permission]}: ${result(cell)}`}
                                                 aria-pressed={selected === cell}
+                                                onKeyDown={(event) =>
+                                                    navigateRow(
+                                                        event,
+                                                        i,
+                                                        position,
+                                                    )
+                                                }
                                                 onClick={() => select(cell)}
                                                 className={cn(
-                                                    'min-h-14 w-full cursor-pointer rounded-lg px-1 py-2 font-semibold hover:ring-1 hover:ring-border aria-pressed:ring-2 aria-pressed:ring-primary',
+                                                    'min-h-14 w-full cursor-pointer scroll-my-2 rounded-lg px-1 py-2 font-semibold hover:ring-1 hover:ring-border aria-pressed:ring-2 aria-pressed:ring-primary',
                                                     tone(cell),
                                                 )}
                                             >
@@ -634,7 +656,7 @@ function MatrixBody({
                         <Button
                             variant="link"
                             className="absolute top-0 right-0 h-11 text-xs"
-                            onClick={() => move(index)}
+                            onClick={() => focusCell(selected)}
                         >
                             Show cell
                         </Button>

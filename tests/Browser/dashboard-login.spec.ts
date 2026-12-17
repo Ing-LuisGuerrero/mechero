@@ -503,6 +503,67 @@ test('cancelling a custom role or switching to a fixed template clears the revie
     await button('Cancel').click();
 });
 
+test('arrow keys move focus within the permission row without selecting a branch until Enter', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Leo Soto');
+    await profile.getByText('View permissions').click();
+    const floor = (branch: string) =>
+        page.getByRole('button', { name: `${branch}, View floor: No access` });
+    await floor('North').click();
+    await page.keyboard.press('ArrowLeft');
+    await expect(floor('North')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(floor('West')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(floor('Centro')).toBeFocused();
+    await expect(floor('Centro')).toBeInViewport({ ratio: 1 });
+    await expect(floor('North')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Enter');
+    await expect(
+        page.getByRole('heading', { name: 'Centro · View floor' }),
+    ).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await expect(floor('North')).toBeFocused();
+    await expect(page.getByText('1–2 of 6 branches')).toBeVisible();
+});
+
+test('review shortcuts reveal the target cell above and below a short viewport', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Leo Soto');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    await page.setViewportSize({ width: 375, height: 320 });
+    await page
+        .getByRole('button', { name: 'Review assignment' })
+        .first()
+        .click();
+    const dialog = page.getByRole('dialog');
+    const north = dialog.getByRole('button', {
+        name: 'North, View floor: Gains access',
+    });
+    await expect(dialog.getByRole('alert')).toContainText(
+        'without Service entry',
+    );
+    await expect(north).not.toBeInViewport();
+    await dialog.getByRole('button', { name: 'See North' }).click();
+    await expect(north).toBeInViewport({ ratio: 1 });
+    await expect(north).toBeFocused();
+    await dialog.getByRole('button', { name: 'Next branch' }).click();
+    await dialog.getByText('Role details').click();
+    await expect(north).not.toBeInViewport();
+    await dialog.getByRole('button', { name: 'Show cell' }).click();
+    await expect(north).toBeInViewport({ ratio: 1 });
+    await expect(north).toBeFocused();
+    await expect(dialog.getByText('1–2 of 6 branches')).toBeVisible();
+});
+
 test('cancelling an optional Service access preview leaves the employee without an assignment', async ({
     page,
 }) => {
