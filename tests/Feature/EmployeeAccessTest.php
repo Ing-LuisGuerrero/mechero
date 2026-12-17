@@ -52,6 +52,29 @@ beforeEach(function () {
     };
 });
 
+it('traces protected and assigned Service grants independently as branches and roles change', function () {
+    $team = $this->restaurant;
+    $entry = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $definition = new RoleDefinition($team->id, 'Role', Template::CustomService, [
+        'floor:view' => ['scope' => 'named_branches', 'branches' => [$this->north->id]],
+    ]);
+    $floor = $this->roles->create($team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($team, $this->owner, $this->employee, $entry);
+    $this->roles->assign($team, $this->owner, $this->employee, $floor);
+    $this->roles->assign($team, $this->owner, $this->owner, $floor);
+    $team->createPendingBranch('west', 'West');
+    $url = route('employees', $team);
+    $this->dashboardAs($this->owner, $team)->get($url)->assertInertia(fn ($page) => $page
+        ->where('employees.0.serviceSources.0.sources.floor:view', ['owner', $floor->id])
+        ->where('employees.1.serviceSources.0.sources.floor:view', [$floor->id])
+        ->where('employees.1.serviceSources.2.name', 'West')
+        ->where('employees.1.serviceSources.2.sources', ['service:access' => [$entry->id], 'floor:view' => []]));
+    $this->roles->remove($team, $this->owner, $this->owner, $floor);
+    $this->get($url)->assertInertia(fn ($page) => $page
+        ->where('employees.0.serviceSources.0.sources.floor:view', ['owner'])
+        ->where('employees.0.serviceSources.2.sources', ['service:access' => ['owner'], 'floor:view' => ['owner']]));
+});
+
 it('checks proposed floor gaps against all remaining roles and protected grants at each open branch', function () {
     $team = $this->restaurant;
     $definition = new RoleDefinition($team->id, 'Reader', Template::CustomService, [
@@ -158,7 +181,9 @@ it('keeps floor authority separate from entry, administration and delegation', f
     $delegate = fn (array $ids) => $this->roles->setDelegationList($team, $this->owner, $admin, $ids, $this->roles->delegationList($team, $this->owner, $admin)['revision']);
     $delegate([$floor->id]);
     $url = route('assignments.edit', [$team, $this->permissions->activeEmployment($team, $this->employee)->id]);
-    $review = $this->dashboardAs($admin, $team)->get($url)->assertInertia(fn ($page) => $page->where('roles.0.floorWithoutEntry', ['North', 'South']));
+    $this->dashboardAs($admin, $team)->get(route('employees', $team))->assertInertia(fn ($page) => $page
+        ->missing('employees.0.serviceSources')->missing('employees.1.serviceSources')->missing('employees.2.serviceSources'));
+    $review = $this->get($url)->assertInertia(fn ($page) => $page->missing('serviceSources')->where('roles.0.floorWithoutEntry', ['North', 'South']));
     $delegate([]);
     $this->put("$url/$floor->id", ['revision' => $review->inertiaProps('revision')])->assertForbidden();
     $future = $team->branches()->create(['name' => 'West', 'slug' => 'west']);

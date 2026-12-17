@@ -38,6 +38,8 @@ class RoleAssignmentController extends Controller
 
         return Inertia::render('assignments', [
             'closedBranchIds' => $closed,
+            ...($actor->id === $current_team->owner_id
+                ? ['serviceSources' => $this->permissions->serviceSources($current_team, $employment, $roles, $locations)] : []),
             'employee' => ['name' => $employee->name, 'membership_id' => $membership],
             'revision' => $this->revision($employment, $assigned->modelKeys(), $branches, $closed),
             'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $locations, $current_team, $actor, $employee) {

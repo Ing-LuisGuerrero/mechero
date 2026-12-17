@@ -128,7 +128,7 @@ test('profiles follow the filtered name order and close when the selected employ
     await expect(
         profile.getByRole('heading', { name: 'Elena Díaz' }),
     ).toBeVisible();
-    await expect(profile.getByText('Centro')).toBeVisible();
+    await expect(profile.locator('details').getByText('Centro')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(rows.last().getByRole('button')).toBeFocused();
     await openEmployee(page, 'Elena Díaz');
@@ -489,6 +489,60 @@ test('cancelling a custom role or switching to a fixed template clears the revie
     await button('Cancel').click();
 });
 
+test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const matrix = page.getByRole('region', { name: 'Service access' });
+    const cell = (name: string) =>
+        matrix.getByRole('button', { name, exact: true });
+    const profile = await openEmployee(page, 'Ana Cruz');
+    await cell('North, View floor: Yes (2)').click();
+    const readers = matrix.getByRole('listitem');
+    await expect(readers).toHaveText([
+        /Reader #\d+\s*North, South$/,
+        /Reader #\d+\s*North$/,
+    ]);
+    const [both, north] = await readers.allTextContents();
+
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    const role = page.getByRole('article').filter({
+        has: page.getByRole('heading', {
+            name: both.match(/Reader #\d+/)![0],
+            exact: true,
+        }),
+    });
+    await role.getByText('Review removal').click();
+    await expect(
+        cell('South, Access Service: Yes (1) → Yes (1)'),
+    ).toBeVisible();
+    await cell('North, View floor: Yes (2) → Yes (1)').click();
+    await expect(readers).toHaveText([both, north, north]);
+    await cell('South, View floor: Yes (1) → No').click();
+    await expect(matrix.getByText('No grant')).toBeVisible();
+    await role.getByText('Cancel').click();
+    await expect(matrix).toHaveCount(0);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await role.getByText('Review removal').click();
+    await cell('South, View floor: Yes (1) → No').click();
+    await role.getByText('Remove role').click();
+    await expect(page.getByText('Role removed.')).toBeVisible();
+    await page.reload();
+    await role.getByText('Review assignment').click();
+    await expect(cell('South, View floor: No → Yes (1)')).toBeVisible();
+    await role.getByText('Cancel').click();
+
+    await page.goto('/casa-flora/employees');
+    await openEmployee(page, 'Ana Cruz');
+    await cell('North, View floor: Yes (1)').click();
+    await expect(readers).toHaveText([north]);
+    await expect(cell('South, View floor: No')).toBeVisible();
+    await expect(cell('South, Access Service: Yes (1)')).toBeVisible();
+});
+
 test('a custom floor role warns only about missing entry in the proposed assignments', async ({
     page,
 }) => {
@@ -547,6 +601,17 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(page.getByText('Role removed.')).toBeVisible();
     await expect(reader.getByText('Review removal')).toBeVisible();
     await expect(entry.getByText('Review assignment')).toBeVisible();
+    await page.goto('/casa-lirio/employees');
+    const profile = await openEmployee(page, 'Ana Cruz');
+    await expect(
+        profile.getByText('View floor without Service entry at South.'),
+    ).toBeVisible();
+    await expect(
+        profile.getByRole('button', { name: 'South, Access Service: No' }),
+    ).toBeVisible();
+    await expect(
+        profile.getByRole('button', { name: 'South, View floor: Yes (1)' }),
+    ).toBeVisible();
 });
 
 test('an owner can assign and remove a second role and see when access overlaps', async ({

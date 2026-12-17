@@ -25,6 +25,7 @@ import {
     templateNames,
     type Role,
 } from '@/components/role-details';
+import ServiceMatrix from '@/components/service-matrix';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -313,6 +314,13 @@ export default function EmployeeProfile({
                     )}
                     {!isMobile && actions}
                 </div>
+            )}
+            {employee.serviceSources && (
+                <ServiceMatrix
+                    branches={employee.serviceSources}
+                    roles={employee.roles}
+                    closed={closed}
+                />
             )}
             <section className="space-y-3 border-t border-border/60 pt-5">
                 <h3 className="flex items-center gap-2 font-semibold tracking-tight">

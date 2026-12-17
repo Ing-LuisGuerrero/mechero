@@ -226,3 +226,19 @@ $south = $venue->createPendingBranch('south', 'South');
 $venue->members()->attach(User::factory()->create(['name' => 'Ana Cruz']));
 $entry = new RoleDefinition($venue->id, 'South entry', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$south->id]);
 $roles->create($venue, $readerOwner, $entry, $entry->revision(), (string) Str::uuid());
+
+$matrixOwner = User::factory()->create(['email' => 'matrix-owner@example.test']);
+$venue = app(CreateTeam::class)->handle($matrixOwner, 'Casa Flora', 'casa-flora', 'north');
+$north = $venue->branches()->sole();
+$venue->renameBranch($north, 'North');
+$south = $venue->createPendingBranch('south', 'South');
+$ana = User::factory()->create(['name' => 'Ana Cruz']);
+$venue->members()->attach($ana);
+foreach ([
+    new RoleDefinition($venue->id, 'Entry', RoleTemplate::ServiceAccess, PermissionScope::AllBranches),
+    new RoleDefinition($venue->id, 'Reader', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id, $south->id]]]),
+    new RoleDefinition($venue->id, 'Reader', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id]]]),
+] as $definition) {
+    $role = $roles->create($venue, $matrixOwner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($venue, $matrixOwner, $ana, $role);
+}

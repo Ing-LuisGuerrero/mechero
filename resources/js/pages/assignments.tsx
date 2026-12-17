@@ -7,6 +7,9 @@ import {
     templateNames,
     type Role,
 } from '@/components/role-details';
+import ServiceMatrix, {
+    type ServiceSources,
+} from '@/components/service-matrix';
 import { Button } from '@/components/ui/button';
 import { employees } from '@/routes';
 import { assign, remove } from '@/routes/assignments';
@@ -22,11 +25,13 @@ export default function Assignments({
     employee,
     closedBranchIds,
     roles,
+    serviceSources,
     revision,
 }: {
     employee: { name: string; membership_id: number };
     closedBranchIds: number[];
     roles: Assignment[];
+    serviceSources?: ServiceSources;
     revision: string;
 }) {
     const {
@@ -130,6 +135,16 @@ export default function Assignments({
                                             through another role.
                                         </p>
                                     )}
+                                    {serviceSources && review === role.id && (
+                                        <ServiceMatrix
+                                            branches={serviceSources}
+                                            closed={closed}
+                                            roles={roles.filter(
+                                                (item) => item.assigned,
+                                            )}
+                                            change={role}
+                                        />
+                                    )}
                                     {review === role.id &&
                                         role.floorWithoutEntry.length > 0 && (
                                             <p
@@ -167,6 +182,23 @@ export default function Assignments({
                                             </Button>
                                         ) : (
                                             <div className="flex flex-wrap gap-2">
+                                                {serviceSources &&
+                                                    review !== role.id && (
+                                                        <Button
+                                                            variant="outline"
+                                                            disabled={
+                                                                pending !== null
+                                                            }
+                                                            onClick={() =>
+                                                                setReview(
+                                                                    role.id,
+                                                                )
+                                                            }
+                                                        >
+                                                            Preview Service
+                                                            access
+                                                        </Button>
+                                                    )}
                                                 <PendingActionButton
                                                     processing={
                                                         pending === role.id

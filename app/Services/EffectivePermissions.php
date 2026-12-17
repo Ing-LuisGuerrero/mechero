@@ -33,6 +33,41 @@ class EffectivePermissions
     }
 
     /**
+     * Resolve each candidate once. A review changes only which role IDs contribute.
+     *
+     * @param  iterable<RoleSnapshot>  $roles
+     * @param  Collection<int, Branch>  $branches
+     * @return list<array{id: int, name: string, sources: array<string, list<int|string>>}>
+     */
+    public function serviceSources(Team $restaurant, Membership $employment, iterable $roles, Collection $branches): array
+    {
+        if ($employment->team_id !== $restaurant->id || $employment->status !== EmploymentStatus::Active) {
+            return [];
+        }
+
+        $labels = Branch::labels($branches);
+        $matrix = [];
+        foreach ($branches as $branch) {
+            $sources = [];
+            foreach ([AccessPermission::AccessService, AccessPermission::ViewFloor] as $permission) {
+                $ids = [];
+                if ($restaurant->owner_id === $employment->user_id && $permission->isGrantedToOwner()) {
+                    $ids[] = 'owner';
+                }
+                foreach ($roles as $role) {
+                    if ($this->grants($role, $permission, $branch)) {
+                        $ids[] = $role->id;
+                    }
+                }
+                $sources[$permission->value] = $ids;
+            }
+            $matrix[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'sources' => $sources];
+        }
+
+        return $matrix;
+    }
+
+    /**
      * @param  Collection<int, RoleSnapshot>  $roles
      * @param  Collection<int, Branch>  $branches
      * @return list<int>

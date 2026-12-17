@@ -1,6 +1,7 @@
 import { Crown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Role } from '@/components/role-details';
+import type { ServiceSources } from '@/components/service-matrix';
 import { useInitials } from '@/hooks/use-initials';
 import { cn } from '@/lib/utils';
 
@@ -10,6 +11,7 @@ export type Employee = {
     status: 'active' | 'inactive' | 'terminated';
     role_state: 'current' | 'historical';
     roles: Role[];
+    serviceSources?: ServiceSources;
 };
 
 const avatarColors = [

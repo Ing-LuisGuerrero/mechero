@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Enums\RoleTemplate;
+use App\Models\Branch;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
 use App\Models\User;
@@ -23,14 +24,15 @@ class EmployeeAccessDirectory
     /**
      * Inactive/terminated assignments are reference only, never effective grants.
      *
-     * @return list<array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>}>
+     * @return list<array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>, serviceSources?: list<array{id: int, name: string, sources: array<string, list<int|string>>}>}>
      */
     public function employees(Team $restaurant, User $actor): array
     {
         return DB::transaction(function () use ($restaurant, $actor) {
-            $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
-            $branches = $restaurant->branchLabels();
-            $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id');
+            $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
+            $locations = $restaurant->branches()->orderBy('id')->get();
+            $branches = Branch::labels($locations);
+            $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id')->all();
             $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
                 ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
 
@@ -43,10 +45,10 @@ class EmployeeAccessDirectory
                 ->where('history_erased', false)
                 ->where(fn ($query) => $query->where('status', '!=', EmploymentStatus::Terminated)->orWhereNotIn('id', $expired))
                 ->with('user:id,name')->orderBy('id')->get()
-                ->map(function ($employment) use ($branches, $roles, $assignments) {
+                ->map(function ($employment) use ($restaurant, $actor, $locations, $branches, $roles, $assignments) {
                     $assignedRoles = [];
                     foreach ($assignments->get($employment->id, []) as $assignment) {
-                        $assignedRoles[] = $this->roleView($roles->get($assignment->role_snapshot_id), $branches);
+                        $assignedRoles[] = $roles[$assignment->role_snapshot_id];
                     }
 
                     return [
@@ -54,7 +56,9 @@ class EmployeeAccessDirectory
                         'name' => $employment->user_id === null ? 'Deleted account' : $employment->user->name,
                         'status' => $employment->status->value,
                         'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
-                        'roles' => $assignedRoles,
+                        'roles' => array_map(fn (RoleSnapshot $role) => $this->roleView($role, $branches), $assignedRoles),
+                        ...($actor->id === $restaurant->owner_id && $employment->status === EmploymentStatus::Active
+                            ? ['serviceSources' => $this->permissions->serviceSources($restaurant, $employment, $assignedRoles, $locations)] : []),
                     ];
                 })->all());
         });
@@ -82,7 +86,7 @@ class EmployeeAccessDirectory
         });
     }
 
-    private function requireView(Team $restaurant, User $actor, AccessPermission $permission): void
+    private function requireView(Team $restaurant, User $actor, AccessPermission $permission): Team
     {
         // Match the mutation kernel's restaurant-first lock order. Parallel
         // readers may share this lock; assignments/delegation cannot change
@@ -95,6 +99,8 @@ class EmployeeAccessDirectory
             || ! $this->permissions->has($restaurant, $actor, $permission)) {
             throw new AuthorizationException('This directory is not available to this account.');
         }
+
+        return $restaurant;
     }
 
     /**

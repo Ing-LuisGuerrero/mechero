@@ -54,7 +54,10 @@ function permissionLabel(permission: string) {
     return permissions[permission as keyof typeof permissions] ?? permission;
 }
 
-function scopeLabel({ scope, branches }: Grant, closed?: ReadonlySet<number>) {
+export function scopeLabel(
+    { scope, branches }: Grant,
+    closed?: ReadonlySet<number>,
+) {
     switch (scope) {
         case 'restaurant':
             return 'Restaurant';
