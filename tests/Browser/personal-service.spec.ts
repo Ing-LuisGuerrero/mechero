@@ -31,16 +31,19 @@ test('entry alone opens an empty workspace and sign-out protects the previous br
     const empty = page.getByText('Sin funciones asignadas');
     await expect(empty).toBeVisible();
     const url = page.url();
-    for (const width of [1280, 360]) {
+    const signOut = page.getByRole('button', { name: 'Sign out of Service' });
+    for (const width of [1280, 360, 320]) {
         await page.setViewportSize({ width, height: 740 });
         await expect(page.getByText('Alma Vidal')).toBeVisible();
         await expect(page.getByText('Casa Cobre')).toBeVisible();
         await expect(page.getByText('Centro')).toBeVisible();
         await expect(page.getByRole('navigation')).toHaveCount(0);
-        await expect(page.getByText('Switch branch')).toBeInViewport();
-        await expect(page.getByText('Sign out of Service')).toBeInViewport();
+        await expect(
+            page.getByRole('link', { name: 'Switch branch' }),
+        ).toBeInViewport();
+        await expect(signOut).toBeInViewport();
     }
-    await page.getByText('Sign out of Service').click();
+    await signOut.click();
     await expect(page).toHaveURL('/service-login');
     await page.goto(url);
     await expect(page).toHaveURL(/\/service-login\?/);

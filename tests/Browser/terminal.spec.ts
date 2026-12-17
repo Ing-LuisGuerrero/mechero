@@ -232,7 +232,7 @@ test('a shared workspace discards the previous employee across late responses an
     await ana();
     const floor = page.getByText('3 free / 3 total');
     await expect(floor).toBeVisible();
-    for (const width of [1280, 360]) {
+    for (const width of [1280, 320, 360]) {
         await page.setViewportSize({ width, height: 740 });
         await expect(page.getByText('Ana López')).toBeVisible();
         await expect(page.getByText('Casa Cobre')).toBeVisible();

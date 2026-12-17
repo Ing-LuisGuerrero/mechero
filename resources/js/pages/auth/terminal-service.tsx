@@ -23,28 +23,35 @@ export default function TerminalService() {
                 tables={actor.tables}
             >
                 <Head title="Terminal Service" />
-                <div className="grid w-full gap-1">
-                    <div className="flex gap-2">
+                <div className="grid gap-1">
+                    <div className="flex gap-1 sm:gap-2">
                         <Button
-                            className="flex-1"
+                            title="Lock"
+                            className="sm:flex-1"
                             onClick={() =>
                                 change('lock', { screen: actor.screen })
                             }
                         >
-                            <LockKeyhole /> Lock
+                            <LockKeyhole /> <span>Lock</span>
                         </Button>
                         <Button
                             variant="outline"
-                            className="flex-1"
+                            title="Switch employee"
+                            className="sm:flex-1"
                             onClick={() =>
                                 change('switch', { screen: actor.screen })
                             }
                         >
-                            <Users /> Switch employee
+                            <Users /> <span>Switch employee</span>
                         </Button>
                     </div>
                     <p className="text-center text-xs text-muted-foreground">
-                        Locks after 2 minutes of inactivity.
+                        <span aria-hidden className="sm:hidden">
+                            Auto-lock: 2 min
+                        </span>
+                        <span className="max-sm:sr-only">
+                            Locks after 2 minutes of inactivity.
+                        </span>
                     </p>
                 </div>
             </ServiceWorkspace>

@@ -215,11 +215,12 @@ function ServiceSignOut({
                 type="button"
                 variant="outline"
                 aria-label={action}
+                title={action}
                 disabled={pending}
                 onClick={signOut}
             >
                 <LogOut />
-                {action}
+                <span>{action}</span>
             </Button>
             {failed && (
                 <p role="alert" className="text-sm text-destructive">

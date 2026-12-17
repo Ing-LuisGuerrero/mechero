@@ -18,9 +18,9 @@ export default function ServiceBranch({
             <Head title="Service" />
             <ServiceWorkspace key={`${session}:${url}`} {...workspace}>
                 <Button asChild variant="ghost" className="h-12">
-                    <a href={index.url()}>
+                    <a href={index.url()} title="Switch branch">
                         <ArrowLeftRight />
-                        Switch branch
+                        <span>Switch branch</span>
                     </a>
                 </Button>
                 <AreaSignOut
