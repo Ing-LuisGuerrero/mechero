@@ -102,6 +102,16 @@ test('the owner sees applied tables by zone in both layouts', async ({
             ).toBe(width);
         }
     }
+    await page.setViewportSize({ width: 320, height: 340 });
+    await page.getByRole('button', { name: 'Floor', exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(
+        page.getByRole('heading', { name: 'Tables' }),
+    ).not.toBeInViewport();
+    await expect(filters).toBeInViewport({ ratio: 1 });
+    await expect(selector).toBeInViewport({ ratio: 1 });
+    await page.getByRole('button', { name: 'Patio' }).click();
+    await expect(tables.first()).toBeInViewport({ ratio: 1 });
 });
 
 test('an employee can set and replace a restaurant PIN without knowing the old PIN', async ({

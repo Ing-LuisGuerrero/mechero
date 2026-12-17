@@ -1,5 +1,5 @@
 import { LayoutGrid, List } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -59,7 +59,27 @@ function TableSurface({ name, capacity }: FloorTable) {
     );
 }
 
+function fadeHiddenZones(row: HTMLDivElement) {
+    const update = () => {
+        const left = row.scrollLeft > 1;
+        const right = row.scrollWidth - row.clientWidth - row.scrollLeft > 1;
+        row.style.maskImage =
+            left || right
+                ? `linear-gradient(to right, ${left ? 'transparent' : 'black'}, black 24px, black calc(100% - 24px), ${right ? 'transparent' : 'black'})`
+                : 'none';
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(row);
+    for (const button of row.children) observer.observe(button);
+    row.addEventListener('scroll', update);
+    return () => {
+        observer.disconnect();
+        row.removeEventListener('scroll', update);
+    };
+}
+
 export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
+    const heading = useRef<HTMLHeadingElement>(null);
     const [view, setView] = useState('Floor');
     const [selected, setSelected] = useState<string | null>();
     const groups = Map.groupBy(tables, (table) => table.zone);
@@ -77,7 +97,10 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
     return (
         <div className="flex flex-1 flex-col gap-4 p-3 md:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-2xl font-bold tracking-tight md:text-3xl">
+                <h2
+                    ref={heading}
+                    className="text-2xl font-bold tracking-tight md:text-3xl"
+                >
                     Tables
                 </h2>
                 <p
@@ -94,11 +117,12 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                 </p>
             ) : (
                 <>
-                    <div className="flex items-center justify-between gap-2 md:gap-3">
+                    <div className="sticky top-0 z-10 -mx-3 -my-2 flex items-center justify-between gap-2 bg-[#f6f7f8] px-3 py-2 md:static md:gap-3 dark:bg-zinc-950">
                         <div
+                            ref={fadeHiddenZones}
                             role="group"
                             aria-label="Filter by zone"
-                            className="flex min-w-0 [scrollbar-width:thin] gap-1 overflow-x-auto overscroll-x-contain md:gap-1.5"
+                            className="flex min-w-0 scroll-px-6 [scrollbar-width:thin] gap-1 overflow-x-auto overscroll-x-contain md:gap-1.5"
                         >
                             {[undefined, ...zones].map((value) => (
                                 <Button
@@ -112,6 +136,9 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                                             inline: 'nearest',
                                         });
                                         setSelected(value);
+                                        heading.current?.scrollIntoView({
+                                            block: 'nearest',
+                                        });
                                     }}
                                 >
                                     <span
@@ -138,7 +165,12 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                                         title={option}
                                         aria-pressed={view === option}
                                         className="h-11 rounded-xl text-xs font-semibold hover:bg-white/50 aria-pressed:bg-white aria-pressed:shadow-sm max-sm:w-11 sm:has-[>svg]:px-4 md:text-sm dark:hover:bg-zinc-700 dark:aria-pressed:bg-zinc-600"
-                                        onClick={() => setView(option)}
+                                        onClick={() => {
+                                            setView(option);
+                                            heading.current?.scrollIntoView({
+                                                block: 'nearest',
+                                            });
+                                        }}
                                     >
                                         <Icon className="size-5 sm:hidden" />
                                         <span className="max-sm:sr-only">
@@ -181,7 +213,7 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                                         <h3 className="px-2 text-xs font-semibold tracking-wide wrap-anywhere text-zinc-600 md:text-sm dark:text-zinc-300">
                                             {value ?? 'No zone'}
                                         </h3>
-                                        <ul className="grid grow grid-cols-[repeat(auto-fit,minmax(6.625rem,1fr))] place-items-center gap-y-4 py-3 md:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]">
+                                        <ul className="grid grow grid-cols-[repeat(auto-fit,minmax(6.625rem,1fr))] place-items-center content-start gap-y-4 py-3 md:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]">
                                             {groups.get(value)!.map((table) => (
                                                 <TableSurface
                                                     key={table.name}
