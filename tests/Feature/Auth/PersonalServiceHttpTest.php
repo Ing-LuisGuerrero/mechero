@@ -7,6 +7,8 @@ use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\PersonalServiceSession;
 use App\Models\User;
+use App\Services\DashboardManagement;
+use App\Services\EstablishmentChanges;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Illuminate\Support\Str;
@@ -19,6 +21,40 @@ beforeEach(function () {
     $this->withCredentials()->withSession(['_token' => str_repeat('c', 40)])->withHeaders([
         'Origin' => 'https://localhost', 'X-CSRF-TOKEN' => str_repeat('c', 40), 'Sec-Fetch-Site' => 'same-origin',
     ]);
+});
+
+it('shows only effective active tables to an owner before and after a resource cutoff', function () {
+    $branch = $this->branch;
+    $branch->forceFill(['resource_period_started_at' => now()->subDay()])->save();
+    $table = $branch->tables()->create(['name' => '10']);
+    $table->forceFill(['applied_at' => now()->subDay(), 'is_active' => true, 'capacity' => 6])->save();
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->employee->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $credential);
+    $url = "https://localhost/service/{$this->restaurant->slug}/branches/$branch->id";
+    $this->get($url)->assertInertia(fn ($page) => $page->where('sections', [])->missing('tables'));
+    $branch->forceFill(['table_service' => true])->save();
+    $table->saveCapacityDraft($branch, 8);
+    $table->confirmCapacity($branch, true);
+    $table->saveDraft($branch, 'Draft name', null);
+    $new = $branch->tables()->make();
+    $new->saveDraft($branch, '2', null);
+    $branch->changeTableQueue($new, false);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('sections', ['Mesas'])
+        ->where('tables', [['name' => '10', 'capacity' => 6, 'zone' => null]]));
+
+    $apply = fn () => app(EstablishmentChanges::class)->applyResourceCutoff($this->restaurant, $branch,
+        new DashboardManagement($this->restaurant, $this->employee, true), $branch->fresh()->cutoffRevision());
+    expect($apply())->toBeTrue();
+    $this->get($url)->assertInertia(fn ($page) => $page->where('tables', [
+        ['name' => '2', 'capacity' => null, 'zone' => null], ['name' => '10', 'capacity' => 8, 'zone' => null],
+    ]));
+    foreach ($branch->tables()->get() as $active) {
+        $branch->saveAvailabilityDraft($active, false);
+        $branch->changeTableQueue($active, false);
+    }
+    $this->get($url)->assertInertia(fn ($page) => $page->has('tables', 2));
+    expect($apply())->toBeTrue();
+    $this->get($url)->assertInertia(fn ($page) => $page->where('sections', ['Mesas'])->where('tables', []));
 });
 
 it('requires a separate Service sign-in even when the account and Dashboard are open', function () {

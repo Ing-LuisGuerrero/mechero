@@ -101,7 +101,7 @@ class EffectivePermissions
             ->with('user:id,name')->orderBy('id')->get();
     }
 
-    /** @return list<array{id: int, name: string}> Discovery only, never an authorization decision. */
+    /** @return list<array{id: int, name: string, floorRevision?: string}> Discovery only, never an authorization decision. */
     public function availableServiceBranches(Team $restaurant, User $user): array
     {
         $restaurant = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->find($restaurant->id);
@@ -115,8 +115,14 @@ class EffectivePermissions
             ->orderBy('name')->orderBy('id')->get()
             ->filter(fn (Branch $branch) => $restaurant->owner_id === $user->id || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch)));
         $available = [];
-        foreach (Branch::labels($branches) as $id => $name) {
-            $available[] = compact('id', 'name');
+        $labels = Branch::labels($branches);
+        foreach ($branches as $branch) {
+            $choice = ['id' => $branch->id, 'name' => $labels[$branch->id]];
+            // Invalidate a personal tab on resume or activity even when entry survives a floor grant removal.
+            if ($branch->table_service && $this->covered($restaurant, $user, AccessPermission::ViewFloor, $branch, $roles)) {
+                $choice['floorRevision'] = hash('sha256', (string) $branch->resource_period_started_at);
+            }
+            $available[] = $choice;
         }
 
         return $available;

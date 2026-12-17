@@ -230,7 +230,8 @@ test('a shared workspace discards the previous employee across late responses an
     const lock = page.getByRole('button', { name: 'Lock', exact: true });
     const change = page.getByRole('button', { name: 'Switch employee' });
     await ana();
-    await expect(empty).toBeVisible();
+    const floor = page.getByText('3 free / 3 total');
+    await expect(floor).toBeVisible();
     for (const width of [1280, 360]) {
         await page.setViewportSize({ width, height: 740 });
         await expect(page.getByText('Ana López')).toBeVisible();
@@ -242,9 +243,9 @@ test('a shared workspace discards the previous employee across late responses an
     }
     await lock.click();
     await expect(page.getByText('Select your name')).toBeVisible();
-    await expect(empty).toHaveCount(0);
+    await expect(floor).toHaveCount(0);
     await ana();
-    await expect(empty).toBeVisible();
+    await expect(floor).toBeVisible();
     const held = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await page.route(
@@ -270,6 +271,10 @@ test('a shared workspace discards the previous employee across late responses an
             page.getByRole('heading', { name: 'Carlos Díaz' }),
         ).toBeVisible();
         await expect(empty).toBeVisible();
+        await expect(page.getByRole('navigation')).toHaveCount(0);
+        await expect(page.locator('body')).not.toContainText(
+            /Patio|Window|free \/|seats/,
+        );
         await expect(page.getByText('Ana López')).toHaveCount(0);
     };
     await check();

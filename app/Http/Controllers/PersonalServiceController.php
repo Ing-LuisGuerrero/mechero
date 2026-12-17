@@ -8,6 +8,7 @@ use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\PersonalServiceSessions;
+use App\Services\ServiceWorkspace;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ use Inertia\Response;
 
 class PersonalServiceController extends Controller
 {
-    public function __invoke(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ?string $restaurant = null, ?string $branch = null): Response|RedirectResponse
+    public function __invoke(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, ?string $restaurant = null, ?string $branch = null): Response|RedirectResponse
     {
         $credential = $cookies->credential($request);
         if (! $credential || ! $request->user('personal_service')) {
@@ -50,7 +51,7 @@ class PersonalServiceController extends Controller
                 'restaurant' => $current->name,
                 'branch' => $destination->label(),
                 'employee' => $actor->name,
-                'sections' => [],
+                ...$workspace->sections($current, $actor, $destination),
             ]));
         } catch (ServiceSignInRequired) {
             return to_route('service-sign-in', compact('restaurant', 'branch'), 303);

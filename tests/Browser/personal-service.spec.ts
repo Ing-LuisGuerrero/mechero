@@ -53,6 +53,40 @@ async function signIn(page: Page, email: string) {
     await page.locator('button[type=submit]').click();
 }
 
+test('the owner sees applied tables by zone in both layouts', async ({
+    page,
+}) => {
+    await page.goto('/service');
+    await signIn(page, 'terminal@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    await expect(page.getByRole('button', { name: 'Mesas' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    );
+    const tables = page.getByRole('listitem');
+    for (const width of [1280, 360]) {
+        await page.setViewportSize({ width, height: 740 });
+        for (const name of ['Floor', 'List']) {
+            await page.getByRole('button', { name, exact: true }).click();
+            await expect(page.getByText('3 free / 3 total')).toBeVisible();
+            await expect(tables).toHaveText([
+                '2 4 seats Free',
+                '10 6 seats Free',
+                'Window Free',
+            ]);
+            await page.getByRole('button', { name: 'Patio' }).click();
+            await expect(tables).toHaveCount(2);
+            await expect(page.getByText('2 free / 2 total')).toBeVisible();
+            await page.getByRole('button', { name: 'No zone' }).click();
+            await expect(tables).toHaveText(['Window Free']);
+            await page.getByRole('button', { name: 'All zones' }).click();
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+        }
+    }
+});
+
 test('an employee can set and replace a restaurant PIN without knowing the old PIN', async ({
     page,
 }) => {

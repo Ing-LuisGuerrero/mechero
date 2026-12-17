@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
+use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
@@ -50,6 +51,39 @@ beforeEach(function () {
 
         return $this->sessions->unlock($this->team, $key, $names[$name], $pin);
     };
+});
+
+it('removes floor data from both live sessions when the last branch grant disappears', function () {
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    foreach ([$this->branch, $south] as $branch) {
+        $branch->forceFill(['table_service' => true])->save();
+        $branch->tables()->create(['name' => '2'])->forceFill([
+            'applied_at' => now(), 'is_active' => true, 'capacity' => $branch === $south ? 8 : 4,
+        ])->save();
+    }
+    $definition = new RoleDefinition($this->team->id, 'North reader', RoleTemplate::CustomService, [
+        AccessPermission::ViewFloor->value => ['scope' => PermissionScope::NamedBranches->value, 'branches' => [$this->branch->id]],
+    ]);
+    $reader = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($this->team, $this->owner, $this->user, $reader);
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->user->email, 'password');
+    $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
+    $url = "https://localhost/service/{$this->team->slug}/branches";
+    $tables = [['name' => '2', 'capacity' => 4, 'zone' => null]];
+    $north = $this->get("$url/{$this->branch->id}")->assertInertia(fn ($page) => $page->where('tables', $tables));
+    $this->get("$url/$south->id")->assertInertia(fn ($page) => $page->where('sections', [])->missing('tables'));
+    expect(($this->unlock)())->toBeTrue();
+    $actor = ($this->screen)()['actor'];
+    expect($actor['tables'])->toBe($tables);
+
+    $this->roles->remove($this->team, $this->owner, $this->user, $reader);
+    $this->getJson('https://localhost/service-auth/session', [
+        'X-Service-Session' => $north->inertiaProps('session'), 'X-Service-Destinations' => $north->inertiaProps('revision'),
+    ])->assertStatus(412);
+    $this->get("$url/{$this->branch->id}")->assertInertia(fn ($page) => $page->where('sections', [])->missing('tables'));
+    foreach ([null, $actor['screen']] as $activity) {
+        expect(($this->screen)('first', $activity)['actor'])->toMatchArray(['name' => 'Luis', 'sections' => []])->not->toHaveKey('tables');
+    }
 });
 
 it('conceals terminal data and preserves retries when :dataset is unavailable', function (string $outage) {

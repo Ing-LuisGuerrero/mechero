@@ -14,7 +14,7 @@ use SensitiveParameter;
 
 final class TerminalSessions
 {
-    public function __construct(private TerminalEmployees $employees, private ServicePinStore $pins, private EffectivePermissions $permissions, private DatabaseClock $clock) {}
+    public function __construct(private TerminalEmployees $employees, private ServicePinStore $pins, private EffectivePermissions $permissions, private DatabaseClock $clock, private ServiceWorkspace $workspace) {}
 
     /** A rejected PIN returns normally so the shared failure count commits. */
     public function unlock(Team $restaurant, #[SensitiveParameter] string $credential, string $selection, #[SensitiveParameter] string $pin): bool
@@ -56,7 +56,7 @@ final class TerminalSessions
     /**
      * Only deliberate input supplies an activity version. Reads never move the deadline.
      *
-     * @return array{branch: string, restaurant: string, actor: array{name: string, screen: string, remaining: int, sections: list<string>}|null, names: list<array{name: string, selection: string}>}
+     * @return array{branch: string, restaurant: string, actor: array{name: string, screen: string, remaining: int, sections: list<string>, tables?: list<array{name: string, capacity: int|null, zone: string|null}>}|null, names: list<array{name: string, selection: string}>}
      */
     public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null): array
     {
@@ -87,7 +87,7 @@ final class TerminalSessions
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
-                        'sections' => [],
+                        ...$this->workspace->sections($current, $actor, $branch),
                     ]];
                 }
                 $query->delete();

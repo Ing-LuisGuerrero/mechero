@@ -10,22 +10,13 @@ import { index } from '@/routes/service';
 export default function ServiceBranch({
     session,
     revision,
-    restaurant,
-    branch,
-    employee,
-    sections,
+    ...workspace
 }: WorkspaceProps & { session: string; revision: string }) {
     const { url } = usePage();
     return (
         <>
             <Head title="Service" />
-            <ServiceWorkspace
-                key={`${session}:${url}`}
-                restaurant={restaurant}
-                branch={branch}
-                employee={employee}
-                sections={sections}
-            >
+            <ServiceWorkspace key={`${session}:${url}`} {...workspace}>
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()}>
                         <ArrowLeftRight />

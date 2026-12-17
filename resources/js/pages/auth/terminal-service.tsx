@@ -20,6 +20,7 @@ export default function TerminalService() {
                 branch={screen.branch}
                 employee={actor.name}
                 sections={actor.sections}
+                tables={actor.tables}
             >
                 <Head title="Terminal Service" />
                 <div className="grid w-full gap-1">

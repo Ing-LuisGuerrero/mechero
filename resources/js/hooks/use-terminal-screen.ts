@@ -1,19 +1,20 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { WorkspaceProps } from '@/components/service-workspace';
 import { terminalRequest } from '@/lib/browser-mode';
-import type { ServiceSection } from '@/lib/service-sections';
 import { randomUuid } from '@/lib/uuid';
 
 type Screen = {
     restaurant: string;
     branch: string;
     names: { name: string; selection: string }[];
-    actor: {
-        name: string;
-        screen: string;
-        remaining: number;
-        sections: ServiceSection[];
-    } | null;
+    actor:
+        | (Pick<WorkspaceProps, 'sections' | 'tables'> & {
+              name: string;
+              screen: string;
+              remaining: number;
+          })
+        | null;
 };
 
 // A version is not a credential. Never store names, PINs or work in the browser.

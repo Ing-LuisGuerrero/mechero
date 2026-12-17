@@ -1,6 +1,7 @@
 import { LayoutGrid } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import AppLogo from '@/components/app-logo';
+import ServiceFloor, { type FloorTable } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
 import { useInitials } from '@/hooks/use-initials';
 import { visibleSections, type ServiceSection } from '@/lib/service-sections';
@@ -10,6 +11,7 @@ export type WorkspaceProps = {
     branch: string;
     employee: string;
     sections: ServiceSection[];
+    tables?: FloorTable[];
 };
 
 export default function ServiceWorkspace({
@@ -17,12 +19,14 @@ export default function ServiceWorkspace({
     branch,
     employee,
     sections,
+    tables,
     children,
 }: WorkspaceProps & { children: ReactNode }) {
     const initials = useInitials();
     const [selected, select] = useState<ServiceSection>();
-    // Register destinations only when the corresponding module ships.
-    const visible = visibleSections(sections, {});
+    const visible = visibleSections(sections, {
+        Mesas: tables && <ServiceFloor tables={tables} />,
+    });
     const active = visible.find(({ name }) => name === selected) ?? visible[0];
 
     return (
@@ -70,9 +74,7 @@ export default function ServiceWorkspace({
                             </Button>
                         ))}
                     </nav>
-                    <main className="flex-1">
-                        <active.Content />
-                    </main>
+                    <main className="flex-1">{active.content}</main>
                 </>
             ) : (
                 <main className="grid flex-1 place-content-center justify-items-center gap-4 p-6 text-center">

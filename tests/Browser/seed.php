@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
+use App\Enums\AccessPermission;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\Branch;
@@ -49,6 +50,19 @@ $lead = User::factory()->create(['email' => 'terminal@example.test', 'name' => '
 $terminalRestaurant = app(CreateTeam::class)->handle($lead, 'Casa Cobre', 'casa-cobre', 'centro');
 $centro = $terminalRestaurant->branches()->sole();
 $terminalRestaurant->renameBranch($centro, 'Centro');
+$centro->selectServiceModes(true, true);
+$zone = $centro->zones()->make();
+$zone->saveDraft($centro, 'Patio');
+$zone->confirmDraft($centro, false);
+foreach ([['10', 6], ['2', 4], ['Window', null]] as [$name, $capacity]) {
+    $draft = $centro->tables()->make();
+    $draft->saveDraft($centro, $name, $capacity);
+    $table = $centro->applyInitialTable($draft->id);
+    if ($capacity !== null) {
+        $table->saveZoneDraft($centro, $zone->id);
+        $table->confirmZoneDraft($centro, false);
+    }
+}
 $centro->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
 $kitchen->branches()->sole()->forceFill(['takeaway' => true])->save();
 $terrace->branches()->sole()->selectServiceModes(true, false);
@@ -121,6 +135,13 @@ foreach (['Alma Vidal' => '047293', 'Ana López' => '385107', 'Carlos Díaz' => 
     $person = User::factory()->create(['name' => $name, 'email' => Str::slug($name).'@example.test']);
     $employment = $terminalRestaurant->memberships()->create(['user_id' => $person->id]);
     $roles->assign($terminalRestaurant, $lead, $person, $floor);
+    if ($name === 'Ana López') {
+        $definition = new RoleDefinition($terminalRestaurant->id, 'Floor reader', RoleTemplate::CustomService, [
+            AccessPermission::ViewFloor->value => ['scope' => PermissionScope::NamedBranches->value, 'branches' => [$centro->id]],
+        ]);
+        $reader = $roles->create($terminalRestaurant, $lead, $definition, $definition->revision(), (string) Str::uuid());
+        $roles->assign($terminalRestaurant, $lead, $person, $reader);
+    }
     if ($pin !== null) {
         $pins->replace($employment, $pin);
     }
