@@ -1,3 +1,4 @@
+import { LayoutGrid, List } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -93,42 +94,59 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                 </p>
             ) : (
                 <>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center justify-between gap-2 md:gap-3">
                         <div
                             role="group"
                             aria-label="Filter by zone"
-                            className="flex flex-wrap gap-1.5"
+                            className="flex min-w-0 [scrollbar-width:thin] gap-1 overflow-x-auto overscroll-x-contain md:gap-1.5"
                         >
                             {[undefined, ...zones].map((value) => (
                                 <Button
                                     key={JSON.stringify(value) ?? 'all'}
                                     variant="ghost"
-                                    className="h-auto min-h-11 max-w-full rounded-full border border-zinc-200 bg-white px-3 text-xs font-semibold wrap-anywhere whitespace-normal hover:bg-zinc-100 aria-pressed:border-zinc-800 aria-pressed:bg-zinc-800 aria-pressed:text-white md:px-4 md:text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:aria-pressed:bg-white dark:aria-pressed:text-zinc-900"
+                                    className="h-11 max-w-full min-w-11 shrink-0 rounded-full border border-zinc-200 bg-white px-2 text-xs font-semibold hover:bg-zinc-100 focus-visible:ring-inset aria-pressed:border-zinc-800 aria-pressed:bg-zinc-800 aria-pressed:text-white max-[340px]:px-1.5 sm:px-3 md:px-4 md:text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:aria-pressed:bg-white dark:aria-pressed:text-zinc-900"
                                     aria-pressed={zone === value}
-                                    onClick={() => setSelected(value)}
+                                    onClick={(event) => {
+                                        event.currentTarget.scrollIntoView({
+                                            block: 'nearest',
+                                            inline: 'nearest',
+                                        });
+                                        setSelected(value);
+                                    }}
                                 >
-                                    {value === undefined
-                                        ? 'All zones'
-                                        : (value ?? 'No zone')}
+                                    <span
+                                        className="truncate"
+                                        title={value ?? undefined}
+                                    >
+                                        {value === undefined
+                                            ? 'All zones'
+                                            : (value ?? 'No zone')}
+                                    </span>
                                 </Button>
                             ))}
                         </div>
                         <div
                             role="group"
                             aria-label="Table view"
-                            className="flex gap-0.5 rounded-2xl bg-[#e9ebee] p-1 dark:bg-zinc-800"
+                            className="flex shrink-0 gap-0.5 rounded-2xl bg-[#e9ebee] p-0.5 sm:p-1 dark:bg-zinc-800"
                         >
-                            {['Floor', 'List'].map((option) => (
-                                <Button
-                                    key={option}
-                                    variant="ghost"
-                                    aria-pressed={view === option}
-                                    className="h-11 rounded-xl px-4 text-xs font-semibold hover:bg-white/50 aria-pressed:bg-white aria-pressed:shadow-sm md:text-sm dark:hover:bg-zinc-700 dark:aria-pressed:bg-zinc-600"
-                                    onClick={() => setView(option)}
-                                >
-                                    {option}
-                                </Button>
-                            ))}
+                            {Object.entries({ Floor: LayoutGrid, List }).map(
+                                ([option, Icon]) => (
+                                    <Button
+                                        key={option}
+                                        variant="ghost"
+                                        title={option}
+                                        aria-pressed={view === option}
+                                        className="h-11 rounded-xl text-xs font-semibold hover:bg-white/50 aria-pressed:bg-white aria-pressed:shadow-sm max-sm:w-11 sm:has-[>svg]:px-4 md:text-sm dark:hover:bg-zinc-700 dark:aria-pressed:bg-zinc-600"
+                                        onClick={() => setView(option)}
+                                    >
+                                        <Icon className="size-5 sm:hidden" />
+                                        <span className="max-sm:sr-only">
+                                            {option}
+                                        </span>
+                                    </Button>
+                                ),
+                            )}
                         </div>
                     </div>
                     {view === 'List' ? (

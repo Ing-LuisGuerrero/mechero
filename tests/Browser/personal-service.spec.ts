@@ -67,8 +67,16 @@ test('the owner sees applied tables by zone in both layouts', async ({
         'true',
     );
     const tables = page.getByRole('listitem');
-    for (const width of [1280, 360]) {
+    const filters = page.getByRole('group', { name: 'Filter by zone' });
+    const selector = page.getByRole('group', { name: 'Table view' });
+    for (const width of [1280, 360, 320]) {
         await page.setViewportSize({ width, height: 740 });
+        const row = (await filters.boundingBox())!;
+        const toggle = (await selector.boundingBox())!;
+        expect(row.y + row.height / 2).toBeCloseTo(
+            toggle.y + toggle.height / 2,
+        );
+        await expect(selector).toBeInViewport({ ratio: 1 });
         for (const name of ['Floor', 'List']) {
             await page.getByRole('button', { name, exact: true }).click();
             await expect(page.getByText('3 free / 3 total')).toBeVisible();
