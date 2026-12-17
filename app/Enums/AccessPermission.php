@@ -6,6 +6,7 @@ enum AccessPermission: string
 {
     case AccessDashboard = 'dashboard:access';
     case AccessService = 'service:access';
+    case ViewFloor = 'floor:view';
     case ViewRoles = 'roles:view';
     case ViewEmployees = 'employees:view';
     case InviteEmployees = 'employees:invite';
@@ -19,7 +20,7 @@ enum AccessPermission: string
 
     public function isBranchScoped(): bool
     {
-        return in_array($this, [self::AccessService, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
+        return in_array($this, [self::AccessService, self::ViewFloor, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
     }
 
     public function isPersonnelAdministration(): bool
@@ -31,7 +32,7 @@ enum AccessPermission: string
     {
         // An explicit catalog, not an allow-all fallback for future permissions.
         return in_array($this, [
-            self::AccessDashboard, self::AccessService,
+            self::AccessDashboard, self::AccessService, self::ViewFloor,
             self::ViewRoles, self::ViewEmployees, self::InviteEmployees,
             self::ViewInvitations, self::AdministerInvitations, self::AssignRoles, self::RemoveRoles,
             self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals,

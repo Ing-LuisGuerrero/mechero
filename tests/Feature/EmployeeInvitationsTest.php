@@ -76,6 +76,21 @@ beforeEach(function () {
     $this->accept = fn (int $id, string $revision) => $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, accept: true);
 });
 
+it('reviews and accepts a custom floor grant without inferring entry or delegation', function () {
+    $definition = new RoleDefinition($this->restaurant->id, 'Reader', Template::CustomService, [
+        'floor:view' => ['scope' => 'all_branches', 'branches' => []],
+    ]);
+    $role = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $id = $this->invitations->issue($this->restaurant, $this->owner, $this->recipient->email, $role->id, (string) Str::uuid());
+    $review = ($this->review)($id);
+    expect($review['role']['template'])->toBe('custom_service')->and($review['role']['grants'])->toBe(['floor:view' => ['scope' => 'all_branches', 'branches' => []]])
+        ->and($review['dashboard'])->toBeFalse()->and($review['service'])->toBeFalse();
+    ($this->accept)($id, $review['revision']);
+    $future = $this->restaurant->branches()->create(['name' => 'Future', 'slug' => 'future']);
+    expect($this->permissions->has($this->restaurant, $this->recipient, Permission::ViewFloor, $future))->toBeTrue()
+        ->and($this->permissions->has($this->restaurant, $this->recipient, Permission::AccessService, $future))->toBeFalse();
+});
+
 it('rolls back the grant and notice if the invitation expires during acceptance', function () {
     $id = ($this->issue)();
     $review = ($this->review)($id);

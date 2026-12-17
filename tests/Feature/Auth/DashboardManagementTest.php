@@ -52,7 +52,11 @@ it('grants no management actions through all three templates and full delegation
     $ids = [];
     foreach (RoleTemplate::cases() as $template) {
         $definition = new RoleDefinition($this->restaurant->id, 'Manager', $template,
-            $template === RoleTemplate::EmployeeAdministrator ? PermissionScope::Restaurant : PermissionScope::AllBranches);
+            match ($template) {
+                RoleTemplate::EmployeeAdministrator => PermissionScope::Restaurant,
+                RoleTemplate::CustomService => ['floor:view' => ['scope' => 'all_branches', 'branches' => []]],
+                default => PermissionScope::AllBranches,
+            });
         $role = $roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
         $roles->assign($this->restaurant, $this->owner, $employee, $role);
         $ids[] = $role->id;

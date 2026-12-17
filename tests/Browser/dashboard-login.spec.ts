@@ -442,6 +442,60 @@ test('an owner can change and resend a pending invitation without extending its 
     await expect(offer.getByRole('button')).toHaveCount(0);
 });
 
+test('a custom floor role warns only about missing entry in the proposed assignments', async ({
+    page,
+}) => {
+    await password(page, 'floor-owner@example.test');
+    await page.getByRole('link', { name: 'Casa Lirio' }).click();
+    await page.getByRole('link', { name: 'Roles', exact: true }).click();
+    const button = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+    await button('New role').click();
+    await page.getByLabel('Custom Service role').check();
+    await expect(button('Review role')).toBeDisabled();
+    for (const name of ['Access Service', 'View floor']) {
+        await page.getByRole('checkbox', { name }).check();
+        const group = page.getByRole('group', { name, exact: true });
+        await group.getByLabel('Selected branches').check();
+        await group.getByLabel('North').check();
+        if (name === 'View floor') await group.getByLabel('South').check();
+    }
+    await page.getByLabel('Role name').fill('Floor reader');
+    await button('Review role').click();
+    await expect(page.getByText('North, South', { exact: true })).toBeVisible();
+    await button('Create role').click();
+    await expect(page.getByRole('status')).toContainText('Role created');
+    await page.getByRole('link', { name: 'Employees', exact: true }).click();
+    await openEmployee(page, 'Ana Cruz');
+    await page.getByRole('link', { name: /Manage roles for Ana Cruz/ }).click();
+    const reader = page
+        .getByRole('article')
+        .filter({ hasText: 'Floor reader' });
+    const entry = page.getByRole('article').filter({ hasText: 'South entry' });
+    const warning = page.getByText(/without Service entry at South\./);
+    await reader.getByText('Review assignment').click();
+    await expect(warning).toBeVisible();
+    await reader.getByText('Assign role').click();
+    await expect(page.getByText('Role assigned.')).toBeVisible();
+    await page.reload();
+    await expect(reader.getByText('North', { exact: true })).toBeVisible();
+    await expect(reader.getByText('North, South')).toBeVisible();
+    await entry.getByText('Review assignment').click();
+    await expect(warning).toHaveCount(0);
+    await entry.getByText('Assign role').click();
+    await expect(entry.getByText('Review removal')).toBeVisible();
+    await entry.getByText('Review removal').click();
+    await expect(warning).toBeVisible();
+    await button('Cancel').click();
+    await expect(warning).toHaveCount(0);
+    await page.reload();
+    await entry.getByText('Review removal').click();
+    await button('Remove role').click();
+    await expect(page.getByText('Role removed.')).toBeVisible();
+    await expect(reader.getByText('Review removal')).toBeVisible();
+    await expect(entry.getByText('Review assignment')).toBeVisible();
+});
+
 test('an owner can assign and remove a second role and see when access overlaps', async ({
     page,
 }) => {

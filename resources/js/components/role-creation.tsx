@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import {
     PermissionList,
+    permissions,
     templateNames,
     type Template,
     type Role,
@@ -10,6 +11,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { review, store } from '@/routes/role-creation';
+
+const customService: Template = { template: 'custom_service', permissions: [] };
+const servicePermissions = ['service:access', 'floor:view'] as const;
+type Choice = { scope: string; branches: number[] };
 
 type Review = Omit<Role, 'id'> & {
     ticket: string;
@@ -31,8 +36,7 @@ export default function RoleCreation({
     );
     const [open, setOpen] = useState(false);
     const [selected, setSelected] = useState<Template>();
-    const [scope, setScope] = useState('');
-    const [ids, setIds] = useState<number[]>([]);
+    const [choices, setChoices] = useState<Record<string, Choice>>({});
     const [name, setName] = useState<string>();
     const [suggestion, setSuggestion] = useState('');
     const [preview, setPreview] = useState<Review>();
@@ -40,29 +44,29 @@ export default function RoleCreation({
     const [error, setError] = useState('');
     const [result, setResult] = useState<{ role: Role; created: boolean }>();
     const scoped = selected?.permissions.some((p) => p.branch_scoped);
+    const custom = selected === customService;
+    const fields = custom
+        ? servicePermissions
+        : scoped
+          ? (['shared'] as const)
+          : [];
 
     function reset() {
         setOpen(false);
         setSelected(undefined);
-        setScope('');
-        setIds([]);
+        setChoices({});
         setName(undefined);
         setPreview(undefined);
         setError('');
     }
 
-    function selectBranches(mode: string, branches: number[]) {
-        setScope(mode);
-        setIds(branches);
+    function choose(key: string, choice?: Choice) {
+        const next = { ...choices };
+        if (choice) next[key] = choice;
+        else delete next[key];
+        setChoices(next);
         setSuggestion('');
         setError('');
-    }
-
-    function toggleBranch(id: number, checked: boolean) {
-        selectBranches(
-            scope,
-            checked ? [...ids, id] : ids.filter((value) => value !== id),
-        );
     }
 
     async function submit(ticket?: string) {
@@ -89,8 +93,12 @@ export default function RoleCreation({
                             ? { ticket }
                             : {
                                   template: selected!.template,
-                                  scope: scoped ? scope : 'restaurant',
-                                  branches: ids,
+                                  ...(custom
+                                      ? { grants: choices }
+                                      : (choices.shared ?? {
+                                            scope: 'restaurant',
+                                            branches: [],
+                                        })),
                                   name,
                               },
                     ),
@@ -179,9 +187,9 @@ export default function RoleCreation({
                     <>
                         <fieldset className="flex flex-wrap gap-3">
                             <legend className="mb-2 font-medium">
-                                Template
+                                Start from scratch or use a template
                             </legend>
-                            {templates.map((t) => (
+                            {[customService, ...templates].map((t) => (
                                 <label
                                     key={t.template}
                                     className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-checked:border-primary has-checked:bg-muted"
@@ -194,7 +202,9 @@ export default function RoleCreation({
                                         }
                                         onChange={() => {
                                             setSelected(t);
-                                            selectBranches('', []);
+                                            setChoices({});
+                                            setSuggestion('');
+                                            setError('');
                                             setName(undefined);
                                         }}
                                     />
@@ -202,68 +212,134 @@ export default function RoleCreation({
                                 </label>
                             ))}
                         </fieldset>
-                        {selected && <PermissionList role={selected} />}
-                        {scoped && (
-                            <fieldset className="space-y-2">
-                                <legend className="mb-1 font-medium">
-                                    Branch access
-                                </legend>
-                                <label className="flex items-center gap-2">
-                                    <input
-                                        type="radio"
-                                        name="scope"
-                                        checked={scope === 'named_branches'}
-                                        disabled={!branches.length}
-                                        onChange={() =>
-                                            selectBranches('named_branches', [])
-                                        }
-                                    />
-                                    Selected branches
-                                </label>
-                                {!branches.length && (
-                                    <p className="text-muted-foreground">
-                                        No individual branches are available.
-                                    </p>
-                                )}
-                                {scope === 'named_branches' && (
-                                    <div className="flex flex-wrap gap-4 py-1 pl-5">
-                                        {branches.map((branch) => (
-                                            <label
-                                                key={branch.id}
-                                                className="flex items-center gap-2"
-                                            >
+                        {selected && !custom && (
+                            <PermissionList role={selected} />
+                        )}
+                        {custom && (
+                            <p className="text-muted-foreground">
+                                Choose one or both permissions. View floor does
+                                not include Service entry.
+                            </p>
+                        )}
+                        {fields.map((field) => {
+                            const { scope, branches: ids } = choices[field] ?? {
+                                scope: '',
+                                branches: [],
+                            };
+                            function toggle(id: number, checked: boolean) {
+                                choose(field, {
+                                    scope,
+                                    branches: checked
+                                        ? [...ids, id]
+                                        : ids.filter((value) => value !== id),
+                                });
+                            }
+                            return (
+                                <fieldset
+                                    key={field}
+                                    className="min-w-0 space-y-2"
+                                >
+                                    <legend className="mb-1 font-medium">
+                                        {field === 'shared' ? (
+                                            'Branch access'
+                                        ) : (
+                                            <label className="flex items-center gap-2">
                                                 <input
                                                     type="checkbox"
-                                                    checked={ids.includes(
-                                                        branch.id,
-                                                    )}
+                                                    checked={!!choices[field]}
                                                     onChange={(event) =>
-                                                        toggleBranch(
-                                                            branch.id,
-                                                            event.target
-                                                                .checked,
+                                                        choose(
+                                                            field,
+                                                            event.target.checked
+                                                                ? {
+                                                                      scope: '',
+                                                                      branches:
+                                                                          [],
+                                                                  }
+                                                                : undefined,
                                                         )
                                                     }
                                                 />
-                                                {branch.name}
+                                                {permissions[field]}
                                             </label>
-                                        ))}
-                                    </div>
-                                )}
-                                <label className="flex items-center gap-2">
-                                    <input
-                                        type="radio"
-                                        name="scope"
-                                        checked={scope === 'all_branches'}
-                                        onChange={() =>
-                                            selectBranches('all_branches', [])
-                                        }
-                                    />
-                                    All branches. Includes current and future
-                                    branches.
-                                </label>
-                            </fieldset>
-                        )}
+                                        )}
+                                    </legend>
+                                    {(!custom || choices[field]) && (
+                                        <div className="space-y-2 pl-5">
+                                            <label className="flex items-center gap-2">
+                                                <input
+                                                    type="radio"
+                                                    name={field}
+                                                    checked={
+                                                        scope ===
+                                                        'named_branches'
+                                                    }
+                                                    disabled={!branches.length}
+                                                    onChange={() =>
+                                                        choose(field, {
+                                                            scope: 'named_branches',
+                                                            branches: [],
+                                                        })
+                                                    }
+                                                />
+                                                Selected branches
+                                            </label>
+                                            {!branches.length && (
+                                                <p className="text-muted-foreground">
+                                                    No individual branches are
+                                                    available.
+                                                </p>
+                                            )}
+                                            {scope === 'named_branches' && (
+                                                <div className="flex flex-wrap gap-4 py-1 pl-5">
+                                                    {branches.map((branch) => (
+                                                        <label
+                                                            key={branch.id}
+                                                            className="flex items-center gap-2"
+                                                        >
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={ids.includes(
+                                                                    branch.id,
+                                                                )}
+                                                                onChange={(
+                                                                    event,
+                                                                ) =>
+                                                                    toggle(
+                                                                        branch.id,
+                                                                        event
+                                                                            .target
+                                                                            .checked,
+                                                                    )
+                                                                }
+                                                            />
+                                                            {branch.name}
+                                                        </label>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            <label className="flex items-center gap-2">
+                                                <input
+                                                    type="radio"
+                                                    name={field}
+                                                    checked={
+                                                        scope === 'all_branches'
+                                                    }
+                                                    onChange={() =>
+                                                        choose(field, {
+                                                            scope: 'all_branches',
+                                                            branches: [],
+                                                        })
+                                                    }
+                                                />
+                                                All branches. Includes current
+                                                and future branches.
+                                            </label>
+                                        </div>
+                                    )}
+                                </fieldset>
+                            );
+                        })}
                     </>
                 )}
                 {selected && !preview && (
@@ -353,10 +429,14 @@ export default function RoleCreation({
                         <Button
                             disabled={
                                 !selected ||
-                                (scoped &&
-                                    (!scope ||
+                                (fields.length > 0 &&
+                                    !Object.keys(choices).length) ||
+                                Object.values(choices).some(
+                                    ({ scope, branches }) =>
+                                        !scope ||
                                         (scope === 'named_branches' &&
-                                            !ids.length)))
+                                            !branches.length),
+                                )
                             }
                             onClick={() => submit()}
                         >

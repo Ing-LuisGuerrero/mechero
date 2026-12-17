@@ -7,6 +7,7 @@ enum RoleTemplate: string
     case ServiceAccess = 'service_access';
     case TerminalAdministrator = 'terminal_administrator';
     case EmployeeAdministrator = 'employee_administrator';
+    case CustomService = 'custom_service';
 
     public function label(): string
     {
@@ -14,6 +15,7 @@ enum RoleTemplate: string
             self::ServiceAccess => 'Service access',
             self::TerminalAdministrator => 'Terminal administrator',
             self::EmployeeAdministrator => 'Employee administrator',
+            self::CustomService => 'Custom Service role',
         };
     }
 
@@ -22,6 +24,7 @@ enum RoleTemplate: string
     {
         return match ($this) {
             self::ServiceAccess => [AccessPermission::AccessService],
+            self::CustomService => [],
             self::TerminalAdministrator => [
                 AccessPermission::AccessDashboard, AccessPermission::ViewTerminals,
                 AccessPermission::AuthorizeTerminals, AccessPermission::RevokeTerminals,

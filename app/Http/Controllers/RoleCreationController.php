@@ -23,16 +23,25 @@ class RoleCreationController extends Controller
 
     public function review(Request $request, Team $current_team): JsonResponse
     {
+        $custom = $request->input('template') === RoleTemplate::CustomService->value;
+        $branch = ['integer:strict', 'min:1', 'distinct'];
         $data = $request->validate([
             'template' => ['required', Rule::enum(RoleTemplate::class)],
-            'scope' => ['required', Rule::enum(PermissionScope::class)],
-            'branches' => ['present', 'list'],
-            'branches.*' => ['integer:strict', 'min:1', 'distinct'],
+            'scope' => $custom ? ['missing'] : ['required', Rule::enum(PermissionScope::class)],
+            'branches' => $custom ? ['missing'] : ['present', 'list'],
+            'branches.*' => $branch,
+            'grants' => $custom ? ['required', 'array:service:access,floor:view'] : ['missing'],
+            'grants.*' => ['array:scope,branches'],
+            'grants.*.scope' => ['required', Rule::enum(PermissionScope::class)],
+            'grants.*.branches' => ['present', 'list'],
+            'grants.service:access.branches.*' => $branch,
+            'grants.floor:view.branches.*' => $branch,
             'name' => ['sometimes', 'required', 'string'],
         ]);
+        $scope = $data['grants'] ?? PermissionScope::from($data['scope']);
         try {
             $review = $this->roles->reviewCreation($current_team, $request->user(),
-                RoleTemplate::from($data['template']), PermissionScope::from($data['scope']), $data['branches'], $data['name'] ?? null);
+                RoleTemplate::from($data['template']), $scope, $data['branches'] ?? [], $data['name'] ?? null);
         } catch (DomainException|InvalidArgumentException $error) {
             return response()->json(['message' => $error->getMessage()], 422);
         }
@@ -43,7 +52,7 @@ class RoleCreationController extends Controller
             'role_context' => $request->header('X-Dashboard-Context'),
             'attempt' => (string) Str::uuid(), 'revision' => $review['revision'],
             'name' => $definition->name, 'template' => $definition->template,
-            'scope' => $data['scope'], 'branches' => $data['branches'],
+            'scope' => $scope, 'branches' => $data['branches'] ?? [],
         ], JSON_THROW_ON_ERROR));
 
         return response()->json([
@@ -68,10 +77,11 @@ class RoleCreationController extends Controller
             $data = null;
         }
         if (($data['role_context'] ?? null) !== $request->header('X-Dashboard-Context')
-            || ! ($template = RoleTemplate::tryFrom($data['template'])) || ! ($scope = PermissionScope::tryFrom($data['scope']))) {
+            || ! ($template = RoleTemplate::tryFrom($data['template'] ?? ''))) {
             return response()->json(['message' => 'Review this role again before creating it.'], 422);
         }
         try {
+            $scope = is_array($data['scope']) ? $data['scope'] : PermissionScope::from($data['scope']);
             $definition = new RoleDefinition($current_team->id, $data['name'], $template, $scope, $data['branches']);
             $role = $this->roles->create($current_team, $request->user(), $definition, $data['revision'], $data['attempt']);
         } catch (DomainException|InvalidArgumentException $error) {

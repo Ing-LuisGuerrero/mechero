@@ -7,6 +7,7 @@ import {
     templateNames,
     type Role,
 } from '@/components/role-details';
+import { Button } from '@/components/ui/button';
 import { employees } from '@/routes';
 import { assign, remove } from '@/routes/assignments';
 
@@ -14,6 +15,7 @@ type Assignment = Role & {
     assigned: boolean;
     removable: boolean;
     retainsAccess: boolean;
+    floorWithoutEntry: string[];
 };
 
 export default function Assignments({
@@ -32,6 +34,10 @@ export default function Assignments({
         flash,
     } = usePage();
     const [pending, setPending] = useState<number | null>(null);
+    const [review, setReview] = useState<number | null>(null);
+    const hasFloor = roles.some(
+        (role) => role.assigned && role.grants['floor:view'],
+    );
     const id = employee.membership_id;
     const closed = new Set(closedBranchIds);
     const slug = currentTeam!.slug;
@@ -42,7 +48,10 @@ export default function Assignments({
             data: { revision },
             headers: { 'X-Dashboard-Context': dashboard!.binding },
             onStart: () => setPending(role.id),
-            onFinish: () => setPending(null),
+            onFinish: () => {
+                setPending(null);
+                setReview(null);
+            },
         });
     }
 
@@ -121,30 +130,88 @@ export default function Assignments({
                                             through another role.
                                         </p>
                                     )}
-                                    {(!assigned || role.removable) && (
-                                        <PendingActionButton
-                                            processing={pending === role.id}
-                                            disabled={pending !== null}
-                                            variant={
-                                                assigned ? 'outline' : 'default'
-                                            }
-                                            onClick={() => change(role)}
-                                            pendingLabel={
-                                                assigned
-                                                    ? 'Removing…'
-                                                    : 'Assigning…'
-                                            }
-                                            status={
-                                                assigned
-                                                    ? 'Removing role'
-                                                    : 'Assigning role'
-                                            }
-                                        >
-                                            {assigned
-                                                ? 'Remove role'
-                                                : 'Assign role'}
-                                        </PendingActionButton>
-                                    )}
+                                    {review === role.id &&
+                                        role.floorWithoutEntry.length > 0 && (
+                                            <p
+                                                role="alert"
+                                                className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+                                            >
+                                                {employee.name} would have View
+                                                floor without Service entry at{' '}
+                                                {role.floorWithoutEntry.join(
+                                                    ', ',
+                                                )}
+                                                . You can still confirm this
+                                                change.
+                                            </p>
+                                        )}
+                                    {(!assigned || role.removable) &&
+                                        (review !== role.id &&
+                                        (hasFloor ||
+                                            role.template ===
+                                                'custom_service') ? (
+                                            <Button
+                                                disabled={pending !== null}
+                                                variant={
+                                                    assigned
+                                                        ? 'outline'
+                                                        : 'default'
+                                                }
+                                                onClick={() =>
+                                                    setReview(role.id)
+                                                }
+                                            >
+                                                {assigned
+                                                    ? 'Review removal'
+                                                    : 'Review assignment'}
+                                            </Button>
+                                        ) : (
+                                            <div className="flex flex-wrap gap-2">
+                                                <PendingActionButton
+                                                    processing={
+                                                        pending === role.id
+                                                    }
+                                                    disabled={
+                                                        pending !== null ||
+                                                        (review !== null &&
+                                                            review !== role.id)
+                                                    }
+                                                    variant={
+                                                        assigned
+                                                            ? 'outline'
+                                                            : 'default'
+                                                    }
+                                                    onClick={() => change(role)}
+                                                    pendingLabel={
+                                                        assigned
+                                                            ? 'Removing…'
+                                                            : 'Assigning…'
+                                                    }
+                                                    status={
+                                                        assigned
+                                                            ? 'Removing role'
+                                                            : 'Assigning role'
+                                                    }
+                                                >
+                                                    {assigned
+                                                        ? 'Remove role'
+                                                        : 'Assign role'}
+                                                </PendingActionButton>
+                                                {review === role.id && (
+                                                    <Button
+                                                        disabled={
+                                                            pending !== null
+                                                        }
+                                                        variant="ghost"
+                                                        onClick={() =>
+                                                            setReview(null)
+                                                        }
+                                                    >
+                                                        Cancel
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        ))}
                                 </article>
                             ))}
                         </div>

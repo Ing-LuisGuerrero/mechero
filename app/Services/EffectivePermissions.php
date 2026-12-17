@@ -29,11 +29,35 @@ class EffectivePermissions
             }
         }
 
+        return $this->covered($restaurant, $user, $permission, $branch);
+    }
+
+    /**
+     * @param  Collection<int, RoleSnapshot>  $roles
+     * @param  Collection<int, Branch>  $branches
+     * @return list<int>
+     */
+    public function floorWithoutEntry(Team $restaurant, User $employee, Collection $roles, Collection $branches): array
+    {
+        $missing = [];
+        foreach ($branches as $branch) {
+            if (! $branch->closed_at && $this->covered($restaurant, $employee, AccessPermission::ViewFloor, $branch, $roles)
+                && ! $this->covered($restaurant, $employee, AccessPermission::AccessService, $branch, $roles)) {
+                $missing[] = $branch->id;
+            }
+        }
+
+        return $missing;
+    }
+
+    /** @param Collection<int, RoleSnapshot>|null $roles */
+    private function covered(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch, ?Collection $roles = null): bool
+    {
         if ($restaurant->owner_id === $user->id && $permission->isGrantedToOwner()) {
             return true;
         }
 
-        foreach ($this->roles($restaurant, $user) as $role) {
+        foreach ($roles ?? $this->roles($restaurant, $user) as $role) {
             if ($this->grants($role, $permission, $branch)) {
                 return true;
             }

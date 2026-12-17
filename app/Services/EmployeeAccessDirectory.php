@@ -75,7 +75,7 @@ class EmployeeAccessDirectory
                     'permissions' => array_map(fn (AccessPermission $permission) => [
                         'permission' => $permission->value, 'branch_scoped' => $permission->isBranchScoped(),
                     ], $template->permissions()),
-                ], RoleTemplate::cases()),
+                ], [RoleTemplate::ServiceAccess, RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator]),
                 'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
                     ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches))->all()),
             ];

@@ -197,3 +197,11 @@ foreach (['cancel', 'stale', 'ordering', 'uncertain', 'totp', 'passkey', 'termin
         ));
     }
 }
+
+$readerOwner = User::factory()->create(['email' => 'floor-owner@example.test']);
+$venue = app(CreateTeam::class)->handle($readerOwner, 'Casa Lirio', 'casa-lirio', 'north');
+$venue->renameBranch($venue->branches()->sole(), 'North');
+$south = $venue->createPendingBranch('south', 'South');
+$venue->members()->attach(User::factory()->create(['name' => 'Ana Cruz']));
+$entry = new RoleDefinition($venue->id, 'South entry', RoleTemplate::ServiceAccess, PermissionScope::NamedBranches, [$south->id]);
+$roles->create($venue, $readerOwner, $entry, $entry->revision(), (string) Str::uuid());

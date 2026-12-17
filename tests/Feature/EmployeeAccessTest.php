@@ -52,6 +52,69 @@ beforeEach(function () {
     };
 });
 
+it('checks proposed floor gaps against all remaining roles and protected grants at each open branch', function () {
+    $team = $this->restaurant;
+    $definition = new RoleDefinition($team->id, 'Reader', Template::CustomService, [
+        'service:access' => ['scope' => 'named_branches', 'branches' => [$this->north->id]],
+        'floor:view' => ['scope' => 'named_branches', 'branches' => [$this->north->id, $this->south->id]],
+    ]);
+    $reader = $this->roles->create($team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);
+    $all = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $url = fn (User $user) => route('assignments.edit', [$team, $this->permissions->activeEmployment($team, $user)->id]);
+    $this->dashboardAs($this->owner, $team)->get($url($this->owner))->assertInertia(fn ($page) => $page->where('roles.0.floorWithoutEntry', []));
+    $edit = $url($this->employee);
+    $review = $this->get($edit)->assertInertia(fn ($page) => $page->where('roles.0.floorWithoutEntry', ['South']));
+    $data = ['revision' => $review->inertiaProps('revision')];
+    $this->put("$edit/$reader->id", $data)->assertSessionHasNoErrors();
+    $this->put("$edit/$reader->id", $data)->assertSessionHasErrors('assignment');
+    $has = fn (Permission $permission, $branch) => $this->permissions->has($team, $this->employee, $permission, $branch);
+    expect($has(Permission::AccessService, $this->north))->toBeTrue()->and($has(Permission::ViewFloor, $this->north))->toBeTrue()
+        ->and($has(Permission::AccessService, $this->south))->toBeFalse()->and($has(Permission::ViewFloor, $this->south))->toBeTrue()
+        ->and($has(Permission::AccessDashboard, null))->toBeFalse();
+    $this->get($edit)->assertInertia(fn ($page) => $page->where('roles.0.assigned', true)->where('roles.1.floorWithoutEntry', []));
+    $this->roles->assign($team, $this->owner, $this->employee, $south);
+    $this->get($edit)->assertInertia(fn ($page) => $page->where('roles.1.floorWithoutEntry', ['South']));
+    expect($has(Permission::AccessService, $this->south))->toBeTrue();
+    $this->roles->assign($team, $this->owner, $this->employee, $all);
+    $this->get($edit)->assertInertia(fn ($page) => $page->where('roles.1.floorWithoutEntry', [])->where('roles.2.floorWithoutEntry', []));
+    $this->roles->remove($team, $this->owner, $this->employee, $all);
+    $this->delete("$edit/$south->id", ['revision' => $this->get($edit)->inertiaProps('revision')])->assertSessionHasNoErrors();
+    expect($has(Permission::AccessService, $this->south))->toBeFalse()->and($has(Permission::AccessService, $this->north))->toBeTrue()
+        ->and($has(Permission::ViewFloor, $this->south))->toBeTrue();
+    $this->south->forceFill(['closed_at' => now(), 'is_active' => false])->save();
+    $this->get($edit)->assertInertia(fn ($page) => $page->where('closedBranchIds', [$this->south->id])
+        ->where('roles.0.removable', true)->where('roles.1.id', $all->id));
+    $this->roles->remove($team, $this->owner, $this->employee, $reader);
+    expect(fn () => $this->roles->assign($team, $this->owner, $this->employee, $reader))->toThrow(DomainException::class);
+});
+
+it('keeps floor authority separate from entry, administration and delegation', function () {
+    $team = $this->restaurant;
+    $admin = employeeAt($team);
+    $this->roles->assign($team, $this->owner, $admin, ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant));
+    $this->roles->assign($team, $this->owner, $admin, ($this->createRole)(Template::ServiceAccess, Scope::AllBranches));
+    $definition = new RoleDefinition($team->id, 'Floor', Template::CustomService, ['floor:view' => ['scope' => 'all_branches', 'branches' => []]]);
+    $floor = $this->roles->create($team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $delegate = fn (array $ids) => $this->roles->setDelegationList($team, $this->owner, $admin, $ids, $this->roles->delegationList($team, $this->owner, $admin)['revision']);
+    $delegate([$floor->id]);
+    $url = route('assignments.edit', [$team, $this->permissions->activeEmployment($team, $this->employee)->id]);
+    $review = $this->dashboardAs($admin, $team)->get($url)->assertInertia(fn ($page) => $page->where('roles.0.floorWithoutEntry', ['North', 'South']));
+    $delegate([]);
+    $this->put("$url/$floor->id", ['revision' => $review->inertiaProps('revision')])->assertForbidden();
+    $future = $team->branches()->create(['name' => 'West', 'slug' => 'west']);
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $other->members()->attach($this->employee);
+    expect($this->permissions->has($team, $admin, Permission::ViewFloor, $future))->toBeFalse()
+        ->and($this->permissions->has($team, $this->employee, Permission::ViewFloor, $future))->toBeFalse()
+        ->and($this->permissions->has($team, $this->owner, Permission::ViewFloor, $future))->toBeTrue()
+        ->and($this->permissions->has($team, $this->owner, Permission::ViewFloor, $other->branches()->sole()))->toBeFalse();
+    $this->roles->assign($team, $this->owner, $this->employee, $floor);
+    expect($this->permissions->has($other, $this->employee, Permission::ViewFloor, $other->branches()->sole()))->toBeFalse();
+    $team->members()->updateExistingPivot($this->owner, ['status' => 'inactive']);
+    expect($this->permissions->has($team, $this->owner, Permission::ViewFloor, $future))->toBeFalse();
+});
+
 it('requires fresh personal Service authentication only where the last branch grant was lost', function () {
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
     $south = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->south->id]);

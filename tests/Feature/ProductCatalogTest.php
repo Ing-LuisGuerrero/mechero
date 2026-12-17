@@ -30,7 +30,11 @@ it('denies catalog management to a non-owner even with every access template', f
     $roles = app(RoleAdministration::class);
     foreach (RoleTemplate::cases() as $template) {
         $definition = new RoleDefinition($restaurant->id, $template->value, $template,
-            $template === RoleTemplate::EmployeeAdministrator ? PermissionScope::Restaurant : PermissionScope::AllBranches);
+            match ($template) {
+                RoleTemplate::EmployeeAdministrator => PermissionScope::Restaurant,
+                RoleTemplate::CustomService => ['floor:view' => ['scope' => 'all_branches', 'branches' => []]],
+                default => PermissionScope::AllBranches,
+            });
         $role = $roles->create($restaurant, $owner, $definition, $definition->revision(), (string) Str::uuid());
         $roles->assign($restaurant, $owner, $employee, $role);
     }

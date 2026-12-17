@@ -25,6 +25,7 @@ class RoleAdministration
     /**
      * Read-only preparation, not a confirmation credential or a reservation.
      *
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>}>  $scope
      * @param  list<int>  $branchIds
      * @return array{
      *     restaurant: array{id: int, name: string}, definition: RoleDefinition, revision: string,
@@ -34,7 +35,7 @@ class RoleAdministration
      *     matches: list<array{id: int, name: string, template: string, grants: array<string, array{scope: string, branch_ids: list<int>}>}>
      * }
      */
-    public function reviewCreation(Team $restaurant, User $owner, RoleTemplate $template, PermissionScope $scope, array $branchIds = [], ?string $name = null): array
+    public function reviewCreation(Team $restaurant, User $owner, RoleTemplate $template, PermissionScope|array $scope, array $branchIds = [], ?string $name = null): array
     {
         return DB::transaction(function () use ($restaurant, $owner, $template, $scope, $branchIds, $name) {
             $restaurant = $this->lockRestaurant($restaurant);
@@ -45,9 +46,9 @@ class RoleAdministration
             $branches = $restaurant->branchLabels();
             $selected = array_intersect_key($branches, array_flip($branchIds));
             $suggestedName = $template->label().match ($scope) {
-                PermissionScope::Restaurant => '',
                 PermissionScope::AllBranches => ' / All branches',
                 PermissionScope::NamedBranches => ' / '.implode(' + ', $selected),
+                default => '',
             };
             try {
                 $suggested = new RoleDefinition($restaurant->id, $suggestedName, $template, $scope, $branchIds);
@@ -66,7 +67,7 @@ class RoleAdministration
                 'revision' => $definition->revision(),
                 'suggested_name' => $suggested->name,
                 'branches' => $branches,
-                'all_branches_notice' => $scope === PermissionScope::AllBranches ? 'Includes current and future branches.' : null,
+                'all_branches_notice' => in_array(PermissionScope::AllBranches->value, array_column($definition->grants, 'scope'), true) ? 'Includes current and future branches.' : null,
                 'area_entry' => [
                     'dashboard' => array_key_exists(AccessPermission::AccessDashboard->value, $definition->grants),
                     'service' => array_key_exists(AccessPermission::AccessService->value, $definition->grants),
@@ -292,8 +293,8 @@ class RoleAdministration
                         $retainedAll => $removed['branch_ids'],
                         default => array_intersect($removed['branch_ids'], $retained['branch_ids']),
                     };
-                    // Closed branches still support terminal administration, but never Service entry.
-                    if ($permission === AccessPermission::AccessService->value && $overlap !== []) {
+                    // Closed branches still support terminal administration, but never Service operations.
+                    if (in_array($permission, [AccessPermission::AccessService->value, AccessPermission::ViewFloor->value], true) && $overlap !== []) {
                         $overlap = array_diff($overlap, $closed ??= $restaurant->closedBranchIds());
                     }
                     if ($overlap !== []) {

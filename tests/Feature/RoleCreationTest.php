@@ -18,6 +18,47 @@ beforeEach(function () {
     $this->withCredentials()->dashboardAs($this->owner, $this->restaurant);
 });
 
+it('seals independent Service scopes and rechecks every named branch before creating a custom role', function () {
+    $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
+    $choices = ['template' => 'custom_service', 'name' => 'Floor reader', 'grants' => [
+        'floor:view' => ['scope' => 'named_branches', 'branches' => [$south->id, $this->branch->id]],
+        'service:access' => ['scope' => 'named_branches', 'branches' => [$this->branch->id]],
+    ]];
+    $review = $this->postJson($this->url.'/review', $choices)->assertOk()->assertJsonPath('template', 'custom_service')
+        ->assertJsonPath('area', ['dashboard' => false, 'service' => true])->assertJsonCount(2, 'grants')
+        ->assertJsonCount(1, 'grants.service:access.branches')->assertJsonPath('grants.service:access.branches.0.name', 'North')
+        ->assertJsonPath('grants.floor:view.branches.0.name', 'North')->assertJsonPath('grants.floor:view.branches.1.name', 'South');
+    $ticket = ['ticket' => $review->json('ticket')];
+    $id = $this->postJson($this->url, $ticket)->assertOk()->assertJsonPath('grants', $review->json('grants'))->json('id');
+    $this->postJson($this->url, $ticket)->assertJsonPath('id', $id);
+    $choices['name'] = 'Another reader';
+    $duplicate = $this->postJson($this->url.'/review', $choices)->assertJsonPath('matches.0.id', $id);
+    $south->forceFill(['closed_at' => now()])->save();
+    $this->postJson($this->url, ['ticket' => $duplicate->json('ticket')])->assertUnprocessable();
+    $this->assertDatabaseCount('role_snapshots', 1);
+    $this->assertDatabaseCount('role_assignments', 0);
+    $this->assertDatabaseCount('role_delegations', 0);
+});
+
+it('saves either Service grant alone across current and future branches', function (string $permission) {
+    $grants = [$permission => ['scope' => 'all_branches', 'branches' => []]];
+    $review = $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])
+        ->assertOk()->assertJsonPath('grants', $grants)->assertJsonPath('area.service', $permission === 'service:access');
+    $this->postJson($this->url, ['ticket' => $review->json('ticket')])->assertOk()->assertJsonPath('grants', $grants);
+    $this->get($this->url)->assertInertia(fn ($page) => $page->has('templates', 3)->where('roles.0.template', 'custom_service')
+        ->where('roles.0.grants', $grants));
+})->with(['service:access', 'floor:view']);
+
+it('rejects empty, unsupported or invalid custom Service grants', function (array $grants) {
+    $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])->assertUnprocessable()->assertJsonMissingPath('ticket');
+})->with([
+    [[]], [['dashboard:access' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['floor:view' => ['scope' => 'restaurant', 'branches' => []]]],
+    [['floor:view' => ['scope' => 'named_branches', 'branches' => []]]],
+    [['floor:view' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],
+    [['service:access' => ['scope' => 'all_branches', 'branches' => [1]]]],
+]);
+
 it('creates exactly one reviewed role per confirmation attempt and allows a deliberate duplicate', function () {
     $review = $this->postJson($this->url.'/review', $this->choices)->assertOk()
         ->assertHeader('Cache-Control', 'no-store, private')->assertJsonPath('name', 'Terminal administrator / North')

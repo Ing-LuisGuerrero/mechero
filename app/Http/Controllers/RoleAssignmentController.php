@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\EmploymentStatus;
+use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -29,21 +30,28 @@ class RoleAssignmentController extends Controller
         $employee = $employment->user;
         $choices = $this->roles->assignmentChoices($current_team, $actor, $employee);
         $assigned = $this->permissions->roles($current_team, $employee)->keyBy('id');
-        $branches = $current_team->branchLabels();
+        $locations = $current_team->branches()->orderBy('id')->get();
+        $branches = Branch::labels($locations);
         $roles = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
             ->whereIn('id', [...$assigned->modelKeys(), ...$choices['assignable']])->orderBy('id')->get();
 
         return Inertia::render('assignments', [
-            'closedBranchIds' => $current_team->closedBranchIds(),
+            'closedBranchIds' => $locations->whereNotNull('closed_at')->values()->modelKeys(),
             'employee' => ['name' => $employee->name, 'membership_id' => $membership],
             'revision' => $this->revision($employment, $assigned->modelKeys()),
-            'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $current_team, $actor, $employee) {
+            'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $locations, $current_team, $actor, $employee) {
                 $removable = in_array($role->id, $choices['removable'], true);
+                $missing = [];
+                if ($removable || ! $assigned->has($role->id)) {
+                    $proposed = $removable ? $assigned->except([$role->id]) : $assigned->merge([$role]);
+                    $missing = $this->permissions->floorWithoutEntry($current_team, $employee, $proposed, $locations);
+                }
 
                 return [
                     'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
                     'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches),
                     'assigned' => $assigned->has($role->id), 'removable' => $removable,
+                    'floorWithoutEntry' => array_map(fn (int $id) => $branches[$id], $missing),
                     'retainsAccess' => $removable && $this->roles->removalRetainsAccess($current_team, $actor, $employee, $role),
                 ];
             }),

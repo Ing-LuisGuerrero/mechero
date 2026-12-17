@@ -1,8 +1,9 @@
 import { Monitor, UsersRound, Utensils } from 'lucide-react';
 
-const permissions = {
+export const permissions = {
     'dashboard:access': 'Access Dashboard',
     'service:access': 'Access Service',
+    'floor:view': 'View floor',
     'employees:view': 'View employees',
     'employees:invite': 'Invite employees',
     'roles:view': 'View roles',
@@ -16,12 +17,14 @@ const permissions = {
 };
 
 export const templateNames = {
+    custom_service: 'Custom Service role',
     service_access: 'Service access',
     terminal_administrator: 'Terminal administrator',
     employee_administrator: 'Employee administrator',
 };
 
 export const roleIcons = {
+    custom_service: Utensils,
     service_access: Utensils,
     terminal_administrator: Monitor,
     employee_administrator: UsersRound,
