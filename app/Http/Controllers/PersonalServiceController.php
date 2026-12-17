@@ -45,7 +45,13 @@ class PersonalServiceController extends Controller
                 return to_route('service.index', ['unavailable' => 1], 303);
             }
 
-            return $sessions->withAccess($team, $location, $credential, fn (User $actor, Team $current, Branch $destination) => Inertia::render('auth/service-branch', [...$props, 'restaurant' => $current->name, 'branch' => $destination->label()]));
+            return $sessions->withAccess($team, $location, $credential, fn (User $actor, Team $current, Branch $destination) => Inertia::render('auth/service-branch', [
+                ...$props,
+                'restaurant' => $current->name,
+                'branch' => $destination->label(),
+                'employee' => $actor->name,
+                'sections' => [],
+            ]));
         } catch (ServiceSignInRequired) {
             return to_route('service-sign-in', compact('restaurant', 'branch'), 303);
         } catch (AuthorizationException) {

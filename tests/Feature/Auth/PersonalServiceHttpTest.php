@@ -138,7 +138,8 @@ it('limits Service to the selected restaurant and rejects stale activity when a 
     $this->withHeaders(['X-Service-Session' => $picker->inertiaProps('session'), 'X-Service-Destinations' => $picker->inertiaProps('revision')]);
     $url = "https://localhost/service/{$this->restaurant->slug}/branches/{$this->branch->id}";
     $this->get("https://localhost/service/{$other->slug}/branches/{$this->branch->id}")->assertRedirect('/service?unavailable=1');
-    $this->get($url)->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-branch')->where('restaurant', 'Casa Verde')->where('branch', 'Centro'));
+    $this->get($url)->assertInertia(fn (AssertableInertia $page) => $page->component('auth/service-branch')
+        ->where('restaurant', 'Casa Verde')->where('branch', 'Centro')->where('employee', $this->employee->name)->where('sections', []));
     $this->postJson('https://localhost/service-auth/session')->assertOk();
     $expiry = PersonalServiceSession::query()->sole()->idle_expires_at;
     $this->branch->update(['is_active' => false]);

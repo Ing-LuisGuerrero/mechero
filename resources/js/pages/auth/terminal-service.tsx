@@ -1,17 +1,57 @@
 import { Head } from '@inertiajs/react';
-import { ChevronRight, LockKeyhole, MapPin, UserRound } from 'lucide-react';
+import { ChevronRight, LockKeyhole, MapPin, Users } from 'lucide-react';
+import ServiceWorkspace from '@/components/service-workspace';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTerminalScreen } from '@/hooks/use-terminal-screen';
+import AuthEntryLayout from '@/layouts/auth/auth-entry-layout';
 
 export default function TerminalService() {
     const { screen, employee, setSelected, pending, error, retry, change } =
         useTerminalScreen();
     const actor = screen?.actor;
 
+    if (actor) {
+        return (
+            <ServiceWorkspace
+                key={actor.screen}
+                restaurant={screen.restaurant}
+                branch={screen.branch}
+                employee={actor.name}
+                sections={actor.sections}
+            >
+                <Head title="Terminal Service" />
+                <div className="grid w-full gap-1">
+                    <div className="flex gap-2">
+                        <Button
+                            className="flex-1"
+                            onClick={() =>
+                                change('lock', { screen: actor.screen })
+                            }
+                        >
+                            <LockKeyhole /> Lock
+                        </Button>
+                        <Button
+                            variant="outline"
+                            className="flex-1"
+                            onClick={() =>
+                                change('switch', { screen: actor.screen })
+                            }
+                        >
+                            <Users /> Switch employee
+                        </Button>
+                    </div>
+                    <p className="text-center text-xs text-muted-foreground">
+                        Locks after 2 minutes of inactivity.
+                    </p>
+                </div>
+            </ServiceWorkspace>
+        );
+    }
+
     return (
-        <>
+        <AuthEntryLayout title="Service" description="Shared terminal">
             <Head title="Terminal Service" />
             {screen && (
                 <p className="flex items-center gap-2 rounded-lg bg-muted px-4 py-3 text-sm font-medium wrap-anywhere">
@@ -47,38 +87,6 @@ export default function TerminalService() {
                               : 'Checking access…'}
                     </p>
                 )
-            ) : actor ? (
-                <div className="grid gap-3">
-                    <div className="mb-3 flex items-center gap-3">
-                        <UserRound className="size-5 shrink-0" />
-                        <div>
-                            <p className="text-sm text-muted-foreground">
-                                Service unlocked for
-                            </p>
-                            <h2 className="text-lg font-semibold wrap-anywhere">
-                                {actor.name}
-                            </h2>
-                        </div>
-                    </div>
-                    <Button
-                        className="h-12"
-                        onClick={() => change('lock', { screen: actor.screen })}
-                    >
-                        <LockKeyhole /> Lock
-                    </Button>
-                    <Button
-                        variant="outline"
-                        className="h-12"
-                        onClick={() =>
-                            change('switch', { screen: actor.screen })
-                        }
-                    >
-                        Switch employee
-                    </Button>
-                    <p className="text-center text-sm text-muted-foreground">
-                        Locks after 2 minutes of inactivity.
-                    </p>
-                </div>
             ) : employee ? (
                 <form
                     autoComplete="off"
@@ -149,7 +157,7 @@ export default function TerminalService() {
                     </ul>
                 </div>
             )}
-            {!actor && !employee && !pending && !retry && (
+            {!employee && !pending && !retry && (
                 <a
                     className="block text-center text-sm text-muted-foreground underline underline-offset-4"
                     href="/terminal"
@@ -157,11 +165,6 @@ export default function TerminalService() {
                     Terminal settings
                 </a>
             )}
-        </>
+        </AuthEntryLayout>
     );
 }
-
-TerminalService.layout = {
-    title: 'Service',
-    description: 'Shared terminal',
-};

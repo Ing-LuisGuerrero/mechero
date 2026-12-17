@@ -1,49 +1,43 @@
-import { Head } from '@inertiajs/react';
-import { MapPin } from 'lucide-react';
+import { Head, usePage } from '@inertiajs/react';
+import { ArrowLeftRight } from 'lucide-react';
 import AreaSignOut from '@/components/area-sign-out';
+import ServiceWorkspace, {
+    type WorkspaceProps,
+} from '@/components/service-workspace';
+import { Button } from '@/components/ui/button';
 import { index } from '@/routes/service';
 
 export default function ServiceBranch({
-    restaurant,
-    branch,
     session,
     revision,
-}: {
-    restaurant: string;
-    branch: string;
-    session: string;
-    revision: string;
-}) {
+    restaurant,
+    branch,
+    employee,
+    sections,
+}: WorkspaceProps & { session: string; revision: string }) {
+    const { url } = usePage();
     return (
         <>
             <Head title="Service" />
-            <div className="flex items-center gap-3 rounded-lg border p-4">
-                <MapPin className="size-5 shrink-0 text-muted-foreground" />
-                <div className="wrap-anywhere">
-                    <p className="text-sm text-muted-foreground">
-                        {restaurant}
-                    </p>
-                    <h2 className="font-medium">{branch}</h2>
-                </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-                <a
-                    href={index.url()}
-                    className="text-sm underline underline-offset-4"
-                >
-                    Switch branch
-                </a>
+            <ServiceWorkspace
+                key={`${session}:${url}`}
+                restaurant={restaurant}
+                branch={branch}
+                employee={employee}
+                sections={sections}
+            >
+                <Button asChild variant="ghost" className="h-12">
+                    <a href={index.url()}>
+                        <ArrowLeftRight />
+                        Switch branch
+                    </a>
+                </Button>
                 <AreaSignOut
                     area="service"
                     session={session}
                     revision={revision}
                 />
-            </div>
+            </ServiceWorkspace>
         </>
     );
 }
-
-ServiceBranch.layout = {
-    title: 'Service',
-    description: 'Your current restaurant and branch.',
-};

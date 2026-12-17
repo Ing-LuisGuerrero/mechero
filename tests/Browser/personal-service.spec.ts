@@ -1,5 +1,51 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { visibleSections } from '../../resources/js/lib/service-sections';
+
+test('Service starts with the first authorized working destination in menu order', () => {
+    const screen = () => null;
+    const all = {
+        Caja: screen,
+        Preparación: screen,
+        Pedidos: screen,
+        Mesas: screen,
+    };
+    expect(
+        visibleSections(['Caja', 'Preparación', 'Pedidos', 'Mesas'], all).map(
+            (s) => s.name,
+        ),
+    ).toEqual(['Mesas', 'Pedidos', 'Preparación', 'Caja']);
+    expect(
+        visibleSections(['Caja', 'Preparación'], all).map((s) => s.name),
+    ).toEqual(['Preparación', 'Caja']);
+    expect(visibleSections(['Mesas'], { Caja: screen })).toEqual([]);
+    expect(visibleSections([], all)).toEqual([]);
+});
+
+test('entry alone opens an empty workspace and sign-out protects the previous branch URL', async ({
+    page,
+}) => {
+    await page.goto('/service');
+    await signIn(page, 'alma-vidal@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const empty = page.getByText('Sin funciones asignadas');
+    await expect(empty).toBeVisible();
+    const url = page.url();
+    for (const width of [1280, 360]) {
+        await page.setViewportSize({ width, height: 740 });
+        await expect(page.getByText('Alma Vidal')).toBeVisible();
+        await expect(page.getByText('Casa Cobre')).toBeVisible();
+        await expect(page.getByText('Centro')).toBeVisible();
+        await expect(page.getByRole('navigation')).toHaveCount(0);
+        await expect(page.getByText('Switch branch')).toBeInViewport();
+        await expect(page.getByText('Sign out of Service')).toBeInViewport();
+    }
+    await page.getByText('Sign out of Service').click();
+    await expect(page).toHaveURL('/service-login');
+    await page.goto(url);
+    await expect(page).toHaveURL(/\/service-login\?/);
+    await expect(empty).toHaveCount(0);
+});
 
 async function signIn(page: Page, email: string) {
     await page.getByLabel('Email address').fill(email);
@@ -110,6 +156,9 @@ test('Service requires a branch choice and signs out its tabs without ending Das
     await other.getByRole('link', { name: 'Centro at Casa Verde' }).click();
     await expect(other.getByRole('heading', { name: 'Centro' })).toBeVisible();
     await other.getByText('Switch branch').click();
+    await other.getByRole('link', { name: 'Plaza at Casa Roja' }).click();
+    await expect(other.getByRole('heading', { name: 'Plaza' })).toBeVisible();
+    await expect(other.locator('body')).not.toContainText(/Centro|Casa Verde/);
     await other.getByText('Sign out of Service').click();
     await expect(other).toHaveURL(/\/service-login$/);
     await expect(page).toHaveURL(/\/service-login$/);

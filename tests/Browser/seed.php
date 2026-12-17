@@ -117,12 +117,12 @@ $pins = app(ServicePinStore::class);
 $pins->replace($terminalRestaurant->memberships()->sole(), '731905');
 $definition = new RoleDefinition($terminalRestaurant->id, 'Floor', RoleTemplate::ServiceAccess, PermissionScope::AllBranches);
 $floor = $roles->create($terminalRestaurant, $lead, $definition, $definition->revision(), (string) Str::uuid());
-foreach (['Alma Vidal', 'Mario Cruz', 'Nora Sol'] as $name) {
-    $person = User::factory()->create(['name' => $name]);
+foreach (['Alma Vidal' => '047293', 'Ana López' => '385107', 'Carlos Díaz' => '689204', 'Mario Cruz' => null] as $name => $pin) {
+    $person = User::factory()->create(['name' => $name, 'email' => Str::slug($name).'@example.test']);
     $employment = $terminalRestaurant->memberships()->create(['user_id' => $person->id]);
     $roles->assign($terminalRestaurant, $lead, $person, $floor);
-    if ($name === 'Alma Vidal') {
-        $pins->replace($employment, '047293');
+    if ($pin !== null) {
+        $pins->replace($employment, $pin);
     }
 }
 

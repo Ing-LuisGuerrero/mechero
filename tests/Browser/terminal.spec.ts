@@ -217,6 +217,71 @@ async function unlock(page: Page, name = 'Alma Vidal', pin = '047293') {
     await page.getByRole('button', { name: 'Unlock Service' }).click();
 }
 
+test('a shared workspace discards the previous employee across late responses and history', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, admin);
+    await admin.close();
+    const ana = () => unlock(page, 'Ana López', '385107');
+    const empty = page.getByText('Sin funciones asignadas');
+    const lock = page.getByRole('button', { name: 'Lock', exact: true });
+    const change = page.getByRole('button', { name: 'Switch employee' });
+    await ana();
+    await expect(empty).toBeVisible();
+    for (const width of [1280, 360]) {
+        await page.setViewportSize({ width, height: 740 });
+        await expect(page.getByText('Ana López')).toBeVisible();
+        await expect(page.getByText('Casa Cobre')).toBeVisible();
+        await expect(page.getByText('Centro')).toBeVisible();
+        await expect(page.getByText('Switch branch')).toHaveCount(0);
+        await expect(lock).toBeInViewport();
+        await expect(change).toBeInViewport();
+    }
+    await lock.click();
+    await expect(page.getByText('Select your name')).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await ana();
+    await expect(empty).toBeVisible();
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/terminal/activity',
+        async (route) => {
+            const response = await route.fetch();
+            held.resolve();
+            await release.promise;
+            await route.fulfill({ response });
+        },
+        { times: 1 },
+    );
+    await page.keyboard.press('a');
+    await held.promise;
+    await change.click();
+    await unlock(page, 'Carlos Díaz', '689204');
+    await expect(empty).toBeVisible();
+    const late = page.waitForResponse('**/terminal/activity');
+    release.resolve();
+    expect((await (await late).json()).actor.name).toBe('Ana López');
+    const check = async () => {
+        await expect(
+            page.getByRole('heading', { name: 'Carlos Díaz' }),
+        ).toBeVisible();
+        await expect(empty).toBeVisible();
+        await expect(page.getByText('Ana López')).toHaveCount(0);
+    };
+    await check();
+    await page.reload();
+    await check();
+    await page.goto('/terminal');
+    await page.goBack();
+    await check();
+    await lock.click();
+    await expect(page.getByText('Select your name')).toBeVisible();
+});
+
 test('switching ends access in both tabs even if the next employee cancels or a lock fails', async ({
     page,
     context,
@@ -229,9 +294,10 @@ test('switching ends access in both tabs even if the next employee cancels or a 
     await tab.goto('/terminal/service');
     await expect(tab.locator('li')).toHaveText([
         'Alma Vidal',
+        'Ana López',
+        'Carlos Díaz',
         'Inés Luna',
         'Mario Cruz',
-        'Nora Sol',
     ]);
     await expect(tab.locator('body')).not.toContainText(/@|PIN|owner|Floor/i);
     await page.route(
@@ -267,8 +333,28 @@ test('switching ends access in both tabs even if the next employee cancels or a 
     });
     await page.getByRole('button', { name: 'Lock', exact: true }).click();
     await expect(tab.getByText(/Lock not confirmed/)).toBeVisible();
+    for (const view of [page, tab]) {
+        await expect(view.getByText('Sin funciones asignadas')).toHaveCount(0);
+        await expect(view.getByText('Inés Luna')).toHaveCount(0);
+    }
     await page.reload();
+    const retry = Promise.withResolvers<void>();
+    await page.route(
+        '**/terminal/lock',
+        async (route) => {
+            await retry.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
     await page.getByRole('button', { name: 'Retry lock' }).click();
+    try {
+        await expect(page.getByText('Locking…')).toBeVisible();
+        await expect(page.getByText('Sin funciones asignadas')).toHaveCount(0);
+        await expect(page.getByText('Inés Luna')).toHaveCount(0);
+    } finally {
+        retry.resolve();
+    }
     await expect(tab.getByText('Select your name')).toBeVisible();
     await admin.close();
 });
@@ -285,7 +371,7 @@ test('suspending a branch locks its terminal and an old review cannot suspend it
     const admin = await owner.newPage();
     await openService(page, admin);
     await unlock(page);
-    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
 
     await admin.setViewportSize({ width: 360, height: 740 });
     const stale = await owner.newPage();
@@ -333,14 +419,14 @@ test('suspending a branch locks its terminal and an old review cannot suspend it
     await page.getByRole('button', { name: 'Check again' }).click();
     await expect(page.getByText('Select your name')).toBeVisible();
     await unlock(page);
-    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
     await stale
         .getByRole('dialog')
         .getByRole('button', { name: 'Suspend branch' })
         .click();
     await expect(stale.getByRole('alert')).toContainText('The branch changed');
     await page.reload();
-    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
     await owner.close();
 });
 
@@ -378,11 +464,11 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
     });
     for (const column of ['idle_expires_at', 'absolute_expires_at']) {
         await unlock(page);
-        await expect(page.getByText('Service unlocked for')).toBeVisible();
+        await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
         const before = activities;
         await page.mouse.move(540, 280);
         await resume();
-        await expect(page.getByText('Service unlocked for')).toBeVisible();
+        await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
         expect(activities).toBe(before);
         const input = page.waitForResponse('**/terminal/activity');
         await page.keyboard.press('a');
@@ -409,7 +495,7 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
         await expect(page.getByText('Select your name')).toBeVisible();
     }
     await unlock(page);
-    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
     sql(`UPDATE branches SET is_active = 0 ${branch}`);
     await resume();
     await expect(page.getByRole('alert')).toContainText('unavailable');
@@ -417,7 +503,7 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
     sql(`UPDATE branches SET is_active = 1 ${branch}`);
     await page.getByRole('button', { name: 'Check again' }).click();
     await unlock(page);
-    await expect(page.getByText('Service unlocked for')).toBeVisible();
+    await expect(page.getByText('Sin funciones asignadas')).toBeVisible();
     await admin.getByRole('button', { name: 'Centro' }).click();
     await admin.getByRole('button', { name: 'Revoke access' }).last().click();
     await admin.getByRole('button', { name: 'Confirm revocation' }).click();

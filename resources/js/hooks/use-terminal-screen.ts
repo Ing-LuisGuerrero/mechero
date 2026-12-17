@@ -1,13 +1,19 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { terminalRequest } from '@/lib/browser-mode';
+import type { ServiceSection } from '@/lib/service-sections';
 import { randomUuid } from '@/lib/uuid';
 
 type Screen = {
     restaurant: string;
     branch: string;
     names: { name: string; selection: string }[];
-    actor: { name: string; screen: string; remaining: number } | null;
+    actor: {
+        name: string;
+        screen: string;
+        remaining: number;
+        sections: ServiceSection[];
+    } | null;
 };
 
 // A version is not a credential. Never store names, PINs or work in the browser.

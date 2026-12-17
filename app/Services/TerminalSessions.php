@@ -56,7 +56,7 @@ final class TerminalSessions
     /**
      * Only deliberate input supplies an activity version. Reads never move the deadline.
      *
-     * @return array{branch: string, restaurant: string, actor: array{name: string, screen: string, remaining: int}|null, names: list<array{name: string, selection: string}>}
+     * @return array{branch: string, restaurant: string, actor: array{name: string, screen: string, remaining: int, sections: list<string>}|null, names: list<array{name: string, selection: string}>}
      */
     public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null): array
     {
@@ -83,8 +83,12 @@ final class TerminalSessions
                         $query->update(['idle_expires_at' => $deadline->format('Y-m-d H:i:s.u')]);
                     }
 
-                    return $context + ['names' => [], 'actor' => ['name' => $actor->name, 'screen' => $device->screen_version,
-                        'remaining' => (int) $now->diffInMilliseconds($deadline)]];
+                    return $context + ['names' => [], 'actor' => [
+                        'name' => $actor->name,
+                        'screen' => $device->screen_version,
+                        'remaining' => (int) $now->diffInMilliseconds($deadline),
+                        'sections' => [],
+                    ]];
                 }
                 $query->delete();
             }

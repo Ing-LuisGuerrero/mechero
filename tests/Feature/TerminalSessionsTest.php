@@ -104,7 +104,7 @@ it('only returns names to the bound terminal and requires same-origin actions fo
     $this->postJson("$url/unlock", $input, ['X-CSRF-TOKEN' => 'bad'])->assertStatus(419);
     $this->postJson("$url/unlock", ['service_pin' => ' 047293'] + $input)->assertUnprocessable();
     $this->postJson("$url/unlock", $input)->assertNoContent();
-    $session = $this->getJson("$url/screen")->assertJsonPath('actor.name', 'Luis')->assertJsonPath('names', [])->json('actor.screen');
+    $session = $this->getJson("$url/screen")->assertJsonPath('actor.name', 'Luis')->assertJsonPath('actor.sections', [])->assertJsonPath('names', [])->json('actor.screen');
     $this->postJson("$url/activity", ['screen' => (string) Str::uuid()])->assertConflict();
     $this->postJson("$url/lock", ['screen' => $session])->assertNoContent();
     $this->postJson("$url/unlock", $input)->assertUnprocessable()->assertContent('');
