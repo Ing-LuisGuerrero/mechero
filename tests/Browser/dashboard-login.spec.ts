@@ -500,6 +500,16 @@ test('cancelling an optional Service access preview leaves the employee without 
     await expect(
         entry.getByRole('button', { name: 'Assign role' }),
     ).toBeEnabled();
+    const assignmentRequests: string[] = [];
+    page.on('request', (request) => {
+        if (
+            ['PUT', 'DELETE'].includes(request.method()) &&
+            /\/employees\/\d+\/roles\/\d+$/.test(
+                new URL(request.url()).pathname,
+            )
+        )
+            assignmentRequests.push(`${request.method()} ${request.url()}`);
+    });
     await entry.getByRole('button', { name: 'Preview Service access' }).click();
     const matrix = entry.getByRole('region', { name: 'Service access' });
     await matrix
@@ -513,6 +523,7 @@ test('cancelling an optional Service access preview leaves the employee without 
     await expect(matrix).toHaveCount(0);
     await page.reload();
     await expect(page.getByText('No assigned roles.')).toBeVisible();
+    expect(assignmentRequests).toEqual([]);
     await expect(
         entry.getByRole('button', { name: 'Assign role' }),
     ).toBeEnabled();
@@ -855,6 +866,9 @@ test('an owner can distinguish historical assignments and inspect same-name role
     const historical = await openEmployee(page, 'Ana Cruz');
     await expect(historical).toContainText('No current access');
     await expect(
+        historical.getByRole('region', { name: 'Service access' }),
+    ).toHaveCount(0);
+    await expect(
         historical.getByText('Restaurant', { exact: true }),
     ).toBeVisible();
     await expect(
@@ -903,6 +917,9 @@ test('an owner can cancel or confirm deactivation and retain historical roles', 
     const employee = await openEmployee(page, 'Marco Ruiz');
     await expect(employee).toContainText('No current access');
     await expect(employee).toContainText('Floor team');
+    await expect(
+        employee.getByRole('region', { name: 'Service access' }),
+    ).toHaveCount(0);
     await expect(
         employee.getByRole('link', { name: /Reactivation/ }),
     ).toBeVisible();
@@ -954,6 +971,9 @@ test('an owner must confirm termination with fresh credentials even after Dashbo
         page.getByRole('listitem').filter({ hasText: 'Sofia Díaz' }),
     ).toContainText('terminated');
     const terminated = await openEmployee(page, 'Sofia Díaz');
+    await expect(
+        terminated.getByRole('region', { name: 'Service access' }),
+    ).toHaveCount(0);
     await expect(
         terminated.getByRole('button', { name: /Actions for/ }),
     ).toHaveCount(0);
