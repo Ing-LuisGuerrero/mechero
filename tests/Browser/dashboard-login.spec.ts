@@ -489,6 +489,73 @@ test('cancelling a custom role or switching to a fixed template clears the revie
     await button('Cancel').click();
 });
 
+test('cancelling an optional Service access preview leaves the employee without an assignment', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Leo Soto');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    const entry = page.getByRole('article').filter({ hasText: /Entry #\d+/ });
+    await expect(
+        entry.getByRole('button', { name: 'Assign role' }),
+    ).toBeEnabled();
+    await entry.getByRole('button', { name: 'Preview Service access' }).click();
+    const matrix = entry.getByRole('region', { name: 'Service access' });
+    await matrix
+        .getByRole('button', { name: 'South, Access Service: No → Yes (1)' })
+        .click();
+    await expect(matrix.getByText('No grant')).toBeVisible();
+    await expect(matrix.getByRole('listitem')).toHaveText([
+        /Entry #\d+\s*All branches\. Includes current and future branches\./,
+    ]);
+    await entry.getByRole('button', { name: 'Cancel' }).click();
+    await expect(matrix).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText('No assigned roles.')).toBeVisible();
+    await expect(
+        entry.getByRole('button', { name: 'Assign role' }),
+    ).toBeEnabled();
+});
+
+test('removing an ordinary entry role preserves the protected owner grant in the preview and after confirmation', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Flora Reyes');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    const entry = page.getByRole('article').filter({ hasText: /Entry #\d+/ });
+    await entry.getByRole('button', { name: 'Assign role' }).click();
+    await expect(page.getByText('Role assigned.')).toBeVisible();
+    await entry.getByRole('button', { name: 'Preview Service access' }).click();
+    const matrix = entry.getByRole('region', { name: 'Service access' });
+    await matrix
+        .getByRole('button', {
+            name: 'North, Access Service: Yes (2) → Yes (1)',
+        })
+        .click();
+    const protectedGrant =
+        /Protected owner grant\s*All current and future branches/;
+    await expect(matrix.getByRole('list')).toHaveCount(2);
+    await expect(
+        matrix.getByRole('list').first().getByRole('listitem'),
+    ).toHaveText([protectedGrant, /Entry #\d+/]);
+    await expect(
+        matrix.getByRole('list').last().getByRole('listitem'),
+    ).toHaveText([protectedGrant]);
+    await expect(entry.getByRole('alert')).toHaveCount(0);
+    await entry.getByRole('button', { name: 'Remove role' }).click();
+    await expect(page.getByText('Role removed.')).toBeVisible();
+    await page.goto('/casa-flora/employees');
+    await openEmployee(page, 'Flora Reyes');
+    const access = profile.getByRole('region', { name: 'Service access' });
+    await access
+        .getByRole('button', { name: 'North, Access Service: Yes (1)' })
+        .click();
+    await expect(access.getByRole('listitem')).toHaveText([protectedGrant]);
+});
+
 test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
     page,
 }) => {

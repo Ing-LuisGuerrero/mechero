@@ -1437,6 +1437,7 @@ test('inactive and terminated directory roles are historical references without 
 
     expect($row['status'])->toBe($status->value)
         ->and($row['role_state'])->toBe('historical')
+        ->and($row)->not->toHaveKey('serviceSources')
         ->and(array_column($row['roles'], 'id'))->toBe([$role->id])
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse();
 })->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
