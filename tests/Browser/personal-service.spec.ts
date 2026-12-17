@@ -45,6 +45,7 @@ test('entry alone opens an empty workspace and sign-out protects the previous br
     }
     await signOut.click();
     await expect(page).toHaveURL('/service-login');
+    await expect(page.getByLabel('Email address')).toBeVisible();
     await page.goto(url);
     await expect(page).toHaveURL(/\/service-login\?/);
     await expect(empty).toHaveCount(0);
