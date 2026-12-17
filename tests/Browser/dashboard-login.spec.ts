@@ -442,6 +442,53 @@ test('an owner can change and resend a pending invitation without extending its 
     await expect(offer.getByRole('button')).toHaveCount(0);
 });
 
+test('cancelling a custom role or switching to a fixed template clears the reviewed grants', async ({
+    page,
+}) => {
+    await password(page, 'floor-owner@example.test');
+    await page.getByRole('link', { name: 'Casa Lirio' }).click();
+    await page.getByRole('link', { name: 'Roles', exact: true }).click();
+    const button = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+    const floor = page.getByRole('checkbox', { name: 'View floor' });
+    const form = page.locator('section').filter({ has: button('Cancel') });
+    for (const action of ['Cancel', 'Edit choices']) {
+        await button('New role').click();
+        await page.getByLabel('Custom Service role').check();
+        await expect(floor).not.toBeChecked();
+        await expect(page.getByLabel('Role name')).toHaveValue('');
+        await floor.check();
+        await page
+            .getByLabel('All branches. Includes current and future branches.')
+            .check();
+        await page.getByLabel('Role name').fill('Discarded reader');
+        await button('Review role').click();
+        await expect(
+            form.getByRole('heading', { name: 'Discarded reader' }),
+        ).toBeVisible();
+        await button(action).click();
+        if (action === 'Cancel') {
+            await page.reload();
+            await expect(
+                page.getByText('Discarded reader', { exact: false }),
+            ).toHaveCount(0);
+        }
+    }
+    await expect(floor).toBeChecked();
+    await page.getByLabel('Service access', { exact: true }).check();
+    await expect(button('Review role')).toBeDisabled();
+    await expect(page.getByLabel('Role name')).toHaveValue('');
+    await page.getByLabel('Selected branches').check();
+    await page.getByLabel('North').check();
+    await button('Review role').click();
+    await expect(
+        form.getByRole('heading', { name: 'Service access / North' }),
+    ).toBeVisible();
+    await expect(form.locator('dt')).toHaveText(['Access Service']);
+    await expect(form.locator('dd')).toHaveText(['North']);
+    await button('Cancel').click();
+});
+
 test('a custom floor role warns only about missing entry in the proposed assignments', async ({
     page,
 }) => {
@@ -473,6 +520,12 @@ test('a custom floor role warns only about missing entry in the proposed assignm
         .filter({ hasText: 'Floor reader' });
     const entry = page.getByRole('article').filter({ hasText: 'South entry' });
     const warning = page.getByText(/without Service entry at South\./);
+    await reader.getByText('Review assignment').click();
+    await expect(warning).toBeVisible();
+    await button('Cancel').click();
+    await expect(warning).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText('No assigned roles.')).toBeVisible();
     await reader.getByText('Review assignment').click();
     await expect(warning).toBeVisible();
     await reader.getByText('Assign role').click();
@@ -610,7 +663,9 @@ test('retrying a lost assignment response cannot undo a removal from a second ta
     await floor(other).getByRole('button', { name: 'Remove role' }).click();
     await expect(other.getByText('Role removed.')).toBeVisible();
     await assign.click();
-    await expect(page.getByRole('alert')).toContainText('Assignments changed');
+    await expect(page.getByRole('alert')).toContainText(
+        'Roles or branches changed',
+    );
     await other.reload();
     await expect(
         floor(other).getByRole('button', { name: 'Assign role' }),

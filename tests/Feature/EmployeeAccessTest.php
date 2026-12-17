@@ -89,6 +89,65 @@ it('checks proposed floor gaps against all remaining roles and protected grants 
     expect(fn () => $this->roles->assign($team, $this->owner, $this->employee, $reader))->toThrow(DomainException::class);
 });
 
+it('requires a fresh floor review when branches change before confirmation', function (bool $remove, string $change, array $expected) {
+    $team = $this->restaurant;
+    $definition = new RoleDefinition($team->id, 'Reader', Template::CustomService, [
+        'service:access' => ['scope' => 'named_branches', 'branches' => [$this->north->id]],
+        'floor:view' => ['scope' => 'all_branches', 'branches' => []],
+    ]);
+    $reader = $this->roles->create($team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $entry = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    if ($remove) {
+        $this->roles->assign($team, $this->owner, $this->employee, $reader);
+        $this->roles->assign($team, $this->owner, $this->employee, $entry);
+    }
+    if ($change === 'reopen') {
+        $this->south->forceFill(['closed_at' => now(), 'is_active' => false])->save();
+    }
+
+    $url = route('assignments.edit', [$team, $this->permissions->activeEmployment($team, $this->employee)->id]);
+    $role = $remove ? $entry : $reader;
+    $confirm = fn (string $revision) => $remove ? $this->delete("$url/$role->id", compact('revision')) : $this->put("$url/$role->id", compact('revision'));
+    $review = function (array $missing) use ($url, $role) {
+        $page = $this->get($url)->assertOk();
+        expect(collect($page->inertiaProps('roles'))->sole('id', $role->id)['floorWithoutEntry'])->toBe($missing);
+
+        return $page->inertiaProps('revision');
+    };
+    $this->dashboardAs($this->owner, $team);
+    $original = $review($change === 'reopen' ? [] : ['South']);
+    match ($change) {
+        'create' => $team->createPendingBranch('west', 'West'),
+        'rename' => $team->renameBranch($this->south, 'Harbor'),
+        'close' => $this->south->forceFill(['closed_at' => now(), 'is_active' => false])->save(),
+        'reopen' => $this->south->forceFill(['closed_at' => null])->save(),
+    };
+    $confirm($original)->assertRedirect($url)->assertSessionHasErrors('assignment');
+    expect($this->permissions->roles($team, $this->employee)->modelKeys())->toEqualCanonicalizing($remove ? [$reader->id, $entry->id] : []);
+    $confirm($review($expected))->assertRedirect($url)->assertSessionHasNoErrors();
+    expect($this->permissions->roles($team, $this->employee)->modelKeys())->toBe([$reader->id]);
+})->with([true, false])->with([
+    ['create', ['South', 'West']], ['rename', ['Harbor']], ['close', []], ['reopen', ['South']],
+]);
+
+it('keeps named floor access fixed when all-branch entry expands and another role covers only North', function () {
+    $team = $this->restaurant;
+    $definition = new RoleDefinition($team->id, 'Reader', Template::CustomService, [
+        'service:access' => ['scope' => 'all_branches', 'branches' => []],
+        'floor:view' => ['scope' => 'named_branches', 'branches' => [$this->south->id]],
+    ]);
+    $reader = $this->roles->create($team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
+    $this->roles->assign($team, $this->owner, $this->employee, $north);
+    $west = $team->createPendingBranch('west', 'West');
+    $url = route('assignments.edit', [$team, $this->permissions->activeEmployment($team, $this->employee)->id]);
+    $page = $this->dashboardAs($this->owner, $team)->get($url)->assertInertia(fn ($page) => $page->where('roles.0.floorWithoutEntry', []));
+    $this->put("$url/$reader->id", ['revision' => $page->inertiaProps('revision')])->assertSessionHasNoErrors();
+    expect($this->permissions->has($team, $this->employee, Permission::AccessService, $west))->toBeTrue()
+        ->and($this->permissions->has($team, $this->employee, Permission::ViewFloor, $west))->toBeFalse()
+        ->and($this->permissions->has($team, $this->employee, Permission::ViewFloor, $this->south))->toBeTrue();
+});
+
 it('keeps floor authority separate from entry, administration and delegation', function () {
     $team = $this->restaurant;
     $admin = employeeAt($team);

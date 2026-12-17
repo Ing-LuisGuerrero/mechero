@@ -32,13 +32,14 @@ class RoleAssignmentController extends Controller
         $assigned = $this->permissions->roles($current_team, $employee)->keyBy('id');
         $locations = $current_team->branches()->orderBy('id')->get();
         $branches = Branch::labels($locations);
+        $closed = $locations->whereNotNull('closed_at')->values()->modelKeys();
         $roles = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
             ->whereIn('id', [...$assigned->modelKeys(), ...$choices['assignable']])->orderBy('id')->get();
 
         return Inertia::render('assignments', [
-            'closedBranchIds' => $locations->whereNotNull('closed_at')->values()->modelKeys(),
+            'closedBranchIds' => $closed,
             'employee' => ['name' => $employee->name, 'membership_id' => $membership],
-            'revision' => $this->revision($employment, $assigned->modelKeys()),
+            'revision' => $this->revision($employment, $assigned->modelKeys(), $branches, $closed),
             'roles' => $roles->map(function (RoleSnapshot $role) use ($assigned, $choices, $branches, $locations, $current_team, $actor, $employee) {
                 $removable = in_array($role->id, $choices['removable'], true);
                 $missing = [];
@@ -67,8 +68,9 @@ class RoleAssignmentController extends Controller
         }
         $redirect = to_route('assignments.edit', [$current_team, $membership]);
         $assigned = $this->permissions->roles($current_team, $employment->user)->modelKeys();
-        if ($request->input('revision') !== $this->revision($employment, $assigned)) {
-            return $redirect->withErrors(['assignment' => 'Assignments changed. Review the current roles and try again.']);
+        $revision = $this->revision($employment, $assigned, $current_team->branchLabels(), $current_team->closedBranchIds());
+        if ($request->input('revision') !== $revision) {
+            return $redirect->withErrors(['assignment' => 'Roles or branches changed. Review the updated access before trying again.']);
         }
         $assign = $request->routeIs('assignments.assign');
         try {
@@ -85,11 +87,19 @@ class RoleAssignmentController extends Controller
         return $redirect;
     }
 
-    /** @param array<int, int|string> $ids */
-    private function revision(Membership $employment, array $ids): string
+    /**
+     * @param  array<int, int|string>  $ids
+     * @param  array<int, string>  $branches
+     * @param  array<int, int|string>  $closed
+     */
+    private function revision(Membership $employment, array $ids, array $branches, array $closed): string
     {
         sort($ids);
+        sort($closed);
 
-        return hash('sha256', json_encode([$employment->id, $employment->dashboard_entry_version, $employment->assignment_version, $ids], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([
+            $employment->id, $employment->dashboard_entry_version, $employment->assignment_version,
+            $ids, $branches, $closed,
+        ], JSON_THROW_ON_ERROR));
     }
 }
