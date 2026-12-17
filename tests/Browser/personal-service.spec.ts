@@ -69,16 +69,22 @@ test('the owner sees applied tables by zone in both layouts', async ({
         for (const name of ['Floor', 'List']) {
             await page.getByRole('button', { name, exact: true }).click();
             await expect(page.getByText('3 free / 3 total')).toBeVisible();
-            await expect(tables).toHaveText([
-                '2 4 seats Free',
-                '10 6 seats Free',
-                'Window Free',
+            await expect(tables.locator('strong')).toHaveText([
+                '2',
+                '10',
+                'Window',
             ]);
+            await expect(tables.nth(0)).toContainText('4 seats');
+            await expect(tables.nth(1)).toContainText('6 seats');
+            await expect(tables.nth(2)).not.toContainText('seats');
+            await expect(
+                page.getByText('Available', { exact: true }),
+            ).toHaveCount(3);
             await page.getByRole('button', { name: 'Patio' }).click();
             await expect(tables).toHaveCount(2);
             await expect(page.getByText('2 free / 2 total')).toBeVisible();
             await page.getByRole('button', { name: 'No zone' }).click();
-            await expect(tables).toHaveText(['Window Free']);
+            await expect(tables.locator('strong')).toHaveText(['Window']);
             await page.getByRole('button', { name: 'All zones' }).click();
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),

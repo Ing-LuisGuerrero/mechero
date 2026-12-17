@@ -240,6 +240,16 @@ test('a shared workspace discards the previous employee across late responses an
         await expect(page.getByText('Switch branch')).toHaveCount(0);
         await expect(lock).toBeInViewport();
         await expect(change).toBeInViewport();
+        const menu = page.getByRole('navigation', { name: 'Service' });
+        await expect(menu).toBeInViewport();
+        const top = (await menu.boundingBox())!.y;
+        expect(top > (await floor.boundingBox())!.y).toBe(width < 768);
+        await page.getByRole('button', { name: 'Patio' }).click();
+        await page.getByRole('button', { name: 'List' }).click();
+        await expect(page.getByRole('listitem')).toHaveCount(2);
+        await expect(page.getByText('2 free / 2 total')).toBeVisible();
+        await page.getByRole('button', { name: 'All zones' }).click();
+        await page.getByRole('button', { name: 'Floor' }).click();
     }
     await lock.click();
     await expect(page.getByText('Select your name')).toBeVisible();
