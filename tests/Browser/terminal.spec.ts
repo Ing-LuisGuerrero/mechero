@@ -545,7 +545,10 @@ async function checkOrders(terminal: Page, personal: Page) {
         personal.getByRole('button', { name: 'Quick add Water' }),
     ).toHaveCount(0);
     await click(personal, 'All');
+    const desktop = personal.viewportSize()!;
+    await personal.setViewportSize({ width: 375, height: 812 });
     await personal.getByRole('button', { name: /Food Burger/ }).click();
+    await click(personal, 'Add note');
     await click(personal, 'Increase quantity');
     await personal.getByLabel('Note (optional)').fill('No onion');
     const adding = Promise.withResolvers<void>();
@@ -553,7 +556,7 @@ async function checkOrders(terminal: Page, personal: Page) {
         '**/orders',
         async (route) => {
             await adding.promise;
-            await route.continue();
+            await route.fulfill({ status: 503 });
         },
         { times: 1 },
     );
@@ -567,7 +570,37 @@ async function checkOrders(terminal: Page, personal: Page) {
         await expect(
             personal.getByLabel(label, { exact: true }),
         ).toBeDisabled();
+    const dialog = personal.getByRole('dialog');
+    await expect(dialog.locator('button:enabled')).toHaveCount(0);
+    await personal.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
     adding.resolve();
+    await click(personal, 'Refresh bill');
+    await expect(personal.getByText('No items yet.')).toBeVisible();
+    await expect(
+        personal.getByRole('button', { name: 'Restore item' }),
+    ).toBeInViewport({ ratio: 1 });
+    await click(personal, 'Restore item');
+    await click(personal, 'No onion');
+    await expect(dialog.getByLabel('Note (optional)')).toHaveValue('No onion');
+    await expect(dialog.getByLabel('Quantity', { exact: true })).toHaveValue(
+        '2',
+    );
+    // This time the server commits the addition but the response is lost.
+    await personal.route(
+        '**/orders',
+        async (route) => {
+            await route.fetch();
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await click(personal, 'Add to unsent · 240.00');
+    await click(personal, 'Refresh bill');
+    await expect(personal.getByText('Unsent · 1')).toBeVisible();
+    await click(personal, 'Keep bill as is');
+    await personal.setViewportSize(desktop);
+    await click(personal, 'Continue order');
     await expect(personal.getByText('2 × Burger')).toBeVisible();
     await click(personal, 'Edit Burger');
     const edits: string[] = [];
@@ -747,7 +780,20 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(terminal.getByText('1 × Water')).toBeVisible();
     await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();
+    const sending = Promise.withResolvers<void>();
+    await personal.route(
+        '**/orders',
+        async (route) => {
+            await sending.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
     await click(personal, 'Send to preparation · 1450.00');
+    await expect(
+        personal.getByRole('button', { name: 'Back', exact: true }),
+    ).toBeDisabled();
+    sending.resolve();
     await expect(personal.getByText('Round 1 sent.')).toBeVisible();
     await click(terminal, 'Send to preparation · 1450.00');
     await expect(terminal.getByText('Round 1 was already sent.')).toBeVisible();

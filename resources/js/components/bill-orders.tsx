@@ -142,6 +142,7 @@ function Catalog({
                 <Button
                     variant="ghost"
                     className="h-11 rounded-full"
+                    disabled={disabled}
                     onClick={back}
                 >
                     <ArrowLeft />
@@ -261,11 +262,13 @@ function Catalog({
 
 function DrawerHandle({
     compact,
+    disabled,
     toggle,
     dismiss,
     blocked,
 }: {
     compact: boolean;
+    disabled: boolean;
     toggle: () => void;
     dismiss: () => void;
     blocked: string | undefined;
@@ -309,8 +312,9 @@ function DrawerHandle({
             className="relative flex h-12 w-full shrink-0 touch-none items-center justify-center select-none lg:hidden"
             aria-label={compact ? 'Expand product' : 'Collapse product'}
             aria-expanded={!compact}
+            disabled={disabled}
             onPointerDown={(e) => {
-                if (!e.isPrimary || e.button !== 0) return;
+                if (disabled || !e.isPrimary || e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 start.current = e.clientY;
             }}
@@ -432,12 +436,14 @@ function DishDetail({
                     (e.currentTarget as HTMLElement).focus();
                 }}
                 ref={sheet}
+                closeDisabled={adding}
                 data-compact={compact}
                 overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
                 className="dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:max-w-[min(95vw,780px)] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
             >
                 <DrawerHandle
                     compact={compact}
+                    disabled={adding}
                     toggle={() => setCompact(!compact)}
                     dismiss={dismiss}
                     blocked={blocked}
@@ -467,6 +473,7 @@ function DishDetail({
                     </div>
                     {compact && (
                         <button
+                            disabled={adding}
                             className="mx-5 flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold text-orange-700 lg:hidden dark:text-orange-300"
                             onClick={() => {
                                 setCompact(false);
@@ -493,6 +500,7 @@ function DishDetail({
                         <button
                             className="flex min-h-14 w-full items-center justify-between gap-3 px-4 text-left lg:hidden"
                             aria-expanded={noteOpen}
+                            disabled={adding}
                             aria-controls="dish-note"
                             onClick={() => setNoteOpen(!noteOpen)}
                         >
@@ -768,6 +776,13 @@ export default function BillOrders({
         savedNote?: string | null;
     }>();
     const [rejected, setRejected] = useState<Change>();
+    const [unconfirmed, setUnconfirmed] = useState<{
+        product: Product;
+        dish: Dish;
+    }>();
+    const published = orders?.menu.find(
+        (item) => item.id === unconfirmed?.product.id,
+    );
     const [menu, setMenu] = useState(false);
     const ticket = useRef<HTMLElement>(null);
     const items = useRef<HTMLDivElement>(null);
@@ -800,6 +815,7 @@ export default function BillOrders({
                 AbortSignal.timeout(10000),
             );
             setError(false);
+            if (!next.canOrder) setUnconfirmed(undefined);
             if (
                 operation.action === 'view' &&
                 conflict?.action === 'edit' &&
@@ -839,6 +855,8 @@ export default function BillOrders({
             }
             if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
         } catch {
+            if (operation.action === 'add' && detail?.product)
+                setUnconfirmed({ product: detail.product, dish: detail.dish });
             if (operation.action === 'edit') setRejected(operation);
             else if (operation.action !== 'view' || !rejected) dismiss();
             setError(true);
@@ -854,6 +872,9 @@ export default function BillOrders({
         load();
         showTicket();
     }, [bill]);
+    useEffect(() => {
+        if (unconfirmed && !error) showTicket();
+    }, [unconfirmed, error]);
     const notice = orders?.alreadySent
         ? `Round ${orders.alreadySent} was already sent.`
         : orders?.sent
@@ -963,6 +984,52 @@ export default function BillOrders({
                                     {!orders.rounds &&
                                         orders.warnings?.join(' ')}
                                 </p>
+                            )}
+                            {unconfirmed && (
+                                <fieldset
+                                    disabled={busy}
+                                    role="alert"
+                                    className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
+                                >
+                                    <strong>
+                                        Check the bill before adding again
+                                    </strong>
+                                    <p className="whitespace-pre-wrap">
+                                        Your draft: {unconfirmed.dish.quantity}{' '}
+                                        × {unconfirmed.product.name}
+                                        {unconfirmed.dish.note &&
+                                            ` · ${unconfirmed.dish.note}`}
+                                    </p>
+                                    <p>
+                                        {published
+                                            ? 'Restore the draft only if this item is missing below.'
+                                            : 'This product is no longer available.'}
+                                    </p>
+                                    <Button
+                                        variant="outline"
+                                        className="h-11 rounded-xl"
+                                        onClick={() =>
+                                            setUnconfirmed(undefined)
+                                        }
+                                    >
+                                        Keep bill as is
+                                    </Button>
+                                    {published && (
+                                        <Button
+                                            className={primary}
+                                            onClick={() => {
+                                                setDetail({
+                                                    product: published,
+                                                    dish: unconfirmed.dish,
+                                                });
+                                                setMenu(true);
+                                                setUnconfirmed(undefined);
+                                            }}
+                                        >
+                                            Restore item
+                                        </Button>
+                                    )}
+                                </fieldset>
                             )}
                             {conflict && saved ? (
                                 <fieldset
@@ -1075,6 +1142,7 @@ export default function BillOrders({
                             )}
                             {orders.canOrder &&
                                 !conflict &&
+                                !unconfirmed &&
                                 (menu ? (
                                     <Button
                                         className={primary}
