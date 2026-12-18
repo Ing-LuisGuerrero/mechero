@@ -90,7 +90,7 @@ final class TerminalSessions
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
-                        ...($seating ? $this->workspace->openBill($current, $actor, $branch, $seating)
+                        ...($seating ? $this->workspace->saveSeating($current, $actor, $branch, $seating)
                             : $this->workspace->sections($current, $actor, $branch)),
                     ]];
                 }

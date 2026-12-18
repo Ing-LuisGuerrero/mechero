@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { Seating } from '@/components/service-floor';
 import type { WorkspaceProps } from '@/components/service-workspace';
 import { terminalRequest } from '@/lib/browser-mode';
 import { randomUuid } from '@/lib/uuid';
@@ -14,14 +15,13 @@ type Screen = {
               screen: string;
               remaining: number;
               opened?: boolean;
+              updated?: boolean;
           })
         | null;
 };
 
-type Seating = {
+type TerminalSeating = Seating & {
     screen: string;
-    table: number;
-    guests: number;
     signal: AbortSignal;
 };
 
@@ -39,7 +39,7 @@ export function useTerminalScreen() {
     const deadline = useRef(0);
     const expiry = useRef<number>(undefined);
     const writing = useRef(false);
-    const opening = useRef<number>(undefined);
+    const seatingWrite = useRef<number>(undefined);
 
     const hide = useCallback(() => {
         generation.current++;
@@ -52,17 +52,20 @@ export function useTerminalScreen() {
     }, []);
 
     const check = useCallback(
-        async function check(activity?: string | Seating, message = '') {
+        async function check(
+            activity?: string | TerminalSeating,
+            message = '',
+        ) {
             if (document.hidden || writing.current) return;
-            // An opening already returns the whole screen. Only a reset can supersede it.
-            if (opening.current === generation.current) return;
+            // Seating writes return the whole screen. Only a reset can supersede them.
+            if (seatingWrite.current === generation.current) return;
             const current = ++generation.current;
             const started = Date.now();
             const seating = typeof activity === 'object';
             try {
                 let result: Response;
                 if (seating) {
-                    opening.current = current;
+                    seatingWrite.current = current;
                     const { signal, ...party } = activity;
                     result = await terminalRequest('bills', party, signal);
                 } else {
@@ -97,7 +100,7 @@ export function useTerminalScreen() {
                     }, delay);
                 }
                 setScreen(next);
-                return next.actor?.opened;
+                return next.actor?.updated ?? next.actor?.opened;
             } catch (error) {
                 if (seating) {
                     if (
@@ -113,7 +116,8 @@ export function useTerminalScreen() {
                 hide();
                 setError('Service is unavailable on this terminal.');
             } finally {
-                if (opening.current === current) opening.current = undefined;
+                if (seatingWrite.current === current)
+                    seatingWrite.current = undefined;
             }
         },
         [hide],
@@ -239,15 +243,9 @@ export function useTerminalScreen() {
         }
     }
 
-    async function openBill(
-        table: number,
-        guests: number,
-        signal: AbortSignal,
-    ) {
+    async function saveSeating(party: Seating, signal: AbortSignal) {
         if (!version || writing.current || document.hidden) throw new Error();
-        return (
-            (await check({ screen: version, table, guests, signal })) === true
-        );
+        return (await check({ screen: version, ...party, signal })) === true;
     }
 
     const employee = screen?.names.find(
@@ -261,6 +259,6 @@ export function useTerminalScreen() {
         error,
         retry,
         change,
-        openBill,
+        saveSeating,
     };
 }

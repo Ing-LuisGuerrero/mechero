@@ -9,11 +9,14 @@ final class SeatingInput
 {
     public static function from(Request $request): Seating
     {
+        $count = ['integer:strict', 'min:1', 'max:'.Seating::MAX_GUESTS];
         $data = $request->validate([
             'table' => ['required', 'integer:strict', 'min:1'],
-            'guests' => ['required', 'integer:strict', 'min:1', 'max:'.Seating::MAX_GUESTS],
+            'guests' => ['required', ...$count],
+            'visit' => ['required_with:previous', 'integer:strict', 'min:1'],
+            'previous' => ['required_with:visit', ...$count, 'different:guests'],
         ]);
 
-        return new Seating($data['table'], $data['guests']);
+        return new Seating($data['table'], $data['guests'], $data['visit'] ?? null, $data['previous'] ?? null);
     }
 }

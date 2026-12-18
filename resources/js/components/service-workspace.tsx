@@ -13,7 +13,7 @@ export type WorkspaceProps = {
     sections: ServiceSection[];
     tables?: FloorProps['tables'];
     canOpen?: boolean;
-    openBill: NonNullable<FloorProps['openBill']>;
+    saveSeating: FloorProps['saveSeating'];
 };
 
 export default function ServiceWorkspace({
@@ -23,7 +23,7 @@ export default function ServiceWorkspace({
     sections,
     tables,
     canOpen,
-    openBill,
+    saveSeating,
     children,
 }: WorkspaceProps & { children: ReactNode }) {
     const initials = useInitials();
@@ -32,7 +32,8 @@ export default function ServiceWorkspace({
         Mesas: tables && (
             <ServiceFloor
                 tables={tables}
-                openBill={canOpen ? openBill : undefined}
+                canOpen={canOpen}
+                saveSeating={saveSeating}
             />
         ),
     });

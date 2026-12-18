@@ -616,11 +616,44 @@ test('personal Service and a stale terminal see the same party without exposing 
         observer.getByRole('button', { name: 'List' }),
     ).toHaveAttribute('aria-pressed', 'true');
     await observer.close();
+    const edit = async (tab: Page, table: string, count: string) => {
+        await tab
+            .getByRole('button', { name: `View bill details · ${table}` })
+            .click();
+        await tab.getByRole('button', { name: 'Update guest count' }).click();
+        await tab.getByRole('spinbutton', { name: 'Guest count' }).fill(count);
+    };
+    await edit(personal, '2', '2');
+    await personal.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(personal.getByText(/2 guests/)).toBeVisible();
+    await page.reload();
+    await edit(page, '2', '4');
+    await expect(page.getByText(/exceeds the table/)).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/4 guests/)).toBeVisible();
+    await personal.reload();
+    await expect(personal.getByText(/4 guests/)).toBeVisible();
+    await personal.getByRole('button', { name: 'List' }).click();
+    await expect(personal.getByText(/4 guests/)).toBeVisible();
+    await edit(personal, '2', '9');
+    await personal.getByRole('button', { name: 'Cancel' }).click();
+    await personal.reload();
+    await personal
+        .getByRole('button', { name: 'View bill details · 2' })
+        .click();
+    await expect(personal.getByRole('dialog')).toContainText('4 guests');
+    await personal.getByRole('button', { name: 'Close' }).click();
+    await edit(page, 'Window', '8');
+    await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/8 guests/)).toBeVisible();
     await page.getByRole('button', { name: 'Switch employee' }).click();
     await unlock(page, 'Ana López', '385107');
-    await expect(page.getByText(/5 guests/)).toBeVisible();
+    await expect(page.getByText(/8 guests/)).toBeVisible();
     await expect(
-        page.getByRole('button', { name: /Open bill|View bill details/ }),
+        page.getByRole('button', {
+            name: /Open bill|View bill details|Update guest count/,
+        }),
     ).toHaveCount(0);
     // Commit the write but withhold its response. Recovery must only read.
     let submissions = 0;

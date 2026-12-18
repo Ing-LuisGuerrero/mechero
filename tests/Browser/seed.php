@@ -54,7 +54,7 @@ $centro->selectServiceModes(true, true);
 $zone = $centro->zones()->make();
 $zone->saveDraft($centro, 'Patio');
 $zone->confirmDraft($centro, false);
-foreach ([['10', 6], ['2', 4], ['Window', null]] as [$name, $capacity]) {
+foreach ([['10', 6], ['2', 3], ['Window', null]] as [$name, $capacity]) {
     $draft = $centro->tables()->make();
     $draft->saveDraft($centro, $name, $capacity);
     $table = $centro->applyInitialTable($draft->id);

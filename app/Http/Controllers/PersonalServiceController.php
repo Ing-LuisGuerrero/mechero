@@ -31,7 +31,7 @@ class PersonalServiceController extends Controller
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
                 fn (User $actor, Team $current, Branch $destination) => $seating
-                    ? $workspace->openBill($current, $actor, $destination, $seating)
+                    ? $workspace->saveSeating($current, $actor, $destination, $seating)
                     : $workspace->sections($current, $actor, $destination)));
         } catch (ServiceSignInRequired) {
             abort(403);

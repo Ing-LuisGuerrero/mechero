@@ -86,7 +86,7 @@ test('the owner sees applied tables by zone in both layouts', async ({
                 '10',
                 'Window',
             ]);
-            await expect(tables.nth(0)).toContainText('4 seats');
+            await expect(tables.nth(0)).toContainText('3 seats');
             await expect(tables.nth(1)).toContainText('6 seats');
             await expect(tables.nth(2)).not.toContainText('seats');
             await expect(

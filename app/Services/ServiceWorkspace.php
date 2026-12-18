@@ -19,16 +19,22 @@ final readonly class ServiceWorkspace
      * Both session types hold the restaurant and branch locks through seating and the resulting floor read.
      * The unique active visit index settles competing inserts without locking unrelated tables.
      *
-     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool, opened: bool}
+     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool, opened?: bool, updated?: bool}
      */
-    public function openBill(Team $restaurant, User $actor, Branch $branch, Seating $seating): array
+    public function saveSeating(Team $restaurant, User $actor, Branch $branch, Seating $seating): array
     {
+        $permission = $seating->visit === null ? AccessPermission::OpenBill : AccessPermission::UpdateGuestCount;
         if (! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
             || ! $this->canViewFloor($restaurant, $actor, $branch)
-            || ! $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch)) {
+            || ! $this->permissions->has($restaurant, $actor, $permission, $branch)) {
             throw new AuthorizationException;
         }
         $member = $restaurant->memberships()->where('user_id', $actor->id)->sole();
+        if ($seating->visit !== null) {
+            $updated = $this->updateGuestCount($branch, $member->id, $seating);
+
+            return ['updated' => $updated] + $this->sections($restaurant, $actor, $branch);
+        }
         $opened = $branch->tables()->whereKey($seating->table)->whereNotNull('applied_at')->where('is_active', true)->exists()
             && DB::table('bills')->insertOrIgnore([
                 'dining_table_id' => $seating->table, 'guest_count' => $seating->guests,
@@ -37,6 +43,26 @@ final readonly class ServiceWorkspace
             ]) === 1;
 
         return ['opened' => $opened] + $this->sections($restaurant, $actor, $branch);
+    }
+
+    private function updateGuestCount(Branch $branch, int $member, Seating $seating): bool
+    {
+        // Open bills are the visits that have not ended. Table deactivation does not end a visit.
+        $updated = DB::table('bills')->where('id', $seating->visit)->whereNull('visit_ended_at')
+            ->whereIn('dining_table_id', $branch->tables()->whereKey($seating->table)->select('id'))
+            ->where('waiter_id', $member)->where('guest_count', $seating->previous)
+            ->update(['guest_count' => $seating->guests]);
+        if ($updated === 0) {
+            return false;
+        }
+
+        DB::table('guest_count_changes')->insert([
+            'bill_id' => $seating->visit, 'changed_by' => $member,
+            'changed_at' => $this->clock->now()->format('Y-m-d H:i:s.u'),
+            'previous_count' => $seating->previous, 'new_count' => $seating->guests,
+        ]);
+
+        return true;
     }
 
     private function canViewFloor(Team $restaurant, User $actor, Branch $branch): bool
@@ -53,13 +79,14 @@ final readonly class ServiceWorkspace
 
         $canOpen = $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch);
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
+        $canUpdate = $this->permissions->has($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
         $result = ['sections' => ['Mesas'], 'canOpen' => $canOpen];
 
         $visits = DB::table('bills')->whereNull('visit_ended_at')
             ->whereIn('dining_table_id', $branch->tables()->select('id'))
             ->join('team_members', 'team_members.id', '=', 'bills.waiter_id')
             ->leftJoin('users', 'users.id', '=', 'team_members.user_id')
-            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'users.name as waiter'])->keyBy('dining_table_id');
+            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'team_members.user_id', 'users.name as waiter'])->keyBy('dining_table_id');
         $now = $this->clock->now();
         $zones = $branch->zones()->whereNotNull('applied_at')->get(['id', 'name'])->keyBy('id');
         $floor = $branch->tables()->whereNotNull('applied_at')
@@ -80,6 +107,9 @@ final readonly class ServiceWorkspace
                     'inactive' => ! $table->is_active, 'guests' => $visit->guest_count,
                     'elapsed' => (int) $opened->diffInSeconds($now),
                 ];
+                if ($canUpdate && $visit->user_id === $actor->id) {
+                    $row['visit']['editableId'] = $visit->id;
+                }
                 if ($details) {
                     $row['bill'] = ['id' => $visit->id, 'waiter' => $visit->waiter ?? 'Former employee', 'opened' => $opened->toISOString(), 'timeZone' => $branch->time_zone];
                 }

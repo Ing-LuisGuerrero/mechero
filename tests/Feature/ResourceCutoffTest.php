@@ -92,7 +92,7 @@ it('preserves a seated party but rejects stale seating after an effective deacti
     $cutoff = ($this->cutoff)();
     $workspace = app(ServiceWorkspace::class);
     $floor = fn () => $workspace->sections($this->restaurant, $this->owner, $this->branch->fresh());
-    $seat = fn () => DB::transaction(fn () => $workspace->openBill($this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, 6)));
+    $seat = fn () => DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, 6)));
     expect($floor()['tables'][0]['name'])->toBe('5');
     if ($seatFirst) {
         $before = $seat()['tables'][0];
@@ -104,7 +104,15 @@ it('preserves a seated party but rejects stale seating after an effective deacti
     if ($seatFirst) {
         expect($after['tables'][0]['bill'])->toBe($before['bill'])
             ->and($after['tables'][0]['visit'])->toMatchArray(['guests' => 6, 'inactive' => true]);
+        $correct = fn (int $previous, int $guests) => DB::transaction(fn () => $workspace->saveSeating(
+            $this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, $guests, $before['bill']['id'], $previous),
+        ));
+        expect($correct(6, 10)['updated'])->toBeTrue()
+            ->and($floor()['tables'][0]['visit'])->toMatchArray(['guests' => 10, 'inactive' => true])
+            ->and($floor()['tables'][0]['bill'])->toBe($before['bill']);
         DB::table('bills')->update(['visit_ended_at' => now()]);
+        expect($correct(10, 3)['updated'])->toBeFalse();
+        $this->assertDatabaseCount('guest_count_changes', 1);
     } else {
         $this->assertDatabaseEmpty('bills');
     }

@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
+import type { Seating } from '@/components/service-floor';
 import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
@@ -12,7 +13,10 @@ export default function ServiceBranch({
     session,
     revision,
     ...workspace
-}: Omit<WorkspaceProps, 'openBill'> & { session: string; revision: string }) {
+}: Omit<WorkspaceProps, 'saveSeating'> & {
+    session: string;
+    revision: string;
+}) {
     const { url } = usePage();
     const [floor, setFloor] =
         useState<Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'>>(
@@ -54,11 +58,7 @@ export default function ServiceBranch({
             window.clearInterval(timer);
         };
     }, [refreshFloor, workspace.tables]);
-    async function openBill(
-        table: number,
-        guests: number,
-        signal: AbortSignal,
-    ) {
+    async function saveSeating(party: Seating, signal: AbortSignal) {
         const current = ++generation.current;
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
         const response = await fetch(`${window.location.pathname}/bills`, {
@@ -71,17 +71,17 @@ export default function ServiceBranch({
                 'X-Service-Session': session,
                 'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
             },
-            body: JSON.stringify({ table, guests }),
+            body: JSON.stringify(party),
         });
         if (!response.ok) {
             if (response.status !== 422) window.location.reload();
             throw new Error();
         }
         const result = await response.json();
-        // Keep a newer snapshot, but don't wait for a stalled read to show the opening.
+        // Keep a newer snapshot, but don't wait for a stalled read to show the change.
         setFloor((latest) => (latest === floor ? result : latest));
         if (current !== generation.current) void refreshFloor();
-        return result.opened;
+        return result.updated ?? result.opened;
     }
     return (
         <>
@@ -92,7 +92,7 @@ export default function ServiceBranch({
                 branch={workspace.branch}
                 employee={workspace.employee}
                 {...floor}
-                openBill={openBill}
+                saveSeating={saveSeating}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">

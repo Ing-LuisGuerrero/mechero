@@ -16,7 +16,12 @@ export type FloorTable = {
     name: string;
     capacity: number | null;
     zone: string | null;
-    visit?: { inactive: boolean; guests: number; elapsed: number };
+    visit?: {
+        inactive: boolean;
+        guests: number;
+        elapsed: number;
+        editableId?: number;
+    };
     bill?: {
         id: number;
         waiter: string;
@@ -25,13 +30,17 @@ export type FloorTable = {
     };
 };
 
+export type Seating = {
+    table: number;
+    guests: number;
+    visit?: number;
+    previous?: number;
+};
+
 export type FloorProps = {
     tables: FloorTable[];
-    openBill?: (
-        table: number,
-        guests: number,
-        signal: AbortSignal,
-    ) => Promise<boolean>;
+    canOpen?: boolean;
+    saveSeating: (party: Seating, signal: AbortSignal) => Promise<boolean>;
 };
 
 function useLiveTables(snapshot: FloorTable[]) {
@@ -189,27 +198,43 @@ function fadeHiddenZones(row: HTMLDivElement) {
 
 export default function ServiceFloor({
     tables: snapshot,
-    openBill,
+    canOpen,
+    saveSeating,
 }: FloorProps) {
     const tables = useLiveTables(snapshot);
     const heading = useRef<HTMLHeadingElement>(null);
-    const [tableId, selectTable] = useState<number>();
+    const [selection, selectTable] = useState<FloorTable>();
+    const [editing, setEditing] = useState(false);
     const [guests, setGuests] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
-    const current = tables.find((table) => table.id === tableId);
+    const current = tables.find((table) => table.id === selection?.id);
+    const visit = selection?.visit;
+    const visitId = selection?.bill?.id ?? visit?.editableId;
+    const sameVisit =
+        current &&
+        (visit
+            ? visitId === (current.bill?.id ?? current.visit?.editableId)
+            : !current.visit && canOpen);
     function action(table: FloorTable) {
-        if (table.visit ? !table.bill : !openBill) return null;
+        if (table.visit ? !table.bill && !table.visit.editableId : !canOpen)
+            return null;
+        const label = table.bill
+            ? 'View bill details'
+            : table.visit
+              ? 'Update guest count'
+              : 'Open bill';
         return (
             <button
                 className="absolute inset-0 cursor-pointer rounded-2xl hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500"
-                aria-label={`${table.visit ? 'View bill details' : 'Open bill'} · ${table.name}`}
+                aria-label={`${label} · ${table.name}`}
                 onClick={() => {
-                    setGuests('');
+                    setEditing(!!table.visit && !table.bill);
+                    setGuests(table.visit ? String(table.visit.guests) : '');
                     setError('');
                     setNotice('');
-                    selectTable(table.id);
+                    selectTable(table);
                 }}
             />
         );
@@ -254,7 +279,7 @@ export default function ServiceFloor({
                     {notice}
                 </p>
             )}
-            {current && (current.visit ? current.bill : openBill) && (
+            {selection && (
                 <Dialog
                     open
                     onOpenChange={(open) => {
@@ -263,21 +288,34 @@ export default function ServiceFloor({
                 >
                     <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-auto rounded-2xl bg-white p-5 text-zinc-900 sm:max-w-sm dark:bg-zinc-900 dark:text-zinc-100">
                         <DialogTitle className="pr-6 wrap-anywhere">
-                            {current.visit
-                                ? `Bill #${current.bill?.id}`
-                                : 'Open bill'}{' '}
-                            · Table {current.name}
+                            {editing
+                                ? 'Update guest count'
+                                : visit
+                                  ? sameVisit && current.bill
+                                      ? `Bill #${visitId}`
+                                      : 'Bill details'
+                                  : 'Open bill'}{' '}
+                            · Table {selection.name}
                         </DialogTitle>
                         <DialogDescription className="wrap-anywhere">
-                            {current.zone ?? 'No zone'}{' '}
-                            {current.visit
+                            {selection.zone ?? 'No zone'}{' '}
+                            {visit
                                 ? '· Occupied'
-                                : current.capacity &&
-                                  `· ${seats(current.capacity)}`}
+                                : selection.capacity &&
+                                  `· ${seats(selection.capacity)}`}
                         </DialogDescription>
-                        {current.visit && current.bill ? (
+                        {current?.visit?.inactive && <InactiveNotice />}
+                        {!sameVisit ||
+                        (editing &&
+                            (!current.visit?.editableId ||
+                                current.visit.guests !== visit?.guests)) ||
+                        (visit && !editing && !current.bill) ? (
+                            <p role="alert">
+                                This table changed. Close and reopen it to see
+                                the latest details.
+                            </p>
+                        ) : current.visit && current.bill && !editing ? (
                             <>
-                                {current.visit.inactive && <InactiveNotice />}
                                 <Party visit={current.visit} />
                                 <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm [&_dd]:text-right [&_dd]:font-medium [&_dd]:wrap-anywhere">
                                     <dt>Status</dt>
@@ -296,25 +334,46 @@ export default function ServiceFloor({
                                         })}
                                     </dd>
                                 </dl>
+                                {current.visit.editableId && (
+                                    <Button
+                                        className="h-12 rounded-xl"
+                                        variant="outline"
+                                        onClick={() => {
+                                            selectTable(current);
+                                            setGuests(
+                                                String(current.visit!.guests),
+                                            );
+                                            setEditing(true);
+                                        }}
+                                    >
+                                        Update guest count
+                                    </Button>
+                                )}
                             </>
                         ) : (
                             <form
                                 className="grid gap-3"
                                 onSubmit={async (event) => {
                                     event.preventDefault();
-                                    if (!openBill || pending) return;
+                                    if (pending) return;
                                     setPending(true);
                                     setError('');
                                     const signal = AbortSignal.timeout(10000);
                                     try {
-                                        const opened = await openBill(
-                                            current.id,
-                                            Number(guests),
+                                        const saved = await saveSeating(
+                                            {
+                                                table: current.id,
+                                                guests: Number(guests),
+                                                visit: visitId,
+                                                previous: visit?.guests,
+                                            },
                                             signal,
                                         );
-                                        if (!opened)
+                                        if (!saved)
                                             setNotice(
-                                                `${current.name} is no longer available. Check the updated floor.`,
+                                                editing
+                                                    ? 'Guest count not saved. Check the updated floor.'
+                                                    : `${current.name} is no longer available. Check the updated floor.`,
                                             );
                                         selectTable(undefined);
                                     } catch {
@@ -352,8 +411,10 @@ export default function ServiceFloor({
                                             className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
                                         >
                                             This party exceeds the table’s
-                                            capacity. You can still open the
-                                            bill.
+                                            capacity.{' '}
+                                            {editing
+                                                ? 'You can still save.'
+                                                : 'You can still open the bill.'}
                                         </p>
                                     )}
                                 {error && (
@@ -364,12 +425,36 @@ export default function ServiceFloor({
                                         {error}
                                     </p>
                                 )}
-                                <Button
-                                    disabled={pending}
-                                    className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
-                                >
-                                    {pending ? 'Opening…' : 'Open bill'}
-                                </Button>
+                                <div className="flex gap-2 [&>button]:flex-1">
+                                    {editing && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="h-12 rounded-xl"
+                                            disabled={pending}
+                                            onClick={() =>
+                                                selectTable(undefined)
+                                            }
+                                        >
+                                            Cancel
+                                        </Button>
+                                    )}
+                                    <Button
+                                        disabled={
+                                            pending ||
+                                            Number(guests) === visit?.guests
+                                        }
+                                        className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
+                                    >
+                                        {editing
+                                            ? pending
+                                                ? 'Saving…'
+                                                : 'Save'
+                                            : pending
+                                              ? 'Opening…'
+                                              : 'Open bill'}
+                                    </Button>
+                                </div>
                             </form>
                         )}
                     </DialogContent>

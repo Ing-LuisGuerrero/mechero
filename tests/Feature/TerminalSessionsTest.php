@@ -53,6 +53,71 @@ beforeEach(function () {
     };
 });
 
+it('corrects only the assigned open visit with a current branch grant and employee session', function () {
+    $this->branch->forceFill(['table_service' => true])->save();
+    $table = $this->branch->tables()->create(['name' => '5']);
+    $table->forceFill(['applied_at' => now(), 'is_active' => true, 'capacity' => 3])->save();
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $grant = function (string $name, array $permissions, int $branch) {
+        $definition = new RoleDefinition($this->team->id, $name, RoleTemplate::CustomService,
+            array_fill_keys($permissions, ['scope' => 'named_branches', 'branches' => [$branch]]));
+        $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        $this->roles->assign($this->team, $this->owner, $this->user, $role);
+
+        return $role;
+    };
+    $grant('Seat', ['floor:view', 'bills:open'], $this->branch->id);
+    $grant('South floor', ['floor:view'], $south->id);
+    $south->forceFill(['table_service' => true])->save();
+    $grant('South corrections', ['bills:update-guests'], $south->id);
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->user->email, 'password');
+    $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
+    $url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
+    $session = $this->get($url)->assertOk()->inertiaProps('session');
+    $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
+    $this->postJson("$url/bills", ['table' => $table->id, 'guests' => 2])->assertJsonPath('opened', true)->assertJsonMissingPath('tables.0.visit.editableId');
+    $bill = (array) DB::table('bills')->sole();
+    $edit = ['table' => $table->id, 'visit' => $bill['id'], 'previous' => 2, 'guests' => 4];
+    $this->postJson("$url/bills", $edit)->assertForbidden();
+    $role = $grant('Corrections', ['bills:update-guests'], $this->branch->id);
+    $this->getJson("$url/bills")->assertJsonPath('tables.0.visit.editableId', $bill['id'])->assertJsonMissingPath('tables.0.bill');
+    $this->postJson("https://localhost/service/{$this->team->slug}/branches/{$south->id}/bills", $edit)->assertJsonPath('updated', false);
+    foreach (['previous' => null, 'visit' => null, 'guests' => 2] as $field => $invalid) {
+        $this->postJson("$url/bills", [$field => $invalid] + $edit)->assertUnprocessable();
+    }
+    $this->postJson("$url/bills", ['visit' => $bill['id'] + 1] + $edit)->assertJsonPath('updated', false);
+    $this->postJson("$url/bills", $edit, ['X-Service-Session' => 'old'])->assertConflict();
+    $this->time = $this->time->addSeconds(30);
+    $this->postJson("$url/bills", $edit)->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4);
+    $this->postJson("$url/bills", ['guests' => 8] + $edit)->assertJsonPath('updated', false);
+    expect((array) DB::table('bills')->sole())->toBe(array_replace($bill, ['guest_count' => 4]));
+    $this->assertDatabaseHas('guest_count_changes', ['bill_id' => $bill['id'], 'changed_by' => $this->member->id,
+        'previous_count' => 2, 'new_count' => 4, 'changed_at' => $this->time->format('Y-m-d H:i:s.u')]);
+
+    ($this->unlock)();
+    $screen = ($this->screen)()['actor']['screen'];
+    $browser = bin2hex(random_bytes(32));
+    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+    $this->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+    $terminal = 'https://localhost/terminal/bills';
+    $input = ['screen' => $screen, 'previous' => 4, 'guests' => 5] + $edit;
+    $this->roles->remove($this->team, $this->owner, $this->user, $role);
+    $this->postJson($terminal, $input)->assertForbidden();
+    $this->roles->assign($this->team, $this->owner, $this->user, $role);
+    $this->postJson($terminal, $input)->assertJsonPath('actor.updated', true)->assertJsonPath('actor.tables.0.visit.guests', 5);
+    $input = ['previous' => 5, 'guests' => 6] + $input;
+    $this->sessions->lock($this->team, 'first', $screen);
+    ($this->unlock)('first', 'Sonia', '731905');
+    $this->postJson($terminal, $input)->assertConflict();
+    $owner = ($this->screen)()['actor'];
+    $this->postJson($terminal, ['screen' => $owner['screen']] + $input)->assertJsonPath('actor.updated', false)->assertJsonMissingPath('actor.tables.0.visit.editableId');
+    DB::table('bills')->update(['waiter_id' => $this->team->memberships()->where('user_id', $this->owner->id)->sole()->id]);
+    $this->sessions->lock($this->team, 'first', $owner['screen']);
+    ($this->unlock)();
+    $this->postJson($terminal, ['screen' => ($this->screen)()['actor']['screen']] + $input)->assertJsonPath('actor.updated', false);
+    $this->assertDatabaseCount('guest_count_changes', 2)->assertDatabaseHas('bills', ['guest_count' => 5]);
+});
+
 it('checks opening and bill visibility separately at the current branch in both session modes', function () {
     $this->branch->forceFill(['table_service' => true])->save();
     $table = $this->branch->tables()->create(['name' => '5']);

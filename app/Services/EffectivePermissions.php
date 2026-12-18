@@ -159,6 +159,7 @@ class EffectivePermissions
                     $branch->resource_period_started_at,
                     $this->covered($restaurant, $user, AccessPermission::ViewBillDetails, $branch, $roles),
                     $this->covered($restaurant, $user, AccessPermission::OpenBill, $branch, $roles),
+                    $this->covered($restaurant, $user, AccessPermission::UpdateGuestCount, $branch, $roles),
                 ], JSON_THROW_ON_ERROR));
             }
             $available[] = $choice;
