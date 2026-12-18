@@ -9,7 +9,7 @@
 
 @media (width < 64rem) {
     .dish-sheet[data-state='open'] {
-        --compact: 332px;
+        --compact: calc(332px + var(--feedback, 0px));
         --expanded: 95dvh;
         top: auto;
         bottom: 0;
@@ -21,8 +21,12 @@
         max-height: var(--expanded);
 
         @media (width >= 40rem) {
-            --compact: 280px;
+            --compact: calc(280px + var(--feedback, 0px));
             --expanded: 80dvh;
+        }
+
+        &:has(#quantity-error) {
+            --feedback: 2rem;
         }
 
         &[data-compact='true'] {

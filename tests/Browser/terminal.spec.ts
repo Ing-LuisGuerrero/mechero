@@ -582,7 +582,7 @@ async function checkOrders(terminal: Page, personal: Page) {
             .getByRole('main')
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
-    for (const tab of [personal, terminal]) await click(tab, 'Edit Burger');
+    await click(terminal, 'Edit Burger');
     const drawer = terminal.getByRole('dialog');
     await expect(drawer).toHaveCSS('width', '320px');
     await drawer.getByRole('button', { name: 'No onion' }).click();
@@ -607,16 +607,55 @@ async function checkOrders(terminal: Page, personal: Page) {
     await pull(-100);
     await expect(drawer.getByLabel('Note (optional)')).toBeVisible();
     await expect(drawer.getByLabel('Note (optional)')).toHaveValue('No onion');
+    const quantity = drawer.getByLabel('Quantity', { exact: true });
+    await quantity.fill('');
+    await drawer.getByLabel('Note (optional)').fill('No onion or cheese');
+    await terminal.keyboard.press('Escape');
+    await expect(drawer.getByRole('alert')).toContainText('Enter a quantity');
+    await drawer.getByRole('button', { name: 'Close' }).click();
     await click(terminal, 'Collapse product');
-    await expect(drawer).toHaveCSS('height', '332px');
+    await expect(
+        drawer.getByRole('button', { name: 'No onion or cheese' }),
+    ).toBeInViewport({ ratio: 1 });
     await pull(120);
+    await drawer.getByRole('button', { name: 'No onion or cheese' }).click();
+    await expect(drawer.getByLabel('Note (optional)')).toHaveValue(
+        'No onion or cheese',
+    );
+    await quantity.fill('2');
+    await click(terminal, 'Done · 240.00');
     await expect(drawer).toBeHidden();
     await click(terminal, 'Edit Burger');
+    await pull(120);
+    await expect(drawer).toBeHidden();
+    await click(personal, 'Refresh bill');
+    await expect(personal.getByText('No onion or cheese')).toBeVisible();
+    for (const tab of [personal, terminal]) await click(tab, 'Edit Burger');
+    await drawer.getByRole('button', { name: 'No onion or cheese' }).click();
     await personal.getByLabel('Quantity', { exact: true }).fill('3');
     await click(personal, 'Done · 360.00');
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await terminal.route(
+        '**/terminal/orders',
+        async (route) => {
+            const response = await route.fetch();
+            held.resolve();
+            await release.promise;
+            await route.fulfill({ response });
+        },
+        { times: 1 },
+    );
     await terminal.getByLabel('Quantity', { exact: true }).fill('4');
-    await expect(terminal.getByText('Saved: 3 · No onion')).toBeVisible();
-    await expect(terminal.getByText('Proposed: 4 · No onion')).toBeVisible();
+    await held.promise;
+    await drawer.getByLabel('Note (optional)').fill('No onion or salt');
+    release.resolve();
+    await expect(
+        terminal.getByText('Saved: 3 · No onion or cheese'),
+    ).toBeVisible();
+    await expect(
+        terminal.getByText('Proposed: 4 · No onion or salt'),
+    ).toBeVisible();
     await click(terminal, 'Use proposed change');
     await expect(terminal.getByText('4 × Burger')).toBeVisible();
     await click(terminal, 'Quick add Water');
@@ -629,6 +668,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(terminal.getByText('Round 1 was already sent.')).toBeVisible();
     await personal.reload();
     await open(personal);
+    await expect(personal.getByText('No onion or salt')).toBeVisible();
     await expect(personal.getByText('MXN 490.00')).toBeVisible();
     await expect(personal.getByText('Pending', { exact: true })).toBeVisible();
     await expect(personal.getByText('Ready', { exact: true })).toBeVisible();

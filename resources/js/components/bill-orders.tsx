@@ -268,7 +268,7 @@ function DrawerHandle({
     compact: boolean;
     toggle: () => void;
     dismiss: () => void;
-    blocked: boolean;
+    blocked: string | undefined;
 }) {
     const start = useRef<number | null>(null);
     const [cue, setCue] = useState('');
@@ -300,7 +300,7 @@ function DrawerHandle({
         const action = !compact ? 'collapse' : delta < 0 ? 'expand' : 'close';
         setCue(
             blocked && action === 'close'
-                ? 'Saving…'
+                ? blocked
                 : `${close || snap ? 'Release' : 'Pull'} to ${action}`,
         );
     }
@@ -340,6 +340,8 @@ function DrawerHandle({
 
 function DishDetail({
     table,
+    dish,
+    setDish,
     product,
     line,
     currency,
@@ -348,6 +350,8 @@ function DishDetail({
     apply,
 }: {
     table: string;
+    dish: Dish;
+    setDish: (dish: Dish) => void;
     product?: Product;
     line?: Line;
     currency: string | null;
@@ -355,10 +359,6 @@ function DishDetail({
     close: () => void;
     apply: (operation: Operation) => void;
 }) {
-    const [dish, setDish] = useState<Dish>({
-        quantity: line?.quantity ?? 1,
-        note: line?.note ?? null,
-    });
     const price = line?.unit_price ?? product!.price;
     const changed =
         line &&
@@ -378,7 +378,13 @@ function DishDetail({
         const timer = window.setTimeout(save, 500);
         return () => window.clearTimeout(timer);
     }, [changed, dish, busy]);
-    const blocked = busy || !!(changed && dish.quantity);
+    const saving = busy || changed;
+    const blocked =
+        !dish.quantity && (line || dish.note?.trim())
+            ? 'Enter a quantity'
+            : saving
+              ? 'Saving…'
+              : undefined;
     const [compact, setCompact] = useState(true);
     const [noteOpen, setNoteOpen] = useState(false);
     const sheet = useRef<HTMLDivElement>(null);
@@ -514,6 +520,15 @@ function DishDetail({
                     </div>
                 </div>
                 <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
+                    {!dish.quantity && (
+                        <p
+                            id="quantity-error"
+                            role="alert"
+                            className="w-full text-sm font-medium text-destructive"
+                        >
+                            Enter a quantity from 1 to 9999.
+                        </p>
+                    )}
                     <div className="flex items-center justify-between rounded-full max-lg:bg-zinc-100 max-sm:w-full lg:border max-lg:dark:bg-zinc-800">
                         <Button
                             variant="ghost"
@@ -531,6 +546,10 @@ function DishDetail({
                         </Button>
                         <Input
                             aria-label="Quantity"
+                            aria-invalid={!dish.quantity}
+                            aria-describedby={
+                                !dish.quantity ? 'quantity-error' : undefined
+                            }
                             className="h-11 w-16 border-0 bg-transparent text-center font-semibold shadow-none"
                             inputMode="numeric"
                             value={dish.quantity || ''}
@@ -562,7 +581,7 @@ function DishDetail({
                             primary,
                             'grow basis-52 max-lg:rounded-full lg:max-w-80',
                         )}
-                        disabled={blocked || !dish.quantity}
+                        disabled={saving || !dish.quantity}
                         onClick={() =>
                             line
                                 ? dismiss()
@@ -574,14 +593,12 @@ function DishDetail({
                         }
                     >
                         {line
-                            ? blocked
+                            ? saving && dish.quantity
                                 ? 'Saving…'
                                 : 'Done'
-                            : 'Add to unsent'}{' '}
-                        ·{' '}
-                        {subtotal([
-                            { unit_price: price, quantity: dish.quantity },
-                        ])}
+                            : 'Add to unsent'}
+                        {dish.quantity > 0 &&
+                            ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
                     </Button>
                 </footer>
             </DialogContent>
@@ -710,22 +727,33 @@ export default function BillOrders({
     const [orders, setOrders] = useState<Orders>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
-    const [product, setProduct] = useState<Product>();
-    const [editing, setEditing] = useState<number>();
-    const [conflict, setConflict] = useState<Change>();
+    const [detail, setDetail] = useState<{
+        product?: Product;
+        line?: number;
+        dish: Dish;
+    }>();
+    const [rejected, setRejected] = useState<Change>();
     const [menu, setMenu] = useState(false);
     const ticket = useRef<HTMLElement>(null);
     const items = useRef<HTMLDivElement>(null);
     const running = useRef(false);
+    // An autosave can return after the waiter has continued typing.
+    const conflict =
+        rejected?.action === 'edit' && detail
+            ? { ...rejected, ...detail.dish }
+            : rejected;
     const saved = orders?.draft.find((line) => line.id === conflict?.line);
-    const line = orders?.draft.find((item) => item.id === editing);
+    const line = orders?.draft.find((item) => item.id === detail?.line);
+    function edit({ id, quantity, note }: Line) {
+        setDetail({ line: id, dish: { quantity, note } });
+    }
     function showTicket() {
         ticket.current?.scrollIntoView({ block: 'nearest' });
         items.current?.scrollTo({ top: 0 });
     }
     function dismiss() {
-        setProduct(undefined);
-        setEditing(undefined);
+        setDetail(undefined);
+        setRejected(undefined);
     }
     async function apply(operation: Operation) {
         if (running.current) return;
@@ -740,16 +768,13 @@ export default function BillOrders({
             setOrders(next);
             if (next.issue || next.sent || next.alreadySent)
                 requestAnimationFrame(showTicket);
-            setConflict(
-                next.issue === 'conflict' && 'line' in operation
-                    ? operation
-                    : undefined,
-            );
-            if (operation.action !== 'edit' || next.issue) dismiss();
+            if (next.issue === 'conflict' && 'line' in operation)
+                setRejected(operation);
+            else if (operation.action !== 'edit' || next.issue || rejected)
+                dismiss();
             if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
         } catch {
             dismiss();
-            setConflict(undefined);
             setError(true);
             setMenu(false);
             requestAnimationFrame(showTicket);
@@ -784,7 +809,12 @@ export default function BillOrders({
                         window.scrollTo({ top: 0 });
                     }}
                     ticket={showTicket}
-                    pick={setProduct}
+                    pick={(product) =>
+                        setDetail({
+                            product,
+                            dish: { quantity: 1, note: null },
+                        })
+                    }
                     quick={(p) =>
                         void apply({
                             action: 'add',
@@ -890,7 +920,7 @@ export default function BillOrders({
                                     <Button
                                         variant="outline"
                                         className="h-11 rounded-xl"
-                                        onClick={() => setConflict(undefined)}
+                                        onClick={dismiss}
                                     >
                                         Keep saved
                                     </Button>
@@ -929,10 +959,7 @@ export default function BillOrders({
                                                     canOrder={orders.canOrder}
                                                     edit={
                                                         menu
-                                                            ? () =>
-                                                                  setEditing(
-                                                                      item.id,
-                                                                  )
+                                                            ? () => edit(item)
                                                             : undefined
                                                     }
                                                     apply={apply}
@@ -1020,11 +1047,13 @@ export default function BillOrders({
                     </>
                 )}
             </aside>
-            {orders && (product || line) && (
+            {orders && detail && (!conflict || !detail.dish.quantity) && (
                 <DishDetail
                     table={table}
+                    dish={detail.dish}
+                    setDish={(dish) => setDetail({ ...detail, dish })}
                     product={
-                        product ??
+                        detail.product ??
                         orders.menu.find((p) => p.id === line?.product_id)
                     }
                     line={line}
