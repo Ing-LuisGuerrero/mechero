@@ -536,44 +536,72 @@ async function checkOrders(terminal: Page, personal: Page) {
         tab.getByRole('button', { name, exact: true }).click();
     const open = (tab: Page) => click(tab, 'View bill details · 2');
     await open(personal);
-    await click(personal, 'Add item');
-    await personal.getByRole('button', { name: /Burger/ }).click();
+    await click(personal, 'Add items');
+    await expect(
+        personal.getByRole('heading', { name: 'Tables' }),
+    ).toBeHidden();
+    await click(personal, 'Food');
+    await expect(
+        personal.getByRole('button', { name: 'Quick add Water' }),
+    ).toHaveCount(0);
+    await click(personal, 'All');
+    await personal.getByRole('button', { name: /Food Burger/ }).click();
     await click(personal, 'Increase quantity');
     await personal.getByLabel('Note (optional)').fill('No onion');
-    await click(personal, 'Add to unsent');
+    await click(personal, 'Add to unsent · 240.00');
     await expect(personal.getByText('2 × Burger')).toBeVisible();
+    await click(personal, 'Back');
+    await click(personal, 'Continue order');
     await click(terminal, 'Lock');
     await unlock(terminal, 'Inés Luna', '731905');
     await open(terminal);
     await expect(terminal.getByText('No onion')).toBeVisible();
+    await click(terminal, 'Continue order');
+    for (const [tab, columns] of [
+        [personal, 3],
+        [terminal, 2],
+    ] as const) {
+        const cards = tab
+            .getByRole('region', { name: 'Menu' })
+            .getByRole('article');
+        await expect(cards).toHaveCount(6);
+        expect(
+            await cards.evaluateAll(
+                (nodes) =>
+                    new Set(nodes.map((el) => el.getBoundingClientRect().left))
+                        .size,
+            ),
+        ).toBe(columns);
+    }
+    await click(terminal, 'Ticket 1');
+    await expect(
+        terminal.getByRole('button', { name: 'Edit Burger' }),
+    ).toBeInViewport();
     expect(
         await terminal
-            .getByRole('dialog')
+            .getByRole('main')
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
-    for (const tab of [personal, terminal]) await click(tab, 'Edit item');
+    for (const tab of [personal, terminal]) await click(tab, 'Edit Burger');
+    await expect(terminal.getByRole('dialog')).toHaveCSS('width', '320px');
     await personal.getByLabel('Quantity', { exact: true }).fill('3');
-    await click(personal, 'Done');
+    await click(personal, 'Done · 360.00');
     await terminal.getByLabel('Quantity', { exact: true }).fill('4');
     await expect(terminal.getByText('Saved: 3 · No onion')).toBeVisible();
     await expect(terminal.getByText('Proposed: 4 · No onion')).toBeVisible();
     await click(terminal, 'Use proposed change');
     await expect(terminal.getByText('4 × Burger')).toBeVisible();
-    await click(terminal, 'Add item');
-    await terminal.getByRole('button', { name: /Water/ }).click();
-    await click(terminal, 'Add to unsent');
+    await click(terminal, 'Quick add Water');
     await expect(terminal.getByText('1 × Water')).toBeVisible();
-    await click(personal, 'Send to preparation');
+    await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();
-    await click(personal, 'Send to preparation');
+    await click(personal, 'Send to preparation · 490.00');
     await expect(personal.getByText('Round 1 sent.')).toBeVisible();
-    await click(terminal, 'Send to preparation');
+    await click(terminal, 'Send to preparation · 490.00');
     await expect(terminal.getByText('Round 1 was already sent.')).toBeVisible();
     await personal.reload();
     await open(personal);
-    await expect(
-        personal.getByText('Confirmed total · MXN 490.00'),
-    ).toBeVisible();
+    await expect(personal.getByText('MXN 490.00')).toBeVisible();
     await expect(personal.getByText('Pending', { exact: true })).toBeVisible();
     await expect(personal.getByText('Ready', { exact: true })).toBeVisible();
     await click(terminal, 'Close');
@@ -626,7 +654,9 @@ test('personal Service and a stale terminal see the same party without exposing 
     await page.getByRole('button', { name: 'List' }).click();
     await expect(page.getByText(/7 guests/)).toBeVisible();
     await page.getByRole('button', { name: 'View bill details · 2' }).click();
-    await expect(page.getByRole('dialog')).toContainText('Inés Luna');
+    await expect(
+        page.getByRole('complementary', { name: 'Ticket' }),
+    ).toContainText('Inés Luna');
     await page.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open bill · Window' }).click();
     await page.getByLabel('Guest count').fill('5');

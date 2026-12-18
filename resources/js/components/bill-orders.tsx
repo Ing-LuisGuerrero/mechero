@@ -1,8 +1,30 @@
-import { Minus, Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+    ArrowDown,
+    ArrowLeft,
+    Minus,
+    Plus,
+    RefreshCw,
+    Search,
+    Trash2,
+    X,
+} from 'lucide-react';
+import {
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
 
 type Product = {
     id: number;
@@ -14,6 +36,7 @@ type Product = {
 type Dish = { quantity: number; note: string | null };
 type Line = Dish & {
     id: number;
+    product_id: number;
     version: number;
     name: string;
     unit_price: string;
@@ -50,24 +73,383 @@ export type OrderRequest = (
     signal: AbortSignal,
 ) => Promise<Orders>;
 
-function Item({ line }: { line: Line }) {
+const primary =
+    'min-h-12 h-auto rounded-2xl bg-orange-700 font-semibold text-white hover:bg-orange-800 whitespace-normal';
+const icon = 'size-11 rounded-full';
+
+// All prices on the ticket use the currency's published decimal scale.
+function subtotal(items: { unit_price: string; quantity: number }[]) {
+    const scale = Math.max(
+        ...items.map((item) => item.unit_price.split('.')[1]?.length ?? 0),
+    );
+    const units = items.reduce((sum, line) => {
+        const [whole, fraction = ''] = line.unit_price.split('.');
+        return (
+            sum +
+            BigInt(whole + fraction.padEnd(scale, '0')) * BigInt(line.quantity)
+        );
+    }, 0n);
+    const digits = units.toString().padStart(scale + 1, '0');
+    return scale
+        ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}`
+        : digits;
+}
+
+function Catalog({
+    orders,
+    back,
+    ticket,
+    pick,
+    quick,
+    disabled,
+}: {
+    orders: Orders;
+    back: () => void;
+    ticket: () => void;
+    pick: (product: Product) => void;
+    quick: (product: Product) => void;
+    disabled: boolean;
+}) {
+    const [category, setCategory] = useState<string>();
+    const [search, setSearch] = useState('');
+    const categories = [...new Set(orders.menu.map((p) => p.category))].sort();
+    const active =
+        category && categories.includes(category) ? category : undefined;
+    const products = orders.menu.filter(
+        (p) =>
+            (!active || active === p.category) &&
+            `${p.name} ${p.category}`
+                .toLowerCase()
+                .includes(search.trim().toLowerCase()),
+    );
+    const quantities = new Map<number, number>();
+    for (const line of orders.draft)
+        quantities.set(
+            line.product_id,
+            (quantities.get(line.product_id) ?? 0) + line.quantity,
+        );
     return (
-        <div className="grid gap-1">
-            <div className="flex flex-wrap justify-between gap-x-3 font-medium">
-                <span>
-                    {line.quantity} × {line.name}
-                </span>
+        <section
+            data-catalog
+            aria-label="Menu"
+            className="min-w-0 flex-1 space-y-4 p-3 sm:p-6"
+        >
+            <div className="flex flex-wrap items-center gap-2">
+                <Button
+                    variant="ghost"
+                    className="h-11 rounded-full"
+                    onClick={back}
+                >
+                    <ArrowLeft />
+                    Back
+                </Button>
+                <h2 className="grow text-2xl font-bold tracking-tight sm:text-3xl">
+                    Menu
+                </h2>
+                <Button
+                    variant="outline"
+                    className="h-11 rounded-full lg:hidden"
+                    onClick={ticket}
+                >
+                    Ticket {orders.draft.length || ''}
+                    <ArrowDown />
+                </Button>
+                <div className="relative w-full sm:w-60">
+                    <Search className="absolute top-3 left-3 size-5 text-zinc-500" />
+                    <Input
+                        type="search"
+                        className="h-11 rounded-full bg-white pl-10 dark:bg-zinc-900"
+                        aria-label="Search menu"
+                        placeholder="Search menu"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                    />
+                </div>
+            </div>
+            <div
+                className="flex [scrollbar-width:thin] gap-2 overflow-x-auto"
+                role="group"
+                aria-label="Categories"
+            >
+                {[undefined, ...categories].map((c) => (
+                    <Button
+                        key={JSON.stringify(c) ?? 'all'}
+                        variant="ghost"
+                        className="h-11 max-w-full shrink-0 rounded-full border bg-white font-semibold aria-pressed:bg-zinc-800 aria-pressed:text-white dark:bg-zinc-900 dark:aria-pressed:bg-white dark:aria-pressed:text-zinc-900"
+                        aria-pressed={active === c}
+                        onClick={() => setCategory(c)}
+                    >
+                        <span className="truncate">{c ?? 'All'}</span>
+                    </Button>
+                ))}
+            </div>
+            <fieldset
+                disabled={disabled}
+                className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4"
+            >
+                {!products.length && (
+                    <p className="col-span-full text-muted-foreground">
+                        {orders.menu.length
+                            ? 'No matching products.'
+                            : 'No published products.'}
+                    </p>
+                )}
+                {products.map((p) => {
+                    const count = quantities.get(p.id);
+                    return (
+                        <article
+                            key={p.id}
+                            className={cn(
+                                'relative rounded-[20px] border border-zinc-200 bg-white shadow-xs hover:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900',
+                                count &&
+                                    'border-orange-600 ring-1 ring-orange-600',
+                            )}
+                        >
+                            <button
+                                className="flex min-h-36 w-full flex-col items-start gap-3 rounded-[20px] p-3 text-left wrap-anywhere sm:min-h-44 sm:p-5"
+                                onClick={() => pick(p)}
+                            >
+                                <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
+                                    <span
+                                        className={cn(
+                                            'rounded-full px-2.5 py-1',
+                                            [
+                                                'bg-sky-50 text-sky-900',
+                                                'bg-emerald-50 text-emerald-900',
+                                                'bg-violet-50 text-violet-900',
+                                                'bg-amber-50 text-amber-900',
+                                            ][
+                                                categories.indexOf(p.category) %
+                                                    4
+                                            ],
+                                        )}
+                                    >
+                                        {p.category}
+                                    </span>
+                                    {count && (
+                                        <span className="rounded-full bg-orange-700 px-2 py-0.5 text-white">
+                                            {count}
+                                        </span>
+                                    )}
+                                </span>
+                                <strong className="grow text-base leading-tight tracking-tight sm:text-xl">
+                                    {p.name}
+                                </strong>
+                                <span className="flex min-h-10 items-center pr-9 text-sm font-medium tabular-nums sm:text-base">
+                                    {p.price}
+                                </span>
+                            </button>
+                            <Button
+                                variant="ghost"
+                                className="absolute right-2 bottom-2 size-11 rounded-full bg-orange-50 text-orange-800 hover:bg-orange-700 hover:text-white sm:right-4 sm:bottom-4"
+                                aria-label={`Quick add ${p.name}`}
+                                onClick={() => quick(p)}
+                            >
+                                <Plus className="size-5" />
+                            </Button>
+                        </article>
+                    );
+                })}
+            </fieldset>
+        </section>
+    );
+}
+
+function DishDetail({
+    table,
+    product,
+    line,
+    currency,
+    busy,
+    close,
+    apply,
+}: {
+    table: string;
+    product?: Product;
+    line?: Line;
+    currency: string | null;
+    busy: boolean;
+    close: () => void;
+    apply: (operation: Operation) => void;
+}) {
+    const [dish, setDish] = useState<Dish>({
+        quantity: line?.quantity ?? 1,
+        note: line?.note ?? null,
+    });
+    const price = line?.unit_price ?? product!.price;
+    const changed =
+        line &&
+        (dish.quantity !== line.quantity ||
+            (dish.note?.trim() || null) !== line.note);
+    const save = useEffectEvent(() => {
+        if (line)
+            apply({
+                action: 'edit',
+                line: line.id,
+                version: line.version,
+                ...dish,
+            });
+    });
+    useEffect(() => {
+        if (!changed || !dish.quantity || busy) return;
+        const timer = window.setTimeout(save, 500);
+        return () => window.clearTimeout(timer);
+    }, [changed, dish, busy]);
+    const blocked = busy || !!(changed && dish.quantity);
+    return (
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !blocked) close();
+            }}
+        >
+            <DialogContent
+                onOpenAutoFocus={(e) => {
+                    e.preventDefault();
+                    (e.currentTarget as HTMLElement).focus();
+                }}
+                overlayClassName="bg-black/45"
+                className="flex h-dvh max-h-dvh max-w-full flex-col gap-0 overflow-hidden rounded-none border-none bg-white p-0 wrap-anywhere sm:h-auto sm:max-h-[92dvh] sm:max-w-[min(95vw,780px)] sm:rounded-3xl dark:bg-zinc-900 [&>button]:top-2 [&>button]:right-2 [&>button]:grid [&>button]:size-11 [&>button]:place-items-center"
+            >
+                <div className="grid min-h-0 grow content-start overflow-y-auto sm:grid-cols-[40%_1fr]">
+                    <div className="space-y-3 bg-orange-50 p-6 pr-14 sm:min-h-64 sm:p-8 dark:bg-orange-950/40">
+                        <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
+                            {product?.category ?? 'Unsent'}
+                        </p>
+                        <DialogTitle className="text-3xl font-bold tracking-tight">
+                            {line?.name ?? product?.name}
+                        </DialogTitle>
+                        {product?.description && (
+                            <p className="text-sm">{product.description}</p>
+                        )}
+                        <p className="font-semibold tabular-nums">
+                            {currency} {price} each
+                        </p>
+                    </div>
+                    <div className="space-y-4 p-6 sm:p-8">
+                        <DialogDescription className="pr-8">
+                            {line ? 'Edit item' : 'Add item'} · Table {table}
+                        </DialogDescription>
+                        <Label
+                            htmlFor="dish-note"
+                            className="text-base font-semibold"
+                        >
+                            Note (optional)
+                        </Label>
+                        <textarea
+                            id="dish-note"
+                            placeholder="e.g. No onion"
+                            rows={4}
+                            className="w-full rounded-2xl border bg-transparent p-3 focus-visible:outline-orange-600"
+                            maxLength={1000}
+                            value={dish.note ?? ''}
+                            onChange={(e) =>
+                                setDish({ ...dish, note: e.target.value })
+                            }
+                        />
+                    </div>
+                </div>
+                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 sm:p-6">
+                    <div className="flex items-center rounded-full border">
+                        <Button
+                            variant="ghost"
+                            className={icon}
+                            aria-label="Decrease quantity"
+                            disabled={dish.quantity <= 1}
+                            onClick={() =>
+                                setDish({
+                                    ...dish,
+                                    quantity: dish.quantity - 1,
+                                })
+                            }
+                        >
+                            <Minus />
+                        </Button>
+                        <Input
+                            aria-label="Quantity"
+                            className="h-11 w-16 border-0 bg-transparent text-center font-semibold shadow-none"
+                            inputMode="numeric"
+                            value={dish.quantity || ''}
+                            onChange={(e) => {
+                                if (/^\d{0,4}$/.test(e.target.value))
+                                    setDish({
+                                        ...dish,
+                                        quantity: Number(e.target.value),
+                                    });
+                            }}
+                        />
+                        <Button
+                            variant="ghost"
+                            className={icon}
+                            aria-label="Increase quantity"
+                            disabled={dish.quantity >= 9999}
+                            onClick={() =>
+                                setDish({
+                                    ...dish,
+                                    quantity: dish.quantity + 1,
+                                })
+                            }
+                        >
+                            <Plus />
+                        </Button>
+                    </div>
+                    <Button
+                        className={cn(primary, 'grow basis-52 sm:max-w-80')}
+                        disabled={blocked || !dish.quantity}
+                        onClick={() =>
+                            line
+                                ? close()
+                                : apply({
+                                      action: 'add',
+                                      product: product!.id,
+                                      ...dish,
+                                  })
+                        }
+                    >
+                        {line
+                            ? blocked
+                                ? 'Saving…'
+                                : 'Done'
+                            : 'Add to unsent'}{' '}
+                        ·{' '}
+                        {subtotal([
+                            { unit_price: price, quantity: dish.quantity },
+                        ])}
+                    </Button>
+                </footer>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function Item({ line, edit }: { line: Line; edit?: () => void }) {
+    const name = `${line.quantity} × ${line.name}`;
+    return (
+        <div className="space-y-1">
+            <div className="flex items-baseline justify-between gap-3 font-semibold">
+                {edit ? (
+                    <button
+                        className="text-left underline decoration-dotted underline-offset-4 hover:text-orange-700"
+                        aria-label={`Edit ${line.name}`}
+                        onClick={edit}
+                    >
+                        {name}
+                    </button>
+                ) : (
+                    <span>{name}</span>
+                )}
                 <span>{line.amount}</span>
             </div>
             <p className="text-xs text-muted-foreground">
                 {line.unit_price} each{' '}
                 {line.status && (
                     <>
+                        {' '}
                         · {line.destination ?? 'Direct handoff'} ·{' '}
                         <strong
                             className={
                                 line.status === 'Ready'
-                                    ? 'text-green-700 dark:text-green-400'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
                                     : ''
                             }
                         >
@@ -87,431 +469,404 @@ function Item({ line }: { line: Line }) {
     );
 }
 
-function DishFields({
-    dish,
-    change,
+function DraftItem({
+    item,
+    canOrder,
+    edit,
+    apply,
 }: {
-    dish: Dish;
-    change: (dish: Dish) => void;
+    item: Line;
+    canOrder: boolean;
+    edit?: () => void;
+    apply: (change: Change) => void;
 }) {
+    const change = { line: item.id, version: item.version };
+    function adjust(quantity: number) {
+        apply({ action: 'edit', ...change, quantity, note: item.note });
+    }
     return (
-        <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label htmlFor="dish-quantity">Quantity</Label>
-                <div className="flex gap-1">
+        <div className="space-y-2 border-b border-dashed pb-3">
+            <Item line={item} edit={edit} />
+            {canOrder && !item.available && (
+                <p className="text-red-600">Unavailable</p>
+            )}
+            {edit && (
+                <div className="flex items-center gap-2">
                     <Button
-                        type="button"
                         variant="outline"
-                        aria-label="Decrease quantity"
-                        disabled={dish.quantity <= 1}
-                        onClick={() =>
-                            change({ ...dish, quantity: dish.quantity - 1 })
-                        }
+                        className={icon}
+                        disabled={item.quantity === 1}
+                        aria-label={`Decrease ${item.name}`}
+                        onClick={() => adjust(item.quantity - 1)}
                     >
                         <Minus />
                     </Button>
-                    <Input
-                        className="w-16 text-center"
-                        id="dish-quantity"
-                        inputMode="numeric"
-                        required
-                        value={dish.quantity || ''}
-                        onChange={(event) => {
-                            if (/^\d{0,4}$/.test(event.target.value))
-                                change({
-                                    ...dish,
-                                    quantity: Number(event.target.value),
-                                });
-                        }}
-                    />
+                    <span className="min-w-6 text-center font-semibold">
+                        {item.quantity}
+                    </span>
                     <Button
-                        type="button"
                         variant="outline"
-                        aria-label="Increase quantity"
-                        disabled={dish.quantity >= 9999}
-                        onClick={() =>
-                            change({ ...dish, quantity: dish.quantity + 1 })
-                        }
+                        className={icon}
+                        disabled={item.quantity >= 9999}
+                        aria-label={`Increase ${item.name}`}
+                        onClick={() => adjust(item.quantity + 1)}
                     >
                         <Plus />
                     </Button>
+                    <Button
+                        variant="ghost"
+                        className={cn(icon, 'ml-auto')}
+                        aria-label={`Remove ${item.name}`}
+                        onClick={() => apply({ action: 'remove', ...change })}
+                    >
+                        <Trash2 />
+                    </Button>
                 </div>
-            </div>
-            <Label htmlFor="dish-note">Note (optional)</Label>
-            <textarea
-                className="w-full rounded-md border bg-background p-2"
-                id="dish-note"
-                rows={2}
-                maxLength={1000}
-                value={dish.note ?? ''}
-                onChange={(event) =>
-                    change({ ...dish, note: event.target.value })
-                }
-            />
-        </>
+            )}
+        </div>
     );
 }
 
 export default function BillOrders({
     bill,
+    table,
     request,
-    setPending,
+    close,
+    children,
 }: {
     bill: number;
+    table: string;
     request: OrderRequest;
-    setPending: (value: boolean) => void;
+    close: () => void;
+    children: ReactNode;
 }) {
     const [orders, setOrders] = useState<Orders>();
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
+    const [error, setError] = useState(false);
     const [product, setProduct] = useState<Product>();
-    const [dish, setDish] = useState<Dish>({ quantity: 1, note: null });
     const [editing, setEditing] = useState<number>();
     const [conflict, setConflict] = useState<Change>();
     const [menu, setMenu] = useState(false);
-    const [filter, setFilter] = useState('');
-    const timer = useRef<number>(undefined);
-    const heading = useRef<HTMLDivElement>(null);
+    const ticket = useRef<HTMLElement>(null);
+    const items = useRef<HTMLDivElement>(null);
     const running = useRef(false);
     const saved = orders?.draft.find((line) => line.id === conflict?.line);
-
+    const line = orders?.draft.find((item) => item.id === editing);
+    function showTicket() {
+        ticket.current?.scrollIntoView({ block: 'nearest' });
+        items.current?.scrollTo({ top: 0 });
+    }
+    function dismiss() {
+        setProduct(undefined);
+        setEditing(undefined);
+    }
     async function apply(operation: Operation) {
         if (running.current) return;
         running.current = true;
         setBusy(true);
-        setPending(true);
-        setError('');
         try {
             const next = await request(
                 { bill, ...operation },
                 AbortSignal.timeout(10000),
             );
+            setError(false);
             setOrders(next);
             if (next.issue || next.sent || next.alreadySent)
-                requestAnimationFrame(() =>
-                    heading.current?.scrollIntoView({ block: 'nearest' }),
-                );
-            if (next.issue === 'conflict' && 'line' in operation) {
-                setConflict(operation);
-            } else {
-                setConflict(undefined);
-            }
-            if (operation.action !== 'edit' || next.issue || conflict)
-                setEditing(undefined);
-            setProduct(undefined);
-            setMenu(false);
-        } catch {
-            setError(
-                'Could not confirm the change. Refresh the bill before trying again.',
+                requestAnimationFrame(showTicket);
+            setConflict(
+                next.issue === 'conflict' && 'line' in operation
+                    ? operation
+                    : undefined,
             );
+            if (operation.action !== 'edit' || next.issue) dismiss();
+            if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
+        } catch {
+            dismiss();
+            setConflict(undefined);
+            setError(true);
+            setMenu(false);
+            requestAnimationFrame(showTicket);
         } finally {
             running.current = false;
             setBusy(false);
-            setPending(false);
         }
     }
     const load = useEffectEvent(() => void apply({ action: 'view' }));
     useEffect(() => {
         load();
-        return () => {
-            window.clearTimeout(timer.current);
-            setPending(false);
-        };
-    }, [bill, setPending]);
-
-    function edit(line: Line, next: Dish) {
-        window.clearTimeout(timer.current);
-        setDish(next);
-        const changed =
-            next.quantity !== line.quantity ||
-            (next.note?.trim() || null) !== line.note;
-        setPending(changed && !!next.quantity);
-        if (!changed || !next.quantity) return;
-        timer.current = window.setTimeout(
-            () =>
-                void apply({
-                    action: 'edit',
-                    line: line.id,
-                    version: line.version,
-                    quantity: next.quantity,
-                    note: next.note,
-                }),
-            500,
-        );
-    }
-
-    if (error)
-        return (
-            <div role="alert" className="grid gap-2 text-sm">
-                {error}
-                <Button onClick={() => void apply({ action: 'view' })}>
-                    Refresh bill
-                </Button>
-            </div>
-        );
-    if (!orders) return <p role="status">Loading items…</p>;
-    const products = orders.menu.filter((p) =>
-        `${p.name} ${p.category}`
-            .toLowerCase()
-            .includes(filter.trim().toLowerCase()),
-    );
-    const notice = orders.alreadySent
+        showTicket();
+    }, [bill]);
+    const notice = orders?.alreadySent
         ? `Round ${orders.alreadySent} was already sent.`
-        : orders.sent
+        : orders?.sent
           ? `Round ${orders.sent} sent.`
-          : orders.issue === 'changed'
+          : orders?.issue === 'changed'
             ? 'The round changed on another device. Review the updated items and send again.'
-            : orders.issue === 'gone'
+            : orders?.issue === 'gone'
               ? 'This item was removed or sent on another device.'
-              : orders.issue === 'unavailable'
+              : orders?.issue === 'unavailable'
                 ? 'An item is unavailable. Nothing was submitted.'
                 : '';
     return (
-        <fieldset
-            disabled={busy}
-            className="grid min-w-0 gap-3 border-t pt-3 text-sm wrap-anywhere tabular-nums"
-        >
-            <div
-                ref={heading}
-                className="flex flex-wrap items-center justify-between gap-2"
+        <>
+            {menu && orders && (
+                <Catalog
+                    orders={orders}
+                    back={() => {
+                        setMenu(false);
+                        window.scrollTo({ top: 0 });
+                    }}
+                    ticket={showTicket}
+                    pick={setProduct}
+                    quick={(p) =>
+                        void apply({
+                            action: 'add',
+                            product: p.id,
+                            quantity: 1,
+                            note: null,
+                        })
+                    }
+                    disabled={busy || !!conflict}
+                />
+            )}
+            <aside
+                id="order-ticket"
+                ref={ticket}
+                aria-label="Ticket"
+                className="flex min-w-0 flex-col gap-4 border-zinc-200 bg-white p-4 text-sm wrap-anywhere tabular-nums max-lg:mx-3 max-lg:mb-4 max-lg:rounded-[20px] max-lg:border max-md:scroll-mb-20 sm:p-6 lg:sticky lg:top-0 lg:h-[calc(100dvh-4.5625rem)] lg:min-h-96 lg:w-[clamp(348px,32%,475px)] lg:shrink-0 lg:self-start lg:border-l dark:border-zinc-800 dark:bg-zinc-900"
             >
-                {orders.total !== undefined && (
-                    <strong className="text-base">
-                        Confirmed total · {orders.currency} {orders.total}
-                    </strong>
-                )}
-                {!editing && !conflict && !menu && (
-                    <Button
-                        aria-label="Refresh bill"
-                        variant="ghost"
-                        onClick={() => void apply({ action: 'view' })}
-                    >
-                        <RefreshCw />
-                    </Button>
-                )}
-            </div>
-            {busy && (
-                <p role="status">{editing ? 'Saving…' : 'Updating bill…'}</p>
-            )}
-            {notice && (
-                <p
-                    role="status"
-                    className="rounded-lg bg-orange-50 p-3 text-orange-950"
-                >
-                    {notice}
-                    {!orders.rounds && orders.warnings?.join(' ')}
-                </p>
-            )}
-            {conflict && saved ? (
-                <div
-                    role="alert"
-                    className="grid gap-2 rounded-xl border border-amber-500 p-3"
-                >
-                    <strong>{saved.name} changed on another device</strong>
-                    <p>
-                        Saved: {saved.quantity} · {saved.note || 'No note'}
-                    </p>
-                    <p>
-                        Proposed:{' '}
-                        {conflict.action === 'remove'
-                            ? 'Remove item'
-                            : `${conflict.quantity} · ${conflict.note || 'No note'}`}
-                    </p>
-                    <Button
-                        variant="outline"
-                        onClick={() => setConflict(undefined)}
-                    >
-                        Keep saved
-                    </Button>
-                    <Button
-                        onClick={() =>
-                            void apply({ ...conflict, version: saved.version })
-                        }
-                    >
-                        Use proposed change
-                    </Button>
-                </div>
-            ) : menu ? (
-                product ? (
-                    <form
-                        className="grid gap-3"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            if (dish.quantity)
-                                void apply({
-                                    action: 'add',
-                                    product: product.id,
-                                    ...dish,
-                                });
-                        }}
-                    >
-                        <strong>
-                            {product.name} · {orders.currency} {product.price}
-                        </strong>
-                        {product.description && <p>{product.description}</p>}
-                        <DishFields dish={dish} change={setDish} />
-                        <Button disabled={!dish.quantity}>Add to unsent</Button>
+                <header className="space-y-1">
+                    <div className="flex items-center gap-2">
+                        <h2 className="text-2xl font-bold tracking-tight">
+                            Table {table}
+                        </h2>
+                        <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                            Open
+                        </span>
+                        <div className="ml-auto flex">
+                            {!conflict && !error && (
+                                <Button
+                                    variant="ghost"
+                                    className={icon}
+                                    disabled={busy}
+                                    aria-label="Refresh bill"
+                                    onClick={() =>
+                                        void apply({ action: 'view' })
+                                    }
+                                >
+                                    <RefreshCw />
+                                </Button>
+                            )}
+                            <Button
+                                variant="ghost"
+                                className={icon}
+                                aria-label="Close"
+                                disabled={busy}
+                                onClick={close}
+                            >
+                                <X />
+                            </Button>
+                        </div>
+                    </div>
+                    <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+                        {children}
+                    </div>
+                </header>
+                {error ? (
+                    <div role="alert" className="grid gap-3">
+                        Could not confirm the change. Refresh the bill before
+                        trying again.
                         <Button
-                            variant="outline"
-                            type="button"
-                            onClick={() => setProduct(undefined)}
+                            disabled={busy}
+                            onClick={() => void apply({ action: 'view' })}
                         >
-                            Back to menu
+                            Refresh bill
                         </Button>
-                    </form>
+                    </div>
+                ) : !orders ? (
+                    <p role="status">Loading items…</p>
                 ) : (
                     <>
-                        <Input
-                            aria-label="Search menu"
-                            placeholder="Search products or categories"
-                            value={filter}
-                            onChange={(event) => setFilter(event.target.value)}
-                        />
-                        <div className="grid max-h-[35dvh] gap-2 overflow-auto">
-                            {!products.length && (
-                                <p>
-                                    {orders.menu.length
-                                        ? 'No matching products.'
-                                        : 'No published products.'}
+                        <div
+                            ref={items}
+                            className="min-h-0 grow space-y-5 border-t pt-4 lg:overflow-y-auto"
+                        >
+                            {notice && (
+                                <p
+                                    role="status"
+                                    className="rounded-xl bg-orange-50 p-3 text-orange-950"
+                                >
+                                    {notice}{' '}
+                                    {!orders.rounds &&
+                                        orders.warnings?.join(' ')}
                                 </p>
                             )}
-                            {products.map((p) => (
-                                <button
-                                    key={p.id}
-                                    className="flex items-center justify-between gap-2 rounded-xl border p-3 text-left hover:border-orange-500"
-                                    onClick={() => {
-                                        setDish({ quantity: 1, note: null });
-                                        setProduct(p);
-                                    }}
+                            {conflict && saved ? (
+                                <fieldset
+                                    disabled={busy}
+                                    role="alert"
+                                    className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
                                 >
-                                    <span>
-                                        <small className="block text-muted-foreground">
-                                            {p.category}
-                                        </small>
-                                        {p.name}
-                                    </span>
-                                    <span>{p.price}</span>
-                                </button>
-                            ))}
-                        </div>
-                        <Button
-                            variant="outline"
-                            onClick={() => setMenu(false)}
-                        >
-                            Back to bill
-                        </Button>
-                    </>
-                )
-            ) : (
-                <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="font-semibold">
-                            Unsent · {orders.draft.length}
-                        </h3>
-                        {orders.canOrder && !editing && (
-                            <Button
-                                variant="outline"
-                                onClick={() => {
-                                    setFilter('');
-                                    setMenu(true);
-                                }}
-                            >
-                                <Plus />
-                                Add item
-                            </Button>
-                        )}
-                    </div>
-                    {orders.draft.map((line) => (
-                        <div
-                            key={line.id}
-                            className="grid gap-2 rounded-xl border p-3"
-                        >
-                            <Item line={line} />
-                            {orders.canOrder && !line.available && (
-                                <p className="text-red-600">Unavailable</p>
-                            )}
-                            {editing === line.id ? (
-                                <>
-                                    <DishFields
-                                        dish={dish}
-                                        change={(next) => edit(line, next)}
-                                    />
+                                    <strong>
+                                        {saved.name} changed on another device
+                                    </strong>
+                                    <p>
+                                        Saved: {saved.quantity} ·{' '}
+                                        {saved.note || 'No note'}
+                                    </p>
+                                    <p>
+                                        Proposed:{' '}
+                                        {conflict.action === 'remove'
+                                            ? 'Remove item'
+                                            : `${conflict.quantity} · ${conflict.note || 'No note'}`}
+                                    </p>
                                     <Button
                                         variant="outline"
-                                        disabled={
-                                            dish.quantity !== line.quantity ||
-                                            (dish.note?.trim() || null) !==
-                                                line.note
-                                        }
-                                        onClick={() => setEditing(undefined)}
+                                        className="h-11 rounded-xl"
+                                        onClick={() => setConflict(undefined)}
                                     >
-                                        Done
+                                        Keep saved
                                     </Button>
-                                </>
+                                    <Button
+                                        className={primary}
+                                        onClick={() =>
+                                            void apply({
+                                                ...conflict,
+                                                version: saved.version,
+                                            })
+                                        }
+                                    >
+                                        Use proposed change
+                                    </Button>
+                                </fieldset>
                             ) : (
-                                orders.canOrder &&
-                                !editing && (
-                                    <div className="flex flex-wrap gap-2">
-                                        <Button
-                                            variant="secondary"
-                                            onClick={() => {
-                                                setEditing(line.id);
-                                                setDish({
-                                                    quantity: line.quantity,
-                                                    note: line.note,
-                                                });
-                                            }}
+                                <>
+                                    {(orders.draft.length > 0 || menu) && (
+                                        <fieldset
+                                            disabled={busy}
+                                            className="min-w-0 space-y-3"
                                         >
-                                            Edit item
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            onClick={() =>
-                                                void apply({
-                                                    action: 'remove',
-                                                    line: line.id,
-                                                    version: line.version,
-                                                })
-                                            }
+                                            <h3 className="font-semibold text-orange-800 dark:text-orange-300">
+                                                Unsent · {orders.draft.length}
+                                            </h3>
+                                            {!orders.draft.length && (
+                                                <p className="text-muted-foreground">
+                                                    Select a product to start a
+                                                    round.
+                                                </p>
+                                            )}
+                                            {orders.draft.map((item) => (
+                                                <DraftItem
+                                                    key={item.id}
+                                                    item={item}
+                                                    canOrder={orders.canOrder}
+                                                    edit={
+                                                        menu
+                                                            ? () =>
+                                                                  setEditing(
+                                                                      item.id,
+                                                                  )
+                                                            : undefined
+                                                    }
+                                                    apply={apply}
+                                                />
+                                            ))}
+                                        </fieldset>
+                                    )}
+                                    {!menu &&
+                                        !orders.draft.length &&
+                                        !orders.rounds?.length && (
+                                            <p className="text-muted-foreground">
+                                                {orders.rounds
+                                                    ? 'No items yet.'
+                                                    : 'No unsent items.'}
+                                            </p>
+                                        )}
+                                    {orders.rounds?.map((round) => (
+                                        <section
+                                            key={round.number}
+                                            className="space-y-3"
                                         >
-                                            Remove
-                                        </Button>
-                                    </div>
-                                )
+                                            <h3 className="font-semibold text-muted-foreground">
+                                                Round {round.number} · #
+                                                {round.order}
+                                            </h3>
+                                            {round.lines.map((item) => (
+                                                <Item
+                                                    key={item.id}
+                                                    line={item}
+                                                />
+                                            ))}
+                                        </section>
+                                    ))}
+                                </>
                             )}
                         </div>
-                    ))}
-                    {orders.canOrder && !editing && orders.draft.length > 0 && (
-                        <Button
-                            className="h-11 bg-orange-700 text-white hover:bg-orange-800"
-                            disabled={orders.draft.some(
-                                (line) => !line.available,
+                        <footer className="grid gap-4 border-t pt-4">
+                            {orders.total !== undefined && (
+                                <strong className="flex flex-wrap justify-between gap-1 text-base">
+                                    <span>Confirmed total</span>
+                                    <span>
+                                        {orders.currency} {orders.total}
+                                    </span>
+                                </strong>
                             )}
-                            onClick={() =>
-                                void apply({
-                                    action: 'send',
-                                    review: orders.review,
-                                })
-                            }
-                        >
-                            Send to preparation
-                        </Button>
-                    )}
-                    {orders.rounds?.map((round) => (
-                        <section
-                            key={round.number}
-                            className="grid gap-3 border-t pt-3"
-                        >
-                            <h3 className="font-semibold">
-                                Round {round.number} · #{round.order}
-                            </h3>
-                            {round.lines.map((line) => (
-                                <Item key={line.id} line={line} />
-                            ))}
-                        </section>
-                    ))}
-                </>
+                            {orders.canOrder &&
+                                !conflict &&
+                                (menu ? (
+                                    <Button
+                                        className={primary}
+                                        disabled={
+                                            busy ||
+                                            !orders.draft.length ||
+                                            orders.draft.some(
+                                                (item) => !item.available,
+                                            )
+                                        }
+                                        onClick={() =>
+                                            void apply({
+                                                action: 'send',
+                                                review: orders.review,
+                                            })
+                                        }
+                                    >
+                                        Send to preparation
+                                        {orders.draft.length > 0 &&
+                                            ` · ${subtotal(orders.draft)}`}
+                                    </Button>
+                                ) : (
+                                    <Button
+                                        className={primary}
+                                        disabled={busy}
+                                        onClick={() => {
+                                            setMenu(true);
+                                            window.scrollTo({ top: 0 });
+                                        }}
+                                    >
+                                        <Plus />
+                                        {orders.draft.length
+                                            ? 'Continue order'
+                                            : 'Add items'}
+                                    </Button>
+                                ))}
+                        </footer>
+                    </>
+                )}
+            </aside>
+            {orders && (product || line) && (
+                <DishDetail
+                    table={table}
+                    product={
+                        product ??
+                        orders.menu.find((p) => p.id === line?.product_id)
+                    }
+                    line={line}
+                    currency={orders.currency}
+                    busy={busy}
+                    close={dismiss}
+                    apply={apply}
+                />
             )}
-        </fieldset>
+        </>
     );
 }
