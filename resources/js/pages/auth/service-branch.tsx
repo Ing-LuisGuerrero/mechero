@@ -13,7 +13,7 @@ export default function ServiceBranch({
     session,
     revision,
     ...workspace
-}: Omit<WorkspaceProps, 'saveSeating'> & {
+}: Omit<WorkspaceProps, 'saveSeating' | 'orderRequest'> & {
     session: string;
     revision: string;
 }) {
@@ -58,10 +58,9 @@ export default function ServiceBranch({
             window.clearInterval(timer);
         };
     }, [refreshFloor, workspace.tables]);
-    async function saveSeating(party: Seating, signal: AbortSignal) {
-        const current = ++generation.current;
+    async function post(path: string, data: object, signal: AbortSignal) {
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
-        const response = await fetch(`${window.location.pathname}/bills`, {
+        const response = await fetch(`${window.location.pathname}/${path}`, {
             method: 'POST',
             signal,
             redirect: 'error',
@@ -71,13 +70,18 @@ export default function ServiceBranch({
                 'X-Service-Session': session,
                 'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
             },
-            body: JSON.stringify(party),
+            body: JSON.stringify(data),
         });
         if (!response.ok) {
+            if (path === 'orders' && response.status >= 500) throw response;
             if (response.status !== 422) window.location.reload();
             throw new Error();
         }
-        const result = await response.json();
+        return response.json();
+    }
+    async function saveSeating(party: Seating, signal: AbortSignal) {
+        const current = ++generation.current;
+        const result = await post('bills', party, signal);
         // Keep a newer snapshot, but don't wait for a stalled read to show the change.
         setFloor((latest) => (latest === floor ? result : latest));
         if (current !== generation.current) void refreshFloor();
@@ -93,6 +97,7 @@ export default function ServiceBranch({
                 employee={workspace.employee}
                 {...floor}
                 saveSeating={saveSeating}
+                orderRequest={(data, signal) => post('orders', data, signal)}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">

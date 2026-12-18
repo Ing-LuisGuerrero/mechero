@@ -40,6 +40,7 @@ class RoleCreationController extends Controller
             'grants.bills:view.branches.*' => $branch,
             'grants.bills:open.branches.*' => $branch,
             'grants.bills:update-guests.branches.*' => $branch,
+            'grants.orders:take.branches.*' => $branch,
             'name' => ['sometimes', 'required', 'string'],
         ]);
         $scope = $data['grants'] ?? PermissionScope::from($data['scope']);

@@ -1,6 +1,8 @@
 <?php
 
+use App\Data\OrderInput;
 use App\Data\Seating;
+use App\Enums\OrderAction;
 use App\Models\Team;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
@@ -26,6 +28,15 @@ try {
         [$restaurant, $proof, $selection, $pin, $key] = $args;
         config(['auth.service_pin_keys' => $key]);
         $sessions = app(TerminalSessions::class);
+        if ($action === 'add') {
+            $order = new OrderInput($args[3], OrderAction::Add, product: $args[5], quantity: 2, operation: $args[6]);
+            exit($sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders']['review']);
+        }
+        if ($action === 'send') {
+            $order = new OrderInput($args[3], OrderAction::Send, review: $args[5]);
+            $result = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders'];
+            exit(json_encode([$result['alreadySent'], $result['total']], JSON_THROW_ON_ERROR));
+        }
         if ($action === 'seat') {
             $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, new Seating($args[3], 2))['actor'];
             $table = $actor['tables'][0];

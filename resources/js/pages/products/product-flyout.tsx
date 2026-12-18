@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/sheet';
 import { edit, publish, update } from '@/routes/products';
 import PriceField, { type Currency } from './price-field';
+import PreparationField from './preparation-field';
 import ProductStatus from './product-status';
 import type { CatalogProduct, Category, ProductValues } from './types';
 
@@ -39,6 +40,7 @@ function values(product: CatalogProduct, currency: Currency): ProductValues {
         name: product.name,
         category_id: String(product.category_id ?? ''),
         price: product.price ?? '',
+        requires_preparation: product.requires_preparation,
         currency: currency?.code ?? null,
         description: product.description ?? '',
     };
@@ -457,6 +459,19 @@ export default function ProductFlyout({
                                         />
                                     </div>
                                     <div className="grid gap-2">
+                                        <PreparationField
+                                            checked={
+                                                form.data.requires_preparation
+                                            }
+                                            disabled={busy}
+                                            onChange={(value) => {
+                                                form.setData(
+                                                    'requires_preparation',
+                                                    value,
+                                                );
+                                                setMessage('');
+                                            }}
+                                        />
                                         <Label htmlFor="brief-description">
                                             Description (optional)
                                         </Label>
@@ -520,9 +535,17 @@ export default function ProductFlyout({
                                                 {currency?.code}{' '}
                                                 {product.published.price}
                                             </p>
+                                            <p>
+                                                {product.published
+                                                    .requires_preparation ===
+                                                false
+                                                    ? 'Direct handoff'
+                                                    : 'Requires preparation'}
+                                            </p>
                                             <p className="border-t pt-4 text-xs text-muted-foreground">
-                                                This is what customers see on
-                                                active branch menus.
+                                                Customers see the published menu
+                                                details. Preparation settings
+                                                only affect Service.
                                             </p>
                                         </>
                                     ) : (

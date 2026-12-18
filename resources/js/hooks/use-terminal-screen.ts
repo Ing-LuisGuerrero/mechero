@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Seating } from '@/components/service-floor';
 import type { WorkspaceProps } from '@/components/service-workspace';
+import type { Orders, OrderRequest } from '@/components/bill-orders';
 import { terminalRequest } from '@/lib/browser-mode';
 import { randomUuid } from '@/lib/uuid';
 
@@ -16,6 +17,7 @@ type Screen = {
               remaining: number;
               opened?: boolean;
               updated?: boolean;
+              orders?: Orders;
           })
         | null;
 };
@@ -39,7 +41,7 @@ export function useTerminalScreen() {
     const deadline = useRef(0);
     const expiry = useRef<number>(undefined);
     const writing = useRef(false);
-    const seatingWrite = useRef<number>(undefined);
+    const opening = useRef<number>(undefined);
 
     const hide = useCallback(() => {
         generation.current++;
@@ -53,28 +55,41 @@ export function useTerminalScreen() {
 
     const check = useCallback(
         async function check(
-            activity?: string | TerminalSeating,
+            activity?:
+                | string
+                | TerminalSeating
+                | { screen: string; order: object; signal: AbortSignal },
             message = '',
         ) {
             if (document.hidden || writing.current) return;
-            // Seating writes return the whole screen. Only a reset can supersede them.
-            if (seatingWrite.current === generation.current) return;
+            // A bill operation returns the whole screen. Only a reset can supersede it.
+            if (opening.current === generation.current) return;
             const current = ++generation.current;
             const started = Date.now();
             const seating = typeof activity === 'object';
+            let result: Response | undefined;
+            let readingBody = false;
             try {
-                let result: Response;
                 if (seating) {
-                    seatingWrite.current = current;
+                    opening.current = current;
                     const { signal, ...party } = activity;
-                    result = await terminalRequest('bills', party, signal);
+                    result =
+                        'order' in party
+                            ? await terminalRequest(
+                                  'orders',
+                                  { screen: party.screen, ...party.order },
+                                  signal,
+                              )
+                            : await terminalRequest('bills', party, signal);
                 } else {
                     result = await (activity
                         ? terminalRequest('activity', { screen: activity })
                         : terminalRequest('screen'));
                 }
-                if (!result.ok) throw new Error();
+                if (!result.ok) throw result;
+                readingBody = true;
                 const next: Screen = await result.json();
+                readingBody = false;
                 if (current !== generation.current || document.hidden) return;
                 window.clearTimeout(expiry.current);
                 setRetry('');
@@ -100,24 +115,47 @@ export function useTerminalScreen() {
                     }, delay);
                 }
                 setScreen(next);
-                return next.actor?.updated ?? next.actor?.opened;
+                return (
+                    next.actor?.orders ??
+                    next.actor?.updated ??
+                    next.actor?.opened
+                );
             } catch (error) {
                 if (seating) {
                     if (
                         current === generation.current &&
                         !activity.signal.aborted
                     ) {
-                        hide();
+                        // The screen and orders share a budget. Keep the original deadline
+                        // and wait before offering a manual retry instead of polling now.
+                        if ('order' in activity && result?.status === 429) {
+                            const seconds = Number(
+                                result.headers.get('Retry-After') ?? 1,
+                            );
+                            await new Promise((resolve) =>
+                                window.setTimeout(resolve, seconds * 1000),
+                            );
+                            throw error;
+                        }
+                        // Recheck identity without dropping an edit on a lost response.
+                        if (
+                            'order' in activity &&
+                            (!result || readingBody || result.status >= 500)
+                        )
+                            opening.current = undefined;
+                        else hide();
                         void check();
                     }
                     throw error;
                 }
                 if (current !== generation.current) return;
+                // A capacity denial on the identity recheck cannot renew or replace the actor.
+                if (result?.status === 429 && Date.now() < deadline.current)
+                    return;
                 hide();
                 setError('Service is unavailable on this terminal.');
             } finally {
-                if (seatingWrite.current === current)
-                    seatingWrite.current = undefined;
+                if (opening.current === current) opening.current = undefined;
             }
         },
         [hide],
@@ -248,6 +286,21 @@ export function useTerminalScreen() {
         return (await check({ screen: version, ...party, signal })) === true;
     }
 
+    const orderRequest: OrderRequest = async (
+        order,
+        signal,
+        automaticRetry,
+    ) => {
+        if (!version) throw new Error();
+        const result = await check({
+            screen: version,
+            order: automaticRetry ? { ...order, automatic_retry: true } : order,
+            signal,
+        });
+        if (typeof result !== 'object') throw new Error();
+        return result;
+    };
+
     const employee = screen?.names.find(
         (person) => person.selection === selected,
     );
@@ -260,5 +313,6 @@ export function useTerminalScreen() {
         retry,
         change,
         saveSeating,
+        orderRequest,
     };
 }

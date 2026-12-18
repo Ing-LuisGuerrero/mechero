@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { index, publish, store, unpublish, update } from '@/routes/products';
 import { store as storeCategory } from '@/routes/products/categories';
 import PriceField, { type Currency } from './price-field';
+import PreparationField from './preparation-field';
 
 type Props = {
     currency: Currency;
@@ -21,6 +22,7 @@ type Props = {
         description: string | null;
         category_id: number | null;
         price: string | null;
+        requires_preparation: boolean;
     } | null;
     categories: { id: number; name: string }[];
 };
@@ -41,6 +43,7 @@ export default function ProductForm({
         description: product?.description ?? '',
         category_id: String(product?.category_id ?? ''),
         price: product?.price ?? '',
+        requires_preparation: product?.requires_preparation ?? true,
         currency: currency?.code ?? null,
     });
     const category = useForm({ category: '' });
@@ -207,6 +210,13 @@ export default function ProductForm({
                         <InputError message={category.errors.category} />
                     </div>
                 )}
+                <PreparationField
+                    checked={form.data.requires_preparation}
+                    disabled={busy}
+                    onChange={(value) =>
+                        form.setData('requires_preparation', value)
+                    }
+                />
                 <PriceField
                     label="Restaurant price"
                     restaurant={restaurant}

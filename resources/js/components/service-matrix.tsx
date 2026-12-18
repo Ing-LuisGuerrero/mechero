@@ -143,6 +143,7 @@ function CellDetail({
         'bills:view': 'view bill details',
         'bills:open': 'open a bill',
         'bills:update-guests': 'update guest counts',
+        'orders:take': 'take orders',
     }[permission];
     function explanation() {
         if (!ids.size) return 'No assigned role grants this permission here.';
@@ -274,7 +275,7 @@ export default function ServiceMatrix({
             overlayClassName="bg-black/45"
             onOpenAutoFocus={(event) => {
                 event.preventDefault();
-                title.current?.focus({ preventScroll: true });
+                title.current?.focus();
             }}
         >
             <header className="border-b py-4 pr-12 pl-4 wrap-anywhere sm:pl-6">
@@ -309,6 +310,7 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:view': 'access to bill details',
             'bills:open': 'permission to open bills',
             'bills:update-guests': 'permission to update guest counts',
+            'orders:take': 'permission to take orders',
         }[cell.permission];
         const retained = cell.before.length && cell.after.length;
         const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
@@ -405,7 +407,7 @@ function MatrixBody({
         return () => observer.disconnect();
     }, []);
     function move(to: number) {
-        scroller.current?.scrollTo({ left: to * step });
+        scroller.current?.scrollTo({ left: to * step, behavior: 'instant' });
     }
     function focusCell(cell: Cell) {
         const button = scroller.current?.querySelector<HTMLButtonElement>(

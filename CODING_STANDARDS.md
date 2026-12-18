@@ -7,11 +7,16 @@ Apply these standards to the code in scope. Use the application's existing struc
 - Use English for technical artifacts in the repository regardless of the language of prompts, sources of truth, or knowledge bases. This applies to code identifiers (including variable, function, and class names), comments, docblocks, test descriptions, ADRs, and other technical documentation. Use the project's established English domain vocabulary.
 - Follow the target locale for user-facing strings and preserve the original wording of verbatim quotes and external values the application must retain.
 
+## Form submission
+
+- Every form must lock all fields and disable all form buttons as soon as the user submits it. Make text and number inputs read-only and disable other controls, including selectors and quantity steppers. Prevent repeat submissions by keyboard as well as by click or tap.
+- Keep the form locked until the request finishes. If the form stays open, restore each control to its appropriate state after success, validation errors, or network failures.
+- Background autosave is separate from explicit submission. If users can keep editing during autosave, preserve newer edits when a response arrives or a request fails.
+
 ## Dashboard form design
 
 - Use the shared `SaveButton` for Save submissions. It keeps a stable width, shows “Saving” with a trailing spinner, prevents repeat submission, and announces the pending state without relying on motion. Pass the pending state of the save request itself. If another action temporarily blocks Save, disable it without showing “Saving”.
-- Use `PendingActionButton` for other dashboard actions that submit changes. Give the submitting button a verb-specific label and status announcement. Sibling buttons may be disabled, but only the action in progress shows a spinner. Local controls that open or cancel a form need no loading state.
-- If a write response can replace the form values, lock the affected fields while the request is pending. Make text and number inputs read-only and disable selectors. Restore editing when the request finishes, including after validation errors. A disabled submit button alone does not protect edits typed after submission.
+- Use `PendingActionButton` for other dashboard actions that submit changes. Give the submitting button a verb-specific label and status announcement. Only the action in progress shows a spinner.
 
 ## Entry points and business rules
 

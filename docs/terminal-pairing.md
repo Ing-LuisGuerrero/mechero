@@ -15,7 +15,9 @@ Terminal mode and pairing require HTTPS except in [local development](dashboard-
 
 Open Service from the connected screen. Only the protected screen request returns eligible names, never the initial page or its history. Selecting a name opens a six-digit PIN form. A rejected selection, wrong PIN, missing PIN and active retry pause use the same message. None signs the person into a personal area.
 
-Lock and Switch employee both end the current server session before another employee can unlock. Tabs discard pending input and fetch current state. If the lock cannot be confirmed, keep the terminal attended and retry the lock. The browser remembers only the version being locked so a reload cannot expose that employee again. Never retry an employee action automatically.
+Lock and Switch employee both end the current server session before another employee can unlock. Tabs discard pending input and fetch current state. If the lock cannot be confirmed, keep the terminal attended and retry the lock. The browser remembers only the version being locked so a reload cannot expose that employee again. Never automatically retry a PIN, lock, employee switch or bill opening.
+
+Only [idempotent order writes](terminal-capacity.md#order-retries) can retry automatically. Each attempt must match the original employee screen and pass the current session, branch, assignment and permission checks. Automatic retries do not extend the idle deadline, even when the first request never reached the server. Tapping **Retry** counts as deliberate input. Locking, switching employees or losing the session discards pending retries; the next employee never inherits them.
 
 The server checks the device and employee on each read and before counting activity. Visible deliberate input can extend the two-minute idle deadline, never the 12-hour maximum or device expiry. A visible tab checks for remote changes every 15 seconds without renewing access. On return from the background it hides the screen until the server responds. This polling interval is a browser implementation choice, not an authorization grace period.
 

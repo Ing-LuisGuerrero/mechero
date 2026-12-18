@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\OrderRequest;
 use App\Http\SeatingInput;
 use App\Http\TerminalCookies;
 use App\Models\Branch;
@@ -37,6 +38,9 @@ final class TerminalSessionController extends Controller
 
         $seating = $request->routeIs('terminal.bills') ? SeatingInput::from($request) : null;
 
-        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating));
+        $order = $request->routeIs('terminal.orders') ? OrderRequest::from($request) : null;
+        $automaticRetry = $order !== null && $request->boolean('automatic_retry');
+
+        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry));
     }
 }

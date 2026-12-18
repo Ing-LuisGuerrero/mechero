@@ -112,9 +112,14 @@ class Team extends Model
         return $this->hasMany(Product::class, 'restaurant_id');
     }
 
-    public function hasCatalogPrices(): bool
+    public function currencyLocked(): bool
     {
-        return $this->products()->whereNotNull('currency')->exists();
+        return $this->products()->whereNotNull('currency')->exists()
+            || DB::table('bills')->join('dining_tables', 'dining_tables.id', '=', 'bills.dining_table_id')
+                ->whereIn('dining_tables.branch_id', $this->branches()->select('id'))
+                ->whereNull('visit_ended_at')
+                ->whereExists(DB::table('order_lines')->whereColumn('bill_id', 'bills.id'))
+                ->exists();
     }
 
     /**
@@ -126,6 +131,7 @@ class Team extends Model
     {
         $menu = array_fill_keys($this->categories()->orderBy('name')->pluck('name')->all(), []);
         foreach ($this->publishedOffers($menu)->sortBy('name') as $offer) {
+            unset($offer['requires_preparation']);
             $menu[$offer['category']][] = $offer;
         }
 
@@ -141,15 +147,17 @@ class Team extends Model
     }
 
     /**
-     * @param  array<string, array<mixed>>  $categories
-     * @return \Illuminate\Support\Collection<int, array{name: string, category: string, price: string, description?: string|null}>
+     * @param  array<string, array<mixed>>|null  $categories
+     * @return \Illuminate\Support\Collection<int, array{name: string, category: string, price: string, description?: string|null, requires_preparation?: bool}>
      */
-    private function publishedOffers(array $categories): \Illuminate\Support\Collection
+    public function publishedOffers(?array $categories = null): \Illuminate\Support\Collection
     {
         $currency = $this->currency;
         if ($currency === null) {
             return collect();
         }
+
+        $categories ??= array_fill_keys($this->categories()->pluck('name')->all(), []);
 
         return $this->products()->where('currency', $currency)->whereNotNull('published')->orderBy('id')
             ->pluck('published', 'id')->filter(fn ($offer) => isset($categories[$offer['category']], $offer['price'])

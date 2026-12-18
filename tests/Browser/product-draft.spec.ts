@@ -21,6 +21,8 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
     await page.getByRole('button', { name: 'Add category' }).click();
     await expect(category.locator('option:checked')).toHaveText('Tacos');
     await price.fill('40');
+    await expect(page.getByLabel('Requires preparation')).toBeChecked();
+    await page.getByLabel('Requires preparation').uncheck();
     await save.click();
     await expect(
         page.getByRole('heading', { name: 'Edit product' }),
@@ -28,6 +30,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
 
     const olderTab = await context.newPage();
     await olderTab.goto(page.url());
+    await expect(olderTab.getByLabel('Requires preparation')).not.toBeChecked();
     await expect(olderTab.getByLabel('Restaurant price (MXN)')).toHaveValue(
         '40.00',
     );
@@ -51,6 +54,7 @@ test('editing waits for Save and a stale publish requires reviewing the latest d
         await expect(name).not.toBeEditable();
         await expect(price).not.toBeEditable();
         await expect(category).toBeDisabled();
+        await expect(page.getByLabel('Requires preparation')).toBeDisabled();
     } finally {
         release();
     }
@@ -216,6 +220,8 @@ test('catalog filters and the brief keep saves, publication and unsaved inputs s
         await sheet.getByLabel('Product name').focus();
         await page.keyboard.press('Tab');
         await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expect(sheet.getByLabel('Requires preparation')).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(sheet.getByLabel('Description (optional)')).toBeFocused();
         await sheet

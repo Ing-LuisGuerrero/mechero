@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Data\OrderInput;
 use App\Data\Seating;
 use App\Models\Branch;
 use App\Models\Membership;
@@ -15,7 +16,7 @@ use SensitiveParameter;
 
 final class TerminalSessions
 {
-    public function __construct(private TerminalEmployees $employees, private ServicePinStore $pins, private EffectivePermissions $permissions, private DatabaseClock $clock, private ServiceWorkspace $workspace) {}
+    public function __construct(private TerminalEmployees $employees, private ServicePinStore $pins, private EffectivePermissions $permissions, private DatabaseClock $clock, private ServiceWorkspace $workspace, private BillOrders $orders) {}
 
     /** A rejected PIN returns normally so the shared failure count commits. */
     public function unlock(Team $restaurant, #[SensitiveParameter] string $credential, string $selection, #[SensitiveParameter] string $pin): bool
@@ -55,15 +56,15 @@ final class TerminalSessions
     }
 
     /**
-     * Only deliberate input supplies an activity version. Reads never move the deadline.
+     * Automatic order retries must match the screen version without renewing the idle deadline.
      *
      * @return array{branch: string, restaurant: string, actor: array<string, mixed>|null, names: list<array{name: string, selection: string}>}
      */
-    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null): array
+    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false): array
     {
-        abort_if($seating && ! $activity, 409);
+        abort_if(($seating || $order) && ! $activity, 409);
 
-        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating) {
+        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry) {
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
@@ -81,7 +82,7 @@ final class TerminalSessions
                 $absolute = CarbonImmutable::parse($session->absolute_expires_at, 'UTC')->min($device->expiresAt());
                 $deadline = CarbonImmutable::parse($session->idle_expires_at, 'UTC')->min($absolute);
                 if ($valid && $now->lt($deadline)) {
-                    if ($activity !== null) {
+                    if ($activity !== null && ! $automaticRetry) {
                         $deadline = $now->addMinutes(2)->min($absolute);
                         $query->update(['idle_expires_at' => $deadline->format('Y-m-d H:i:s.u')]);
                     }
@@ -90,6 +91,7 @@ final class TerminalSessions
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
+                        ...($order ? ['orders' => $this->orders->handle($current, $actor, $branch, $order)] : []),
                         ...($seating ? $this->workspace->saveSeating($current, $actor, $branch, $seating)
                             : $this->workspace->sections($current, $actor, $branch)),
                     ]];

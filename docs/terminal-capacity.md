@@ -14,7 +14,13 @@ Configure all five positive integer values together. Missing or invalid settings
 | `TERMINAL_SCREEN_RPS`          | Aggregate authorized selection, status and activity checks. Include visible-tab polling and deliberate input when sizing this budget.        |
 | `TERMINAL_UNLOCK_RPS`          | Aggregate authorized unlock requests before employee lookup and expensive PIN work.                                                          |
 
-An atomic database upsert admits or rejects each request at each gate, even across processes. The application counts attempts before the Dashboard transaction so a rolled-back review cannot erase its cost. Each bucket holds an HMAC, period and count. `employees:prune` removes expired buckets hourly. No raw address, credential, name or PIN is stored in them. A full bucket returns 429 with `Retry-After: 1`. Lock, remote revocation, cancellation and exit remain available. Never retry a write automatically. The five-failure, five-minute employee/restaurant pause is independent: a capacity denial does not verify a PIN, record a failure, reset a count or extend a pause.
+An atomic database upsert admits or rejects each request at each gate, even across processes. The application counts attempts before the Dashboard transaction so a rolled-back review cannot erase its cost. Each bucket holds an HMAC, period and count. `employees:prune` removes expired buckets hourly. No raw address, credential, name or PIN is stored in them. A full bucket returns 429 with `Retry-After: 1`. Lock, remote revocation, cancellation and exit remain available. The five-failure, five-minute employee/restaurant pause is independent: a capacity denial does not verify a PIN, record a failure, reset a count or extend a pause.
+
+## Order retries
+
+Order writes share the screen budget with polling and activity checks. After a network failure, timeout, unreadable response or HTTP 5xx, Service can retry twice, after 500 ms and then 1,500 ms. Adds, edits and removals reuse the original operation UUID and payload. A round reuses its reviewed line versions. The terminal marks automatic attempts separately from the order so the marker never changes the operation fingerprint or extends the [employee session](terminal-pairing.md#using-the-paired-terminal).
+
+HTTP 429 stops automatic order retries. A previous attempt may already have committed. The terminal keeps the ticket and pending operation in memory, waits for the `Retry-After` interval in seconds, then offers **Retry**. Use that button rather than adding the item again. A rate-limited screen check cannot renew the current deadline or restore an expired session. Never automatically retry other terminal writes.
 
 ## Isolated measurements
 

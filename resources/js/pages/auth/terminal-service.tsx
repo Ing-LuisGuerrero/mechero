@@ -17,6 +17,7 @@ export default function TerminalService() {
         retry,
         change,
         saveSeating,
+        orderRequest,
     } = useTerminalScreen();
     const actor = screen?.actor;
 
@@ -31,6 +32,7 @@ export default function TerminalService() {
                 tables={actor.tables}
                 canOpen={actor.canOpen}
                 saveSeating={saveSeating}
+                orderRequest={orderRequest}
             >
                 <Head title="Terminal Service" />
                 <div className="grid gap-1">

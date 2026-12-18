@@ -7,6 +7,51 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@media (width < 64rem) {
+    .dish-sheet[data-state='open'] {
+        --compact: calc(332px + var(--feedback, 0px));
+        --expanded: 95dvh;
+        top: auto;
+        bottom: 0;
+        left: 0;
+        translate: none;
+        animation: none;
+        height: calc(var(--expanded) - var(--pull, 0px));
+        min-height: min(var(--compact), var(--expanded));
+        max-height: var(--expanded);
+
+        @media (width >= 40rem) {
+            --compact: calc(280px + var(--feedback, 0px));
+            --expanded: 80dvh;
+        }
+
+        &:has(#quantity-error) {
+            --feedback: 2rem;
+        }
+
+        &[data-compact='true'] {
+            min-height: 0;
+            transform: translateY(max(0px, var(--pull, 0px)));
+            height: calc(
+                min(var(--compact), var(--expanded)) -
+                    min(0px, var(--pull, 0px))
+            );
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+            transition:
+                height 340ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                transform 320ms ease-out;
+
+            &[data-compact='true'] {
+                @starting-style {
+                    transform: translateY(100%);
+                }
+            }
+        }
+    }
+}
+
 @theme {
     --font-sans:
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif,

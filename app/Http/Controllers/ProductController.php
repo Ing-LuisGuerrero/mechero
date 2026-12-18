@@ -22,6 +22,7 @@ class ProductController extends Controller
                     'id' => $product->id,
                     'name' => $product->name,
                     'description' => $product->description,
+                    'requires_preparation' => $product->requires_preparation,
                     'category_id' => $product->category_id,
                     'category' => $product->category?->name,
                     'price' => $product->price,

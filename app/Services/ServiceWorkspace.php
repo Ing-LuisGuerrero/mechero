@@ -80,6 +80,7 @@ final readonly class ServiceWorkspace
         $canOpen = $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch);
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
         $canUpdate = $this->permissions->has($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
+        $ordering = $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
         $result = ['sections' => ['Mesas'], 'canOpen' => $canOpen];
 
         $visits = DB::table('bills')->whereNull('visit_ended_at')
@@ -109,6 +110,9 @@ final readonly class ServiceWorkspace
                 ];
                 if ($canUpdate && $visit->user_id === $actor->id) {
                     $row['visit']['editableId'] = $visit->id;
+                }
+                if ($ordering && $visit->user_id === $actor->id) {
+                    $row['orderBill'] = $visit->id;
                 }
                 if ($details) {
                     $row['bill'] = ['id' => $visit->id, 'waiter' => $visit->waiter ?? 'Former employee', 'opened' => $opened->toISOString(), 'timeZone' => $branch->time_zone];

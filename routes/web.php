@@ -41,6 +41,7 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::post('unlock', TerminalSessionController::class)->name('unlock');
         Route::post('activity', TerminalSessionController::class)->name('activity');
         Route::post('bills', TerminalSessionController::class)->name('bills');
+        Route::post('orders', TerminalSessionController::class)->name('orders');
         Route::post('lock', TerminalSessionController::class)->name('lock');
     });
 
@@ -74,6 +75,7 @@ Route::withoutMiddleware(SetTeamUrlDefaults::class)->controller(PersonalServiceC
     Route::get('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.floor')
         ->withoutMiddleware([HandleInertiaRequests::class, StartSession::class, ShareErrorsFromSession::class]);
     Route::post('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.bills');
+    Route::post('service/{restaurant}/branches/{branch}/orders', 'bills')->whereNumber('branch')->name('service.orders');
 });
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');

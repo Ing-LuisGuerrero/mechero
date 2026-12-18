@@ -6,6 +6,7 @@ export const servicePermissions = [
     'bills:view',
     'bills:open',
     'bills:update-guests',
+    'orders:take',
 ] as const;
 
 export const permissions = {
@@ -15,6 +16,7 @@ export const permissions = {
     'bills:view': 'View bill details',
     'bills:open': 'Open bill',
     'bills:update-guests': 'Update guest count',
+    'orders:take': 'Take orders',
     'employees:view': 'View employees',
     'employees:invite': 'Invite employees',
     'roles:view': 'View roles',
