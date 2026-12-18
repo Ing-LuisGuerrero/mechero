@@ -1,6 +1,14 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
+function sql(query: string) {
+    execFileSync('php', [
+        '-r',
+        `(new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE')))->exec($argv[1]);`,
+        query,
+    ]);
+}
+
 async function signIn(page: Page, path: string, email: string) {
     await page.goto(path);
     await page.getByLabel('Email address').fill(email);
@@ -452,14 +460,6 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
 }) => {
     const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
     await openService(page, admin);
-    const sql = (query: string) =>
-        execFileSync('php', [
-            '-r',
-            `
-        $db = new PDO('sqlite:'.getenv('MECHERO_BROWSER_DATABASE'));
-        $db->exec("${query}");
-    `,
-        ]);
     const branch =
         "WHERE slug = 'centro' AND restaurant_id = (SELECT id FROM teams WHERE slug = 'casa-cobre')";
     const resume = () =>
@@ -566,20 +566,29 @@ async function checkExhaustedAutosave(page: Page) {
     expect(edits[4].operation).not.toBe(edits[0].operation);
 }
 
+async function reviewOrder(page: Page) {
+    await page.getByRole('button', { name: /Review order/ }).click();
+}
+
+async function returnToTables(page: Page) {
+    await page.getByRole('button', { name: 'Back to menu' }).click();
+    await page.getByRole('button', { name: 'Tables', exact: true }).click();
+}
+
 async function checkOrders(terminal: Page, personal: Page) {
     const click = (tab: Page, name: string) =>
         tab.getByRole('button', { name, exact: true }).click();
-    const open = (tab: Page) => click(tab, 'View bill details · 2');
+    const open = (tab: Page) => click(tab, 'Open menu · 2');
     await open(personal);
-    await click(personal, 'Add items');
+    await expect(personal.getByRole('dialog')).toHaveCount(0);
     await expect(
         personal.getByRole('heading', { name: 'Tables' }),
     ).toBeHidden();
-    await click(personal, 'Food');
+    await personal.getByLabel('Category').selectOption('Food');
     await expect(
         personal.getByRole('button', { name: 'Quick add Water' }),
     ).toHaveCount(0);
-    await click(personal, 'All');
+    await personal.getByLabel('Category').selectOption('');
     const desktop = personal.viewportSize()!;
     await personal.setViewportSize({ width: 375, height: 812 });
     await personal.getByRole('button', { name: /Food Burger/ }).click();
@@ -627,6 +636,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(dialog).toBeHidden();
     expect(attempts).toHaveLength(4);
     expect(new Set(attempts).size).toBe(1);
+    await reviewOrder(personal);
     await expect(personal.getByText('Unsent · 1')).toBeVisible();
     await personal.setViewportSize(desktop);
     await expect(personal.getByText('2 × Burger')).toBeVisible();
@@ -676,15 +686,15 @@ async function checkOrders(terminal: Page, personal: Page) {
     await click(personal, 'Done · 240.00');
     personal.off('request', track);
     expect(edits).toEqual(['No onion\u200b']);
-    await click(personal, 'Back');
-    await click(personal, 'Continue order');
+    await click(personal, 'Back to menu');
     await click(terminal, 'Lock');
     await unlock(terminal, 'Inés Luna', '731905');
     await open(terminal);
+    await reviewOrder(terminal);
     await expect(terminal.getByText('No onion')).toBeVisible();
-    await click(terminal, 'Continue order');
+    await click(terminal, 'Back to menu');
     for (const [tab, columns] of [
-        [personal, 3],
+        [personal, 4],
         [terminal, 2],
     ] as const) {
         const cards = tab
@@ -699,7 +709,8 @@ async function checkOrders(terminal: Page, personal: Page) {
             ),
         ).toBe(columns);
     }
-    await click(terminal, 'Ticket 1');
+    await reviewOrder(terminal);
+    await reviewOrder(personal);
     await expect(
         terminal.getByRole('button', { name: 'Edit Burger' }),
     ).toBeInViewport();
@@ -815,6 +826,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     ).toBeVisible();
     await click(terminal, 'Use proposed change');
     await expect(terminal.getByText('12 × Burger')).toBeVisible();
+    await click(terminal, 'Back to menu');
     await terminal.route(
         '**/terminal/orders',
         async (route) => {
@@ -824,6 +836,7 @@ async function checkOrders(terminal: Page, personal: Page) {
         { times: 1 },
     );
     await click(terminal, 'Quick add Water');
+    await reviewOrder(terminal);
     await expect(terminal.getByText('Unsent · 2')).toBeVisible();
     await terminal.route(
         '**/terminal/orders',
@@ -840,6 +853,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     ).toHaveCount(0);
     const waterAttempts: { automatic_retry?: boolean; operation: string }[] =
         [];
+    await click(terminal, 'Back to menu');
     let deniedAt = 0;
     await terminal.route(
         '**/terminal/orders',
@@ -881,34 +895,40 @@ async function checkOrders(terminal: Page, personal: Page) {
     await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();
     const ticket = terminal.getByRole('complementary', { name: 'Ticket' });
-    await click(terminal, 'Food');
+    await click(terminal, 'Back to menu');
+    await terminal.getByLabel('Category').selectOption('Food');
+    await reviewOrder(terminal);
+    await ticket.getByLabel('Table details').click();
     await click(terminal, 'Update guest count');
-    const count = ticket.getByRole('spinbutton', { name: 'Guest count' });
+    const count = drawer.getByRole('spinbutton', { name: 'Guest count' });
     await expect(
         terminal.getByRole('heading', { name: 'Tables' }),
-    ).toBeVisible();
+    ).toBeHidden();
     await expect(count).toBeInViewport();
     await expect(count).toHaveValue('4');
-    await expect(terminal.getByRole('dialog')).toHaveCount(0);
-    await expect(ticket).toContainText('This does not change the bill.');
-    await expect(ticket.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await expect(drawer).toHaveCount(1);
+    await expect(drawer).toContainText('This does not change the bill.');
+    await expect(drawer.getByRole('button', { name: 'Save' })).toBeDisabled();
     await count.fill('2');
     await click(terminal, 'Decrease guest count');
     await expect(count).toHaveValue('1');
     await expect(
-        ticket.getByRole('button', { name: 'Decrease guest count' }),
+        drawer.getByRole('button', { name: 'Decrease guest count' }),
     ).toBeDisabled();
     await click(terminal, 'Increase guest count');
     await click(terminal, 'Increase guest count');
     await expect(count).toHaveValue('3');
     await click(terminal, 'Save');
     await expect(ticket).toContainText('3 guests');
+    await click(terminal, 'Back to menu');
     await expect(
         terminal.getByRole('button', { name: 'Quick add Burger' }),
     ).toBeVisible();
     await expect(
         terminal.getByRole('button', { name: 'Quick add Water' }),
     ).toHaveCount(0);
+    await reviewOrder(terminal);
+    await ticket.getByLabel('Table details').click();
     await expect(ticket).toContainText('12 × Burger');
     await expect(ticket).toContainText('1 × Water');
     await expect(ticket).toContainText('Send to preparation · 1450.00');
@@ -926,7 +946,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     );
     await click(personal, 'Send to preparation · 1450.00');
     await expect(
-        personal.getByRole('button', { name: 'Back', exact: true }),
+        personal.getByRole('button', { name: 'Back to menu', exact: true }),
     ).toBeDisabled();
     await roundCommitted.promise;
     await click(terminal, 'Update guest count');
@@ -940,6 +960,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(ticket).toContainText('5 guests');
     await personal.reload();
     await open(personal);
+    await reviewOrder(personal);
     await expect(
         personal.getByRole('complementary', { name: 'Ticket' }),
     ).toContainText('5 guests');
@@ -947,8 +968,8 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(personal.getByText('MXN 1450.00')).toBeVisible();
     await expect(personal.getByText('Pending', { exact: true })).toBeVisible();
     await expect(personal.getByText('Ready', { exact: true })).toBeVisible();
-    await click(terminal, 'Close');
-    await click(personal, 'Close');
+    await returnToTables(terminal);
+    await returnToTables(personal);
 }
 
 test('personal Service and a stale terminal see the same party without exposing bill details to floor readers', async ({
@@ -996,11 +1017,13 @@ test('personal Service and a stale terminal see the same party without exposing 
     await expect(observer.getByText(/7 guests/)).toBeVisible();
     await page.getByRole('button', { name: 'List' }).click();
     await expect(page.getByText(/7 guests/)).toBeVisible();
-    await page.getByRole('button', { name: 'View bill details · 2' }).click();
+    await page.getByRole('button', { name: 'Open menu · 2' }).click();
+    await reviewOrder(page);
+    await page.getByLabel('Table details').click();
     await expect(
         page.getByRole('complementary', { name: 'Ticket' }),
     ).toContainText('Inés Luna');
-    await page.getByRole('button', { name: 'Close' }).click();
+    await returnToTables(page);
     await page.getByRole('button', { name: 'Open bill · Window' }).click();
     await page.getByLabel('Guest count').fill('5');
     await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
@@ -1040,10 +1063,12 @@ test('personal Service and a stale terminal see the same party without exposing 
     ).toHaveAttribute('aria-pressed', 'true');
     await observer.close();
     const edit = async (tab: Page, table: string, count: string) => {
-        await tab
-            .getByRole('button', { name: `View bill details · ${table}` })
-            .click();
-        await tab.getByRole('button', { name: 'Update guest count' }).click();
+        const target = tab.getByRole('button', {
+            name: `Open menu · ${table}`,
+        });
+        if (tab === page) await target.click({ delay: 600 });
+        else await target.press('Shift+Enter');
+        await expect(tab.getByRole('dialog')).toHaveCount(1);
         await tab.getByRole('spinbutton', { name: 'Guest count' }).fill(count);
     };
     await edit(personal, '2', '2');
@@ -1058,23 +1083,26 @@ test('personal Service and a stale terminal see the same party without exposing 
     });
     await personal.getByRole('button', { name: 'Save', exact: true }).click();
     await corrected.promise;
-    await expect(personal.locator('#order-ticket button:enabled')).toHaveCount(
+    await expect(personal.locator('[role=dialog] button:enabled')).toHaveCount(
         0,
     );
     await expect(personal.getByRole('spinbutton')).not.toBeEditable();
     await page.reload();
     await edit(page, '2', '4');
     await expect(page.getByText(/exceeds the table/)).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeInViewport({ ratio: 1 });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByRole('complementary')).toContainText('4 guests');
+    await expect(page.getByText(/4 guests/)).toBeVisible();
     // Deliver the older correction only after the newer count has reached this tab.
     await personal.evaluate(() =>
         document.dispatchEvent(new Event('visibilitychange')),
     );
-    await expect(personal.locator('#order-ticket')).toContainText('4 guests');
+    await expect(personal.getByRole('dialog')).toContainText('4 guests');
     deliverCorrection.resolve();
     await expect(personal.getByRole('spinbutton')).toHaveCount(0);
-    await expect(personal.getByRole('complementary')).toContainText('4 guests');
+    await expect(personal.getByText(/4 guests/)).toBeVisible();
     await personal.unrouteAll({ behavior: 'wait' });
     await personal.reload();
     await expect(personal.getByText(/4 guests/)).toBeVisible();
@@ -1082,27 +1110,25 @@ test('personal Service and a stale terminal see the same party without exposing 
     await expect(personal.getByText(/4 guests/)).toBeVisible();
     await edit(personal, '2', '9');
     await personal
-        .locator('#order-ticket')
-        .getByRole('button', { name: 'Back' })
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Cancel' })
         .click();
     await personal.reload();
-    await personal
-        .getByRole('button', { name: 'View bill details · 2' })
-        .click();
+    await personal.getByRole('button', { name: 'Open menu · 2' }).click();
+    await reviewOrder(personal);
     await expect(personal.getByRole('complementary')).toContainText('4 guests');
-    await personal.getByRole('button', { name: 'Close' }).click();
+    await returnToTables(personal);
     await edit(page, 'Window', '8');
     await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByRole('complementary')).toContainText('8 guests');
-    await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByText(/8 guests/)).toBeVisible();
     await checkOrders(page, personal);
     await page.getByRole('button', { name: 'Switch employee' }).click();
     await unlock(page, 'Ana López', '385107');
     await expect(page.getByText(/8 guests/)).toBeVisible();
     await expect(
         page.getByRole('button', {
-            name: /Open bill|View bill details|Update guest count/,
+            name: /Open bill|Open menu|View bill details|Update guest count/,
         }),
     ).toHaveCount(0);
     // Commit the write but withhold its response. Recovery must only read.
@@ -1121,5 +1147,19 @@ test('personal Service and a stale terminal see the same party without exposing 
     await expect(personal.getByRole('dialog')).toHaveCount(0);
     await expect(personal.getByText(/6 guests/)).toBeVisible();
     expect(submissions).toBe(1);
+    await personal.unrouteAll();
+    await edit(personal, 'Window', '3');
+    sql(`UPDATE bills SET visit_ended_at = CURRENT_TIMESTAMP WHERE dining_table_id IN (
+        SELECT dining_tables.id FROM dining_tables JOIN branches ON branches.id = dining_tables.branch_id
+        JOIN teams ON teams.id = branches.restaurant_id WHERE teams.slug = 'casa-cobre' AND dining_tables.name = 'Window'
+    )`);
+    await personal.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(
+        personal.getByText('This table changed. Check the updated floor.'),
+    ).toBeVisible();
+    await expect(personal.getByRole('dialog')).toHaveCount(0);
+    await expect(
+        personal.getByRole('button', { name: 'Open bill · Window' }),
+    ).toHaveAttribute('aria-expanded', 'false');
     await context.close();
 });

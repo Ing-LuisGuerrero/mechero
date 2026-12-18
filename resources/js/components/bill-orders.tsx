@@ -1,6 +1,6 @@
 import {
-    ArrowDown,
     ArrowLeft,
+    ReceiptText,
     ChevronDown,
     ChevronRight,
     Minus,
@@ -9,23 +9,17 @@ import {
     RefreshCw,
     Search,
     Trash2,
-    X,
 } from 'lucide-react';
 import {
     useEffect,
     useEffectEvent,
     useRef,
     useState,
-    type PointerEvent,
     type ReactNode,
 } from 'react';
+import ServiceDrawer from '@/components/service-drawer';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
@@ -142,16 +136,12 @@ function subtotal(items: { unit_price: string; quantity: number }[]) {
 function Catalog({
     orders,
     hidden,
-    back,
-    ticket,
     pick,
     quick,
     disabled,
 }: {
     orders: Orders;
     hidden: boolean;
-    back: () => void;
-    ticket: () => void;
     pick: (product: Product) => void;
     quick: (product: Product) => void;
     disabled: boolean;
@@ -179,30 +169,10 @@ function Catalog({
             data-catalog
             hidden={hidden}
             aria-label="Menu"
-            className="min-w-0 flex-1 space-y-4 p-3 sm:p-6"
+            className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-3 pb-3 md:px-5"
         >
-            <div className="flex flex-wrap items-center gap-2">
-                <Button
-                    variant="ghost"
-                    className="h-11 rounded-full"
-                    disabled={disabled}
-                    onClick={back}
-                >
-                    <ArrowLeft />
-                    Back
-                </Button>
-                <h2 className="grow text-2xl font-bold tracking-tight sm:text-3xl">
-                    Menu
-                </h2>
-                <Button
-                    variant="outline"
-                    className="h-11 rounded-full lg:hidden"
-                    onClick={ticket}
-                >
-                    Ticket {orders.draft.length || ''}
-                    <ArrowDown />
-                </Button>
-                <div className="relative w-full sm:w-60">
+            <div className="sticky top-0 z-10 flex items-center gap-2 bg-white pb-2 dark:bg-zinc-900">
+                <div className="relative min-w-0 flex-1">
                     <Search className="absolute top-3 left-3 size-5 text-zinc-500" />
                     <Input
                         type="search"
@@ -210,30 +180,33 @@ function Catalog({
                         aria-label="Search menu"
                         placeholder="Search menu"
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(e) => {
+                            setSearch(e.target.value);
+                            e.currentTarget.closest('section')?.scrollTo(0, 0);
+                        }}
                     />
                 </div>
-            </div>
-            <div
-                className="flex [scrollbar-width:thin] gap-2 overflow-x-auto"
-                role="group"
-                aria-label="Categories"
-            >
-                {[undefined, ...categories].map((c) => (
-                    <Button
-                        key={JSON.stringify(c) ?? 'all'}
-                        variant="ghost"
-                        className="h-11 max-w-full shrink-0 rounded-full border bg-white font-semibold aria-pressed:bg-zinc-800 aria-pressed:text-white dark:bg-zinc-900 dark:aria-pressed:bg-white dark:aria-pressed:text-zinc-900"
-                        aria-pressed={active === c}
-                        onClick={() => setCategory(c)}
+                <div className="relative w-[38%] max-w-52">
+                    <select
+                        aria-label="Category"
+                        value={active ?? ''}
+                        onChange={(e) => {
+                            setCategory(e.target.value || undefined);
+                            e.currentTarget.closest('section')?.scrollTo(0, 0);
+                        }}
+                        className="h-11 w-full appearance-none truncate rounded-full border bg-background pr-7 pl-3 text-sm font-medium"
                     >
-                        <span className="truncate">{c ?? 'All'}</span>
-                    </Button>
-                ))}
+                        <option value="">All items</option>
+                        {categories.map((c) => (
+                            <option key={c}>{c}</option>
+                        ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-3.5 right-3 size-4" />
+                </div>
             </div>
             <fieldset
                 disabled={disabled}
-                className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4"
+                className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 lg:gap-3"
             >
                 {!products.length && (
                     <p className="col-span-full text-muted-foreground">
@@ -254,7 +227,7 @@ function Catalog({
                             )}
                         >
                             <button
-                                className="flex min-h-36 w-full flex-col items-start gap-3 rounded-[20px] p-3 text-left wrap-anywhere sm:min-h-44 sm:p-5"
+                                className="flex min-h-28 w-full flex-col items-start gap-1 rounded-[20px] p-2.5 text-left wrap-anywhere sm:min-h-32 sm:p-4"
                                 onClick={() => pick(p)}
                             >
                                 <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
@@ -300,88 +273,6 @@ function Catalog({
                 })}
             </fieldset>
         </section>
-    );
-}
-
-function DrawerHandle({
-    compact,
-    disabled,
-    toggle,
-    dismiss,
-    blocked,
-}: {
-    compact: boolean;
-    disabled: boolean;
-    toggle: () => void;
-    dismiss: () => void;
-    blocked: string | undefined;
-}) {
-    const start = useRef<number | null>(null);
-    const [cue, setCue] = useState('');
-    function drag(e: PointerEvent<HTMLButtonElement>, release = false) {
-        if (start.current === null || !e.isPrimary) return;
-        const sheet = e.currentTarget.parentElement!;
-        const delta = e.clientY - start.current;
-        const close = compact && delta >= 92 && !blocked;
-        const snap = compact ? delta <= -56 : delta >= 56;
-        if (
-            release ||
-            e.type === 'pointercancel' ||
-            e.type === 'lostpointercapture'
-        ) {
-            start.current = null;
-            setCue('');
-            if (release && close) return dismiss();
-            sheet.style.removeProperty('--pull');
-            sheet.style.removeProperty('transition');
-            if (release && (snap || (!cue && Math.abs(delta) < 5))) toggle();
-            return;
-        }
-        if (Math.abs(delta) < 5 && !cue) return;
-        const distance = compact
-            ? Math.min(delta, blocked ? 16 : 160)
-            : Math.max(-10, delta);
-        sheet.style.transition = 'none';
-        sheet.style.setProperty('--pull', `${distance}px`);
-        const action = !compact ? 'collapse' : delta < 0 ? 'expand' : 'close';
-        setCue(
-            blocked && action === 'close'
-                ? blocked
-                : `${close || snap ? 'Release' : 'Pull'} to ${action}`,
-        );
-    }
-    return (
-        <button
-            className="relative flex h-12 w-full shrink-0 touch-none items-center justify-center select-none lg:hidden"
-            aria-label={compact ? 'Expand product' : 'Collapse product'}
-            aria-expanded={!compact}
-            disabled={disabled}
-            onPointerDown={(e) => {
-                if (disabled || !e.isPrimary || e.button !== 0) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                start.current = e.clientY;
-            }}
-            onPointerMove={(e) => drag(e)}
-            onPointerUp={(e) => drag(e, true)}
-            onPointerCancel={drag}
-            onLostPointerCapture={drag}
-            onClick={(e) => {
-                if (!e.detail) toggle();
-            }}
-        >
-            {!compact && !cue && (
-                <span className="absolute left-4 flex items-center gap-1 text-sm font-semibold text-orange-700 dark:text-orange-300">
-                    Collapse <ChevronDown className="size-4" />
-                </span>
-            )}
-            {cue ? (
-                <span className="text-sm font-semibold text-orange-700 dark:text-orange-300">
-                    {cue}
-                </span>
-            ) : (
-                <span className="h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-600" />
-            )}
-        </button>
     );
 }
 
@@ -485,224 +376,209 @@ function DishDetail({
         ).onfinish = close;
     }
     return (
-        <Dialog
-            open
-            onOpenChange={(open) => {
-                if (!open) dismiss();
-            }}
+        <ServiceDrawer
+            label="product"
+            ref={sheet}
+            compact={compact}
+            toggle={() => setCompact(!compact)}
+            disabled={adding}
+            closeDisabled={(busy && !line) || !!newerDraft}
+            dismiss={dismiss}
+            blocked={blocked}
         >
-            <DialogContent
-                onOpenAutoFocus={(e) => {
-                    e.preventDefault();
-                    (e.currentTarget as HTMLElement).focus();
-                }}
-                ref={sheet}
-                closeDisabled={(busy && !line) || newerDraft}
-                data-compact={compact}
-                overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
-                className="dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:max-w-[min(95vw,780px)] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
-            >
-                <DrawerHandle
-                    compact={compact}
-                    disabled={adding}
-                    toggle={() => setCompact(!compact)}
-                    dismiss={dismiss}
-                    blocked={blocked}
-                />
-                <div className="grid min-h-0 grow content-start overflow-y-auto overscroll-contain lg:grid-cols-[40%_1fr]">
-                    <div className="space-y-1 px-5 lg:min-h-64 lg:space-y-3 lg:bg-orange-50 lg:p-8 lg:dark:bg-orange-950/40">
-                        <p className="text-sm font-medium text-muted-foreground lg:text-orange-800 lg:dark:text-orange-300">
-                            <span className="lg:hidden">Table {table} · </span>
-                            {product?.category ?? 'Unsent'}
-                        </p>
-                        <DialogTitle className="text-2xl font-bold tracking-tight lg:text-3xl">
-                            {line?.name ?? product?.name}
-                        </DialogTitle>
-                        {product?.description && (
-                            <p
-                                className={cn(
-                                    'text-sm',
-                                    compact && 'max-lg:hidden',
-                                )}
-                            >
-                                {product.description}
-                            </p>
-                        )}
-                        <p className="font-semibold tabular-nums">
-                            {currency} {price} each
-                        </p>
-                    </div>
-                    {compact && (
-                        <button
-                            disabled={adding}
-                            className="mx-5 flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold text-orange-700 lg:hidden dark:text-orange-300"
-                            onClick={() => {
-                                setCompact(false);
-                                setNoteOpen(true);
-                            }}
-                        >
-                            <Pencil className="size-4 shrink-0" />
-                            <span className="truncate">
-                                {dish.note?.trim() || 'Add note'}
-                            </span>
-                            <ChevronRight className="size-4 shrink-0" />
-                        </button>
-                    )}
-                    <div
-                        className={cn(
-                            'max-lg:m-5 max-lg:rounded-2xl max-lg:border lg:space-y-4 lg:p-8',
-                            compact && 'max-lg:hidden',
-                            noteOpen && 'max-lg:border-orange-400',
-                        )}
-                    >
-                        <DialogDescription className="pr-8 max-lg:sr-only">
-                            {line ? 'Edit item' : 'Add item'} · Table {table}
-                        </DialogDescription>
-                        <button
-                            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 text-left lg:hidden"
-                            aria-expanded={noteOpen}
-                            disabled={adding}
-                            aria-controls="dish-note"
-                            onClick={() => setNoteOpen(!noteOpen)}
-                        >
-                            <span className="min-w-0 font-semibold">
-                                Note
-                                {!noteOpen && (
-                                    <span className="block truncate text-sm font-normal text-muted-foreground">
-                                        {dish.note?.trim() || 'Optional'}
-                                    </span>
-                                )}
-                            </span>
-                            {noteOpen ? (
-                                <Minus className="size-5 shrink-0 text-orange-700" />
-                            ) : (
-                                <Plus className="size-5 shrink-0" />
-                            )}
-                        </button>
-                        <Label
-                            htmlFor="dish-note"
-                            className="text-base font-semibold max-lg:sr-only"
-                        >
-                            Note (optional)
-                        </Label>
-                        <textarea
-                            id="dish-note"
-                            disabled={adding}
-                            onBlur={save}
-                            placeholder="e.g. No onion"
-                            rows={4}
+            <div className="grid min-h-0 grow content-start overflow-y-auto overscroll-contain lg:grid-cols-[40%_1fr]">
+                <div className="space-y-1 px-5 lg:min-h-64 lg:space-y-3 lg:bg-orange-50 lg:p-8 lg:dark:bg-orange-950/40">
+                    <p className="text-sm font-medium text-muted-foreground lg:text-orange-800 lg:dark:text-orange-300">
+                        <span className="lg:hidden">Table {table} · </span>
+                        {product?.category ?? 'Unsent'}
+                    </p>
+                    <DialogTitle className="text-2xl font-bold tracking-tight lg:text-3xl">
+                        {line?.name ?? product?.name}
+                    </DialogTitle>
+                    {product?.description && (
+                        <p
                             className={cn(
-                                'w-full rounded-2xl border bg-transparent p-3 text-base focus-visible:outline-orange-600 max-lg:mx-3 max-lg:mb-3 max-lg:w-[calc(100%-1.5rem)] max-lg:resize-none max-lg:bg-zinc-50 max-lg:dark:bg-zinc-800',
-                                !noteOpen && 'max-lg:hidden',
+                                'text-sm',
+                                compact && 'max-lg:hidden',
                             )}
-                            maxLength={1000}
-                            value={dish.note ?? ''}
-                            onChange={(e) =>
-                                setDish({ ...dish, note: e.target.value })
-                            }
-                        />
-                    </div>
+                        >
+                            {product.description}
+                        </p>
+                    )}
+                    <p className="font-semibold tabular-nums">
+                        {currency} {price} each
+                    </p>
                 </div>
-                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
-                    {(review || retry) && (
-                        <p
-                            role="alert"
-                            className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
-                        >
-                            {newerDraft
-                                ? 'Retry to confirm the previous save and apply your latest changes.'
-                                : retry
-                                  ? 'Could not confirm the save. You can safely retry.'
-                                  : 'This item changed on another device. Review before saving.'}
-                        </p>
+                {compact && (
+                    <button
+                        disabled={adding}
+                        className="mx-5 flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold text-orange-700 lg:hidden dark:text-orange-300"
+                        onClick={() => {
+                            setCompact(false);
+                            setNoteOpen(true);
+                        }}
+                    >
+                        <Pencil className="size-4 shrink-0" />
+                        <span className="truncate">
+                            {dish.note?.trim() || 'Add note'}
+                        </span>
+                        <ChevronRight className="size-4 shrink-0" />
+                    </button>
+                )}
+                <div
+                    className={cn(
+                        'max-lg:m-5 max-lg:rounded-2xl max-lg:border lg:space-y-4 lg:p-8',
+                        compact && 'max-lg:hidden',
+                        noteOpen && 'max-lg:border-orange-400',
                     )}
-                    {!dish.quantity && (
-                        <p
-                            id="quantity-error"
-                            role="alert"
-                            className="w-full text-sm font-medium text-destructive"
-                        >
-                            Enter a quantity from 1 to 9999.
-                        </p>
-                    )}
-                    <div className="flex items-center justify-between rounded-full max-lg:bg-zinc-100 max-sm:w-full lg:border max-lg:dark:bg-zinc-800">
-                        <Button
-                            variant="ghost"
-                            className={icon}
-                            aria-label="Decrease quantity"
-                            disabled={adding || dish.quantity <= 1}
-                            onClick={() =>
-                                setDish({
-                                    ...dish,
-                                    quantity: dish.quantity - 1,
-                                })
-                            }
-                        >
-                            <Minus />
-                        </Button>
-                        <Input
-                            aria-label="Quantity"
-                            disabled={adding}
-                            onBlur={save}
-                            aria-invalid={!dish.quantity}
-                            aria-describedby={
-                                !dish.quantity ? 'quantity-error' : undefined
-                            }
-                            className="h-11 w-16 border-0 bg-transparent text-center font-semibold shadow-none"
-                            inputMode="numeric"
-                            value={dish.quantity || ''}
-                            onChange={(e) => {
-                                if (/^\d{0,4}$/.test(e.target.value))
-                                    setDish({
-                                        ...dish,
-                                        quantity: Number(e.target.value),
-                                    });
-                            }}
-                        />
-                        <Button
-                            variant="ghost"
-                            className={icon}
-                            aria-label="Increase quantity"
-                            disabled={adding || dish.quantity >= 9999}
-                            onClick={() =>
-                                setDish({
-                                    ...dish,
-                                    quantity: dish.quantity + 1,
-                                })
-                            }
-                        >
-                            <Plus />
-                        </Button>
-                    </div>
-                    <Button
-                        className={cn(
-                            primary,
-                            'grow basis-52 max-lg:rounded-full lg:max-w-80',
+                >
+                    <DialogDescription className="pr-8 max-lg:sr-only">
+                        {line ? 'Edit item' : 'Add item'} · Table {table}
+                    </DialogDescription>
+                    <button
+                        className="flex min-h-14 w-full items-center justify-between gap-3 px-4 text-left lg:hidden"
+                        aria-expanded={noteOpen}
+                        disabled={adding}
+                        aria-controls="dish-note"
+                        onClick={() => setNoteOpen(!noteOpen)}
+                    >
+                        <span className="min-w-0 font-semibold">
+                            Note
+                            {!noteOpen && (
+                                <span className="block truncate text-sm font-normal text-muted-foreground">
+                                    {dish.note?.trim() || 'Optional'}
+                                </span>
+                            )}
+                        </span>
+                        {noteOpen ? (
+                            <Minus className="size-5 shrink-0 text-orange-700" />
+                        ) : (
+                            <Plus className="size-5 shrink-0" />
                         )}
-                        disabled={saving || (!retry && !dish.quantity)}
-                        onClick={
-                            retry ??
-                            review ??
-                            (() =>
-                                line
-                                    ? dismiss()
-                                    : apply({
-                                          action: 'add',
-                                          product: product!.id,
-                                          ...dish,
-                                      }))
+                    </button>
+                    <Label
+                        htmlFor="dish-note"
+                        className="text-base font-semibold max-lg:sr-only"
+                    >
+                        Note (optional)
+                    </Label>
+                    <textarea
+                        id="dish-note"
+                        disabled={adding}
+                        onBlur={save}
+                        placeholder="e.g. No onion"
+                        rows={4}
+                        className={cn(
+                            'w-full rounded-2xl border bg-transparent p-3 text-base focus-visible:outline-orange-600 max-lg:mx-3 max-lg:mb-3 max-lg:w-[calc(100%-1.5rem)] max-lg:resize-none max-lg:bg-zinc-50 max-lg:dark:bg-zinc-800',
+                            !noteOpen && 'max-lg:hidden',
+                        )}
+                        maxLength={1000}
+                        value={dish.note ?? ''}
+                        onChange={(e) =>
+                            setDish({ ...dish, note: e.target.value })
+                        }
+                    />
+                </div>
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
+                {(review || retry) && (
+                    <p
+                        role="alert"
+                        className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
+                    >
+                        {newerDraft
+                            ? 'Retry to confirm the previous save and apply your latest changes.'
+                            : retry
+                              ? 'Could not confirm the save. You can safely retry.'
+                              : 'This item changed on another device. Review before saving.'}
+                    </p>
+                )}
+                {!dish.quantity && (
+                    <p
+                        id="quantity-error"
+                        role="alert"
+                        className="w-full text-sm font-medium text-destructive"
+                    >
+                        Enter a quantity from 1 to 9999.
+                    </p>
+                )}
+                <div className="flex items-center justify-between rounded-full max-lg:bg-zinc-100 max-sm:w-full lg:border max-lg:dark:bg-zinc-800">
+                    <Button
+                        variant="ghost"
+                        className={icon}
+                        aria-label="Decrease quantity"
+                        disabled={adding || dish.quantity <= 1}
+                        onClick={() =>
+                            setDish({
+                                ...dish,
+                                quantity: dish.quantity - 1,
+                            })
                         }
                     >
-                        {actionLabel()}
-                        {!review &&
-                            !retry &&
-                            !reconnecting &&
-                            dish.quantity > 0 &&
-                            ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
+                        <Minus />
                     </Button>
-                </footer>
-            </DialogContent>
-        </Dialog>
+                    <Input
+                        aria-label="Quantity"
+                        disabled={adding}
+                        onBlur={save}
+                        aria-invalid={!dish.quantity}
+                        aria-describedby={
+                            !dish.quantity ? 'quantity-error' : undefined
+                        }
+                        className="h-11 w-16 border-0 bg-transparent text-center font-semibold shadow-none"
+                        inputMode="numeric"
+                        value={dish.quantity || ''}
+                        onChange={(e) => {
+                            if (/^\d{0,4}$/.test(e.target.value))
+                                setDish({
+                                    ...dish,
+                                    quantity: Number(e.target.value),
+                                });
+                        }}
+                    />
+                    <Button
+                        variant="ghost"
+                        className={icon}
+                        aria-label="Increase quantity"
+                        disabled={adding || dish.quantity >= 9999}
+                        onClick={() =>
+                            setDish({
+                                ...dish,
+                                quantity: dish.quantity + 1,
+                            })
+                        }
+                    >
+                        <Plus />
+                    </Button>
+                </div>
+                <Button
+                    className={cn(
+                        primary,
+                        'grow basis-52 max-lg:rounded-full lg:max-w-80',
+                    )}
+                    disabled={saving || (!retry && !dish.quantity)}
+                    onClick={
+                        retry ??
+                        review ??
+                        (() =>
+                            line
+                                ? dismiss()
+                                : apply({
+                                      action: 'add',
+                                      product: product!.id,
+                                      ...dish,
+                                  }))
+                    }
+                >
+                    {actionLabel()}
+                    {!review &&
+                        !retry &&
+                        !reconnecting &&
+                        dish.quantity > 0 &&
+                        ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
+                </Button>
+            </footer>
+        </ServiceDrawer>
     );
 }
 
@@ -812,19 +688,21 @@ function DraftItem({
 }
 
 export default function BillOrders({
+    inactive,
+    guests,
     bill,
     table,
     request,
     editGuests,
-    guestEditor,
     close,
     children,
 }: {
-    bill?: number;
+    inactive: boolean;
+    guests: number;
+    bill: number;
     table: string;
     request: OrderRequest;
     editGuests?: () => void;
-    guestEditor?: ReactNode;
     close: () => void;
     children: ReactNode;
 }) {
@@ -842,8 +720,7 @@ export default function BillOrders({
         savedNote?: string | null;
     }>();
     const [rejected, setRejected] = useState<Change>();
-    const [menu, setMenu] = useState(false);
-    const ticket = useRef<HTMLElement>(null);
+    const [review, setReview] = useState(false);
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<AbortController | null>(null);
     // An autosave can return after the waiter has continued typing.
@@ -857,7 +734,7 @@ export default function BillOrders({
         setDetail({ line: id, dish: { quantity, note } });
     }
     function showTicket() {
-        ticket.current?.scrollIntoView({ block: 'nearest' });
+        setReview(true);
         items.current?.scrollTo({ top: 0 });
     }
     function dismiss() {
@@ -869,7 +746,7 @@ export default function BillOrders({
         id?: string,
         resumedOnline = false,
     ) {
-        if (!bill || running.current) return;
+        if (running.current) return;
         const controller = new AbortController();
         running.current = controller;
         if (operation.action !== 'view' && operation.action !== 'send')
@@ -905,7 +782,6 @@ export default function BillOrders({
                         current && { ...current, savedNote: operation.note },
                 );
             }
-            if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
         } catch {
             if (controller.signal.aborted) return;
             setFailed({ operation, id });
@@ -922,12 +798,13 @@ export default function BillOrders({
         ? () => void apply(failed.operation, failed.id)
         : undefined;
     const load = useEffectEvent(() => void apply({ action: 'view' }));
-    const editingGuests = !!guestEditor;
+    const catalog = orders?.canOrder && !review && !failed;
+    const backToMenu = !catalog && orders?.canOrder && !failed;
+    function showMenu() {
+        setReview(false);
+    }
     useEffect(() => {
-        ticket.current?.scrollIntoView({ block: 'nearest' });
-    }, [bill, editingGuests]);
-    useEffect(() => {
-        if (bill) load();
+        load();
         return () => {
             running.current?.abort();
             running.current = null;
@@ -951,16 +828,47 @@ export default function BillOrders({
                 ? 'An item is unavailable. Nothing was submitted.'
                 : '';
     return (
-        <>
-            {menu && orders && (
+        <section
+            data-workspace
+            className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col bg-white dark:bg-zinc-900"
+        >
+            <header className="flex items-center gap-2 px-3 py-1 md:px-5">
+                <Button
+                    variant="ghost"
+                    disabled={busy}
+                    className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
+                    aria-label={backToMenu ? 'Back to menu' : 'Tables'}
+                    onClick={backToMenu ? showMenu : close}
+                >
+                    <ArrowLeft />
+                    {backToMenu ? 'Menu' : 'Tables'}
+                </Button>
+                <div className="ml-auto flex min-w-0 items-baseline gap-x-2">
+                    <h2 className="truncate text-lg font-bold tracking-tight">
+                        {backToMenu ? 'Order · ' : ''}Table {table}
+                    </h2>
+                    {catalog && (
+                        <span className="shrink-0 text-sm text-muted-foreground">
+                            {guests} {guests === 1 ? 'guest' : 'guests'}
+                        </span>
+                    )}
+                </div>
+                {!catalog && !failed && !conflict && (
+                    <Button
+                        variant="ghost"
+                        className={icon}
+                        disabled={busy}
+                        aria-label="Refresh bill"
+                        onClick={() => void apply({ action: 'view' })}
+                    >
+                        <RefreshCw />
+                    </Button>
+                )}
+            </header>
+            {orders?.canOrder && (
                 <Catalog
                     orders={orders}
-                    hidden={editingGuests}
-                    back={() => {
-                        setMenu(false);
-                        window.scrollTo({ top: 0 });
-                    }}
-                    ticket={showTicket}
+                    hidden={!catalog}
                     pick={(product) =>
                         setDetail({
                             product,
@@ -978,204 +886,198 @@ export default function BillOrders({
                     disabled={busy || !!conflict || !!failed}
                 />
             )}
-            <aside
-                id="order-ticket"
-                ref={ticket}
-                aria-label="Ticket"
-                className="flex min-w-0 flex-col gap-4 border-zinc-200 bg-white p-4 text-sm wrap-anywhere tabular-nums max-lg:mx-3 max-lg:mb-4 max-lg:rounded-[20px] max-lg:border max-md:scroll-mb-20 sm:p-6 lg:sticky lg:top-0 lg:h-[calc(100dvh-4.5625rem)] lg:min-h-96 lg:w-[clamp(348px,32%,475px)] lg:shrink-0 lg:self-start lg:border-l dark:border-zinc-800 dark:bg-zinc-900"
-            >
-                <header className="space-y-1">
-                    <div className="flex items-center gap-2">
-                        <h2 className="text-2xl font-bold tracking-tight">
-                            Table {table}
-                        </h2>
-                        <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
-                            Open
-                        </span>
-                        {!guestEditor && (
-                            <div className="ml-auto flex">
-                                {!conflict && !failed && (
-                                    <Button
-                                        variant="ghost"
-                                        className={icon}
-                                        disabled={busy}
-                                        aria-label="Refresh bill"
-                                        onClick={() =>
-                                            void apply({ action: 'view' })
-                                        }
+            {catalog && (
+                <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+                    <Button
+                        className={cn(primary, 'w-full rounded-full')}
+                        onClick={showTicket}
+                    >
+                        <ReceiptText />
+                        Review order{' '}
+                        {orders.draft.length > 0 &&
+                            `· ${subtotal(orders.draft)}`}
+                    </Button>
+                </div>
+            )}
+            {!catalog && (
+                <aside
+                    id="order-ticket"
+                    aria-label="Ticket"
+                    className="flex min-h-0 flex-1 flex-col px-3 pb-[max(8px,env(safe-area-inset-bottom))] text-sm wrap-anywhere tabular-nums md:px-5"
+                >
+                    {failed ? (
+                        <div role="alert" className="grid gap-3">
+                            {failed.operation.action === 'view'
+                                ? 'Could not load the bill.'
+                                : 'Could not confirm the change. You can safely retry.'}
+                            <Button onClick={retry}>Retry</Button>
+                        </div>
+                    ) : !orders ? (
+                        <p role="status">Loading items…</p>
+                    ) : (
+                        <>
+                            <div
+                                ref={items}
+                                className="min-h-0 grow space-y-3 overflow-y-auto overscroll-contain border-t pb-2"
+                            >
+                                <details
+                                    open={inactive || !orders.canOrder}
+                                    className="group border-b text-xs text-muted-foreground"
+                                >
+                                    <summary
+                                        aria-label="Table details"
+                                        className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium"
                                     >
-                                        <RefreshCw />
-                                    </Button>
+                                        <ChevronDown className="size-4 group-open:rotate-180" />
+                                        Table details
+                                        <span className="ml-auto">
+                                            {guests}{' '}
+                                            {guests === 1 ? 'guest' : 'guests'}
+                                        </span>
+                                    </summary>
+                                    <div className="space-y-1 pb-2">
+                                        {children}
+                                        {editGuests && (
+                                            <Button
+                                                variant="ghost"
+                                                className="-ml-3 h-11 text-orange-700 dark:text-orange-400"
+                                                disabled={busy}
+                                                onClick={editGuests}
+                                            >
+                                                <Pencil />
+                                                Update guest count
+                                            </Button>
+                                        )}
+                                    </div>
+                                </details>
+                                {notice && (
+                                    <p
+                                        role="status"
+                                        className="rounded-xl bg-orange-50 p-3 text-orange-950"
+                                    >
+                                        {notice}{' '}
+                                        {!orders.rounds &&
+                                            orders.warnings?.join(' ')}
+                                    </p>
                                 )}
-                                <Button
-                                    variant="ghost"
-                                    className={icon}
-                                    aria-label="Close"
-                                    disabled={busy}
-                                    onClick={close}
-                                >
-                                    <X />
-                                </Button>
-                            </div>
-                        )}
-                    </div>
-                    <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-                        {children}
-                    </div>
-                    {editGuests && !guestEditor && (
-                        <Button
-                            variant="ghost"
-                            className="-ml-3 h-11 rounded-xl text-orange-700 dark:text-orange-400"
-                            disabled={busy}
-                            onClick={editGuests}
-                        >
-                            <Pencil />
-                            Update guest count
-                        </Button>
-                    )}
-                </header>
-                {guestEditor ? (
-                    <div className="grid gap-4 border-t pt-4 lg:overflow-y-auto">
-                        {guestEditor}
-                    </div>
-                ) : failed ? (
-                    <div role="alert" className="grid gap-3">
-                        {failed.operation.action === 'view'
-                            ? 'Could not load the bill.'
-                            : 'Could not confirm the change. You can safely retry.'}
-                        <Button onClick={retry}>Retry</Button>
-                    </div>
-                ) : !orders ? (
-                    <p role="status">Loading items…</p>
-                ) : (
-                    <>
-                        <div
-                            ref={items}
-                            className="min-h-0 grow space-y-5 border-t pt-4 lg:overflow-y-auto"
-                        >
-                            {notice && (
-                                <p
-                                    role="status"
-                                    className="rounded-xl bg-orange-50 p-3 text-orange-950"
-                                >
-                                    {notice}{' '}
-                                    {!orders.rounds &&
-                                        orders.warnings?.join(' ')}
-                                </p>
-                            )}
-                            {reconnecting && <p role="status">Reconnecting…</p>}
-                            {conflict && saved ? (
-                                <fieldset
-                                    disabled={busy}
-                                    role="alert"
-                                    className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
-                                >
-                                    <strong>
-                                        {orders.issue === 'conflict'
-                                            ? `${saved.name} changed on another device`
-                                            : `Review changes to ${saved.name}`}
-                                    </strong>
-                                    <p>
-                                        Saved: {saved.quantity} ·{' '}
-                                        {saved.note || 'No note'}
-                                    </p>
-                                    <p>
-                                        Proposed:{' '}
-                                        {conflict.action === 'remove'
-                                            ? 'Remove item'
-                                            : `${conflict.quantity} · ${conflict.note || 'No note'}`}
-                                    </p>
-                                    <Button
-                                        variant="outline"
-                                        className="h-11 rounded-xl"
-                                        onClick={dismiss}
+                                {reconnecting && (
+                                    <p role="status">Reconnecting…</p>
+                                )}
+                                {conflict && saved ? (
+                                    <fieldset
+                                        disabled={busy}
+                                        role="alert"
+                                        className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
                                     >
-                                        Keep saved
-                                    </Button>
-                                    <Button
-                                        className={primary}
-                                        onClick={() =>
-                                            void apply({
-                                                ...conflict,
-                                                version: saved.version,
-                                            })
-                                        }
-                                    >
-                                        Use proposed change
-                                    </Button>
-                                </fieldset>
-                            ) : (
-                                <>
-                                    {(orders.draft.length > 0 || menu) && (
-                                        <fieldset
-                                            disabled={busy}
-                                            className="min-w-0 space-y-3"
+                                        <strong>
+                                            {orders.issue === 'conflict'
+                                                ? `${saved.name} changed on another device`
+                                                : `Review changes to ${saved.name}`}
+                                        </strong>
+                                        <p>
+                                            Saved: {saved.quantity} ·{' '}
+                                            {saved.note || 'No note'}
+                                        </p>
+                                        <p>
+                                            Proposed:{' '}
+                                            {conflict.action === 'remove'
+                                                ? 'Remove item'
+                                                : `${conflict.quantity} · ${conflict.note || 'No note'}`}
+                                        </p>
+                                        <Button
+                                            variant="outline"
+                                            className="h-11 rounded-xl"
+                                            onClick={dismiss}
                                         >
-                                            <h3 className="font-semibold text-orange-800 dark:text-orange-300">
-                                                Unsent · {orders.draft.length}
-                                            </h3>
-                                            {!orders.draft.length && (
+                                            Keep saved
+                                        </Button>
+                                        <Button
+                                            className={primary}
+                                            onClick={() =>
+                                                void apply({
+                                                    ...conflict,
+                                                    version: saved.version,
+                                                })
+                                            }
+                                        >
+                                            Use proposed change
+                                        </Button>
+                                    </fieldset>
+                                ) : (
+                                    <>
+                                        {(orders.draft.length > 0 ||
+                                            orders.canOrder) && (
+                                            <fieldset
+                                                disabled={busy}
+                                                className="min-w-0 space-y-3"
+                                            >
+                                                <h3 className="font-semibold text-orange-800 dark:text-orange-300">
+                                                    Unsent ·{' '}
+                                                    {orders.draft.length}
+                                                </h3>
+                                                {!orders.draft.length && (
+                                                    <p className="text-muted-foreground">
+                                                        Select a product to
+                                                        start a round.
+                                                    </p>
+                                                )}
+                                                {orders.draft.map((item) => (
+                                                    <DraftItem
+                                                        key={item.id}
+                                                        item={item}
+                                                        canOrder={
+                                                            orders.canOrder
+                                                        }
+                                                        edit={
+                                                            orders.canOrder
+                                                                ? () =>
+                                                                      edit(item)
+                                                                : undefined
+                                                        }
+                                                        apply={apply}
+                                                    />
+                                                ))}
+                                            </fieldset>
+                                        )}
+                                        {!orders.canOrder &&
+                                            !orders.draft.length &&
+                                            !orders.rounds?.length && (
                                                 <p className="text-muted-foreground">
-                                                    Select a product to start a
-                                                    round.
+                                                    {orders.rounds
+                                                        ? 'No items yet.'
+                                                        : 'No unsent items.'}
                                                 </p>
                                             )}
-                                            {orders.draft.map((item) => (
-                                                <DraftItem
-                                                    key={item.id}
-                                                    item={item}
-                                                    canOrder={orders.canOrder}
-                                                    edit={
-                                                        menu
-                                                            ? () => edit(item)
-                                                            : undefined
-                                                    }
-                                                    apply={apply}
-                                                />
-                                            ))}
-                                        </fieldset>
-                                    )}
-                                    {!menu &&
-                                        !orders.draft.length &&
-                                        !orders.rounds?.length && (
-                                            <p className="text-muted-foreground">
-                                                {orders.rounds
-                                                    ? 'No items yet.'
-                                                    : 'No unsent items.'}
-                                            </p>
-                                        )}
-                                    {orders.rounds?.map((round) => (
-                                        <section
-                                            key={round.number}
-                                            className="space-y-3"
-                                        >
-                                            <h3 className="font-semibold text-muted-foreground">
-                                                Round {round.number} · #
-                                                {round.order}
-                                            </h3>
-                                            {round.lines.map((item) => (
-                                                <Item
-                                                    key={item.id}
-                                                    line={item}
-                                                />
-                                            ))}
-                                        </section>
-                                    ))}
-                                </>
-                            )}
-                        </div>
-                        <footer className="grid gap-4 border-t pt-4">
-                            {orders.total !== undefined && (
-                                <strong className="flex flex-wrap justify-between gap-1 text-base">
-                                    <span>Confirmed total</span>
-                                    <span>
-                                        {orders.currency} {orders.total}
-                                    </span>
-                                </strong>
-                            )}
-                            {orders.canOrder &&
-                                !conflict &&
-                                (menu ? (
+                                        {orders.rounds?.map((round) => (
+                                            <section
+                                                key={round.number}
+                                                className="space-y-3"
+                                            >
+                                                <h3 className="font-semibold text-muted-foreground">
+                                                    Round {round.number} · #
+                                                    {round.order}
+                                                </h3>
+                                                {round.lines.map((item) => (
+                                                    <Item
+                                                        key={item.id}
+                                                        line={item}
+                                                    />
+                                                ))}
+                                            </section>
+                                        ))}
+                                    </>
+                                )}
+                            </div>
+                            <footer className="grid gap-1.5 border-t pt-2">
+                                {orders.total !== undefined && (
+                                    <strong className="flex flex-wrap justify-between gap-1 text-base">
+                                        <span>Confirmed total</span>
+                                        <span>
+                                            {orders.currency} {orders.total}
+                                        </span>
+                                    </strong>
+                                )}
+                                {orders.canOrder && !conflict && (
                                     <Button
                                         className={primary}
                                         disabled={
@@ -1196,25 +1098,12 @@ export default function BillOrders({
                                         {orders.draft.length > 0 &&
                                             ` · ${subtotal(orders.draft)}`}
                                     </Button>
-                                ) : (
-                                    <Button
-                                        className={primary}
-                                        disabled={busy}
-                                        onClick={() => {
-                                            setMenu(true);
-                                            window.scrollTo({ top: 0 });
-                                        }}
-                                    >
-                                        <Plus />
-                                        {orders.draft.length
-                                            ? 'Continue order'
-                                            : 'Add items'}
-                                    </Button>
-                                ))}
-                        </footer>
-                    </>
-                )}
-            </aside>
+                                )}
+                            </footer>
+                        </>
+                    )}
+                </aside>
+            )}
             {orders && detail && (
                 <DishDetail
                     table={table}
@@ -1248,6 +1137,6 @@ export default function BillOrders({
                     apply={apply}
                 />
             )}
-        </>
+        </section>
     );
 }

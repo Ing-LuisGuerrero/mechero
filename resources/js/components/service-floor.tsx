@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import BillOrders, { type OrderRequest } from './bill-orders';
+import ServiceDrawer from './service-drawer';
 
 export type FloorTable = {
     id: number;
@@ -203,15 +204,51 @@ export default function ServiceFloor({
 }: FloorProps) {
     const tables = useLiveTables(snapshot);
     const heading = useRef<HTMLHeadingElement>(null);
-    const [tableId, selectTable] = useState<number>();
+    const [selection, selectTable] = useState<{
+        id: number;
+        bill?: number;
+    }>();
     const [correction, setCorrection] = useState<Correction>();
     const [guests, setGuests] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
-    const current = tables.find((table) => table.id === tableId);
+    const [compact, setCompact] = useState(true);
+    const press = useRef<
+        | { timer: number; x: number; y: number; id: number; blocked: boolean }
+        | undefined
+    >(undefined);
+    function stopPress(block = true) {
+        if (!press.current) return;
+        clearTimeout(press.current.timer);
+        if (block) press.current.blocked = true;
+    }
+    useEffect(() => {
+        const cancel = () => stopPress();
+        window.addEventListener('blur', cancel);
+        return () => {
+            cancel();
+            window.removeEventListener('blur', cancel);
+        };
+    }, []);
+    const current = tables.find((table) => table.id === selection?.id);
+    const bill = current?.orderBill ?? current?.bill?.id;
+    // A refreshed floor must never redirect an open editor to another visit.
+    if (
+        selection &&
+        !pending &&
+        (!current ||
+            (selection.bill && selection.bill !== bill) ||
+            (!selection.bill && !correction && (current.visit || !canOpen)) ||
+            (correction && correction.visit !== current.visit?.editableId))
+    ) {
+        selectTable(undefined);
+        setCorrection(undefined);
+        setNotice('This table changed. Check the updated floor.');
+    }
     function editGuests(visit: NonNullable<FloorTable['visit']>) {
         if (!visit.editableId) return;
+        setCompact(true);
         setCorrection({ visit: visit.editableId, previous: visit.guests });
         setGuests(String(visit.guests));
         setError('');
@@ -219,8 +256,7 @@ export default function ServiceFloor({
     }
     function dismiss() {
         setCorrection(undefined);
-        if (!correction || !(current?.bill || current?.orderBill))
-            selectTable(undefined);
+        if (!selection?.bill) selectTable(undefined);
     }
     function action(table: FloorTable) {
         if (
@@ -229,29 +265,80 @@ export default function ServiceFloor({
                 : !canOpen
         )
             return null;
+        function manage() {
+            if (!table.visit?.editableId) return;
+            selectTable({ id: table.id });
+            editGuests(table.visit);
+        }
         return (
             <button
-                aria-expanded={table.id === tableId}
+                aria-expanded={table.id === selection?.id}
                 disabled={pending}
-                className="absolute inset-0 cursor-pointer rounded-2xl hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500 aria-expanded:ring-2 aria-expanded:ring-orange-600"
-                aria-label={`${table.bill ? 'View bill details' : table.orderBill ? 'Take orders' : table.visit ? 'Update guest count' : 'Open bill'} · ${table.name}`}
-                onClick={() => {
+                className="absolute inset-0 cursor-pointer touch-manipulation rounded-2xl select-none [-webkit-touch-callout:none] hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500 active:bg-orange-500/10 aria-expanded:ring-2 aria-expanded:ring-orange-600"
+                aria-label={`${table.orderBill ? 'Open menu' : table.bill ? 'View bill details' : table.visit ? 'Update guest count' : 'Open bill'} · ${table.name}`}
+                aria-description={
+                    table.visit?.editableId
+                        ? 'Hold to edit guests, or press Shift+Enter.'
+                        : undefined
+                }
+                onContextMenu={(e) => {
+                    if (table.visit?.editableId) e.preventDefault();
+                }}
+                onKeyDown={(e) => {
                     if (
-                        table.id === tableId &&
-                        (table.bill || table.orderBill)
+                        table.visit?.editableId &&
+                        e.shiftKey &&
+                        e.key === 'Enter'
                     ) {
-                        document
-                            .getElementById('order-ticket')
-                            ?.scrollIntoView({ block: 'nearest' });
-                        return;
+                        e.preventDefault();
+                        manage();
                     }
+                }}
+                onPointerDown={(e) => {
+                    stopPress();
+                    press.current = undefined;
+                    if (
+                        !table.visit?.editableId ||
+                        !e.isPrimary ||
+                        e.button !== 0
+                    )
+                        return;
+                    const el = e.currentTarget;
+                    el.setPointerCapture(e.pointerId);
+                    press.current = {
+                        id: e.pointerId,
+                        x: e.clientX,
+                        y: e.clientY,
+                        blocked: false,
+                        timer: window.setTimeout(() => {
+                            stopPress();
+                            if (el.isConnected) manage();
+                        }, 480),
+                    };
+                }}
+                onPointerMove={(e) => {
+                    const p = press.current;
+                    if (
+                        p &&
+                        p.id === e.pointerId &&
+                        Math.hypot(p.x - e.clientX, p.y - e.clientY) > 10
+                    )
+                        stopPress();
+                }}
+                onPointerUp={() => stopPress(false)}
+                onPointerCancel={() => stopPress()}
+                onClick={(event) => {
+                    if (event.detail && press.current?.blocked) return;
+                    if (table.visit && !table.bill && !table.orderBill)
+                        return manage();
                     setGuests('');
                     setCorrection(undefined);
                     setError('');
                     setNotice('');
-                    selectTable(table.id);
-                    if (table.visit && !table.bill && !table.orderBill)
-                        editGuests(table.visit);
+                    selectTable({
+                        id: table.id,
+                        bill: table.orderBill ?? table.bill?.id,
+                    });
                 }}
             />
         );
@@ -278,7 +365,7 @@ export default function ServiceFloor({
             disabled={pending}
             onClick={dismiss}
         >
-            Back
+            Cancel
         </Button>
     );
     const seating =
@@ -425,7 +512,7 @@ export default function ServiceFloor({
                         {error}
                     </p>
                 )}
-                <div className="flex gap-2 [&>button]:flex-1">
+                <div className="sticky bottom-0 flex gap-2 bg-white py-2 dark:bg-zinc-900 [&>button]:flex-1 [&>button]:rounded-full">
                     {back}
                     <Button
                         disabled={
@@ -444,8 +531,26 @@ export default function ServiceFloor({
                 </div>
             </form>
         ));
+    const details = current?.visit && (
+        <>
+            {current.visit.inactive && <InactiveNotice />}
+            <p>
+                {current.zone ?? 'No zone'} · <Party visit={current.visit} />
+            </p>
+            {current.bill && (
+                <p>
+                    Bill #{current.bill.id} · {current.bill.waiter} · Opened{' '}
+                    {new Date(current.bill.opened).toLocaleString(undefined, {
+                        timeZone: current.bill.timeZone ?? 'UTC',
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                    })}
+                </p>
+            )}
+        </>
+    );
     return (
-        <div className="flex min-w-0 flex-1 flex-col lg:flex-row has-[section[data-catalog]:not([hidden])]:[&>div]:hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row has-[section[data-workspace]]:[&>div]:hidden">
             <div className="flex min-w-0 flex-1 flex-col gap-4 p-3 md:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2
@@ -463,6 +568,11 @@ export default function ServiceFloor({
                         {visible.length} total
                     </p>
                 </div>
+                {tables.some((t) => t.orderBill && t.visit?.editableId) && (
+                    <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                        Tap an occupied table to order. Hold to edit guests.
+                    </p>
+                )}
                 {notice && (
                     <p
                         role="status"
@@ -634,48 +744,52 @@ export default function ServiceFloor({
                     </>
                 )}
             </div>
-            {current?.visit &&
-                (current.bill || current.orderBill || correction) && (
-                    <BillOrders
-                        key={`${current.bill?.id}:${current.orderBill}`}
-                        bill={current.orderBill ?? current.bill?.id}
-                        guestEditor={correction && seating}
-                        request={orderRequest}
-                        table={current.name}
-                        editGuests={
-                            current.visit.editableId
-                                ? () => editGuests(current.visit!)
-                                : undefined
-                        }
-                        close={() => {
-                            selectTable(undefined);
-                            heading.current?.scrollIntoView({
-                                block: 'nearest',
-                            });
-                        }}
-                    >
-                        {current.visit.inactive && <InactiveNotice />}
-                        <p>
-                            {current.zone ?? 'No zone'} ·{' '}
-                            <Party visit={current.visit} />
-                        </p>
-                        {current.bill && (
-                            <p>
-                                Bill #{current.bill.id} · {current.bill.waiter}{' '}
-                                · Opened{' '}
-                                {new Date(current.bill.opened).toLocaleString(
-                                    undefined,
-                                    {
-                                        timeZone:
-                                            current.bill.timeZone ?? 'UTC',
-                                        dateStyle: 'medium',
-                                        timeStyle: 'short',
-                                    },
-                                )}
-                            </p>
-                        )}
-                    </BillOrders>
-                )}
+            {current?.visit && correction && (
+                <ServiceDrawer
+                    label="table"
+                    compact={compact}
+                    disabled={pending}
+                    toggle={() => setCompact(!compact)}
+                    dismiss={dismiss}
+                    closeDisabled={pending}
+                >
+                    <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 text-sm">
+                        <DialogTitle className="flex items-center gap-2 pr-8 text-2xl tracking-tight">
+                            Table {current.name}
+                            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">
+                                Open
+                            </span>
+                        </DialogTitle>
+                        <DialogDescription asChild>
+                            <div className="mt-1 mb-4 space-y-1 text-xs leading-relaxed">
+                                {details}
+                            </div>
+                        </DialogDescription>
+                        <div className="border-t pt-4">{seating}</div>
+                    </div>
+                </ServiceDrawer>
+            )}
+            {current?.visit && selection?.bill && (
+                <BillOrders
+                    key={`${current.bill?.id}:${current.orderBill}`}
+                    bill={selection.bill}
+                    inactive={current.visit.inactive}
+                    guests={current.visit.guests}
+                    request={orderRequest}
+                    table={current.name}
+                    editGuests={
+                        current.visit.editableId
+                            ? () => editGuests(current.visit!)
+                            : undefined
+                    }
+                    close={() => {
+                        setCorrection(undefined);
+                        selectTable(undefined);
+                    }}
+                >
+                    {details}
+                </BillOrders>
+            )}
         </div>
     );
 }
