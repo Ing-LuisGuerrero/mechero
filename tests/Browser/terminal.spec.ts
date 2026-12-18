@@ -881,10 +881,34 @@ async function checkOrders(terminal: Page, personal: Page) {
     await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();
     const ticket = terminal.getByRole('complementary', { name: 'Ticket' });
+    await click(terminal, 'Food');
     await click(terminal, 'Update guest count');
-    await terminal.getByRole('spinbutton', { name: 'Guest count' }).fill('3');
+    const count = ticket.getByRole('spinbutton', { name: 'Guest count' });
+    await expect(
+        terminal.getByRole('heading', { name: 'Tables' }),
+    ).toBeVisible();
+    await expect(count).toBeInViewport();
+    await expect(count).toHaveValue('4');
+    await expect(terminal.getByRole('dialog')).toHaveCount(0);
+    await expect(ticket).toContainText('This does not change the bill.');
+    await expect(ticket.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await count.fill('2');
+    await click(terminal, 'Decrease guest count');
+    await expect(count).toHaveValue('1');
+    await expect(
+        ticket.getByRole('button', { name: 'Decrease guest count' }),
+    ).toBeDisabled();
+    await click(terminal, 'Increase guest count');
+    await click(terminal, 'Increase guest count');
+    await expect(count).toHaveValue('3');
     await click(terminal, 'Save');
     await expect(ticket).toContainText('3 guests');
+    await expect(
+        terminal.getByRole('button', { name: 'Quick add Burger' }),
+    ).toBeVisible();
+    await expect(
+        terminal.getByRole('button', { name: 'Quick add Water' }),
+    ).toHaveCount(0);
     await expect(ticket).toContainText('12 × Burger');
     await expect(ticket).toContainText('1 × Water');
     await expect(ticket).toContainText('Send to preparation · 1450.00');
@@ -1034,9 +1058,9 @@ test('personal Service and a stale terminal see the same party without exposing 
     });
     await personal.getByRole('button', { name: 'Save', exact: true }).click();
     await corrected.promise;
-    await expect(
-        personal.getByRole('dialog').locator('button:enabled'),
-    ).toHaveCount(0);
+    await expect(personal.locator('#order-ticket button:enabled')).toHaveCount(
+        0,
+    );
     await expect(personal.getByRole('spinbutton')).not.toBeEditable();
     await page.reload();
     await edit(page, '2', '4');
@@ -1049,7 +1073,7 @@ test('personal Service and a stale terminal see the same party without exposing 
     );
     await expect(personal.locator('#order-ticket')).toContainText('4 guests');
     deliverCorrection.resolve();
-    await expect(personal.getByRole('dialog')).toHaveCount(0);
+    await expect(personal.getByRole('spinbutton')).toHaveCount(0);
     await expect(personal.getByRole('complementary')).toContainText('4 guests');
     await personal.unrouteAll({ behavior: 'wait' });
     await personal.reload();
@@ -1057,7 +1081,10 @@ test('personal Service and a stale terminal see the same party without exposing 
     await personal.getByRole('button', { name: 'List' }).click();
     await expect(personal.getByText(/4 guests/)).toBeVisible();
     await edit(personal, '2', '9');
-    await personal.getByRole('button', { name: 'Cancel' }).click();
+    await personal
+        .locator('#order-ticket')
+        .getByRole('button', { name: 'Back' })
+        .click();
     await personal.reload();
     await personal
         .getByRole('button', { name: 'View bill details · 2' })

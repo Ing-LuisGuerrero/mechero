@@ -141,6 +141,7 @@ function subtotal(items: { unit_price: string; quantity: number }[]) {
 
 function Catalog({
     orders,
+    hidden,
     back,
     ticket,
     pick,
@@ -148,6 +149,7 @@ function Catalog({
     disabled,
 }: {
     orders: Orders;
+    hidden: boolean;
     back: () => void;
     ticket: () => void;
     pick: (product: Product) => void;
@@ -175,6 +177,7 @@ function Catalog({
     return (
         <section
             data-catalog
+            hidden={hidden}
             aria-label="Menu"
             className="min-w-0 flex-1 space-y-4 p-3 sm:p-6"
         >
@@ -813,13 +816,15 @@ export default function BillOrders({
     table,
     request,
     editGuests,
+    guestEditor,
     close,
     children,
 }: {
-    bill: number;
+    bill?: number;
     table: string;
     request: OrderRequest;
     editGuests?: () => void;
+    guestEditor?: ReactNode;
     close: () => void;
     children: ReactNode;
 }) {
@@ -864,7 +869,7 @@ export default function BillOrders({
         id?: string,
         resumedOnline = false,
     ) {
-        if (running.current) return;
+        if (!bill || running.current) return;
         const controller = new AbortController();
         running.current = controller;
         if (operation.action !== 'view' && operation.action !== 'send')
@@ -917,9 +922,12 @@ export default function BillOrders({
         ? () => void apply(failed.operation, failed.id)
         : undefined;
     const load = useEffectEvent(() => void apply({ action: 'view' }));
+    const editingGuests = !!guestEditor;
     useEffect(() => {
-        load();
-        showTicket();
+        ticket.current?.scrollIntoView({ block: 'nearest' });
+    }, [bill, editingGuests]);
+    useEffect(() => {
+        if (bill) load();
         return () => {
             running.current?.abort();
             running.current = null;
@@ -947,6 +955,7 @@ export default function BillOrders({
             {menu && orders && (
                 <Catalog
                     orders={orders}
+                    hidden={editingGuests}
                     back={() => {
                         setMenu(false);
                         window.scrollTo({ top: 0 });
@@ -983,46 +992,53 @@ export default function BillOrders({
                         <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
                             Open
                         </span>
-                        <div className="ml-auto flex">
-                            {!conflict && !failed && (
+                        {!guestEditor && (
+                            <div className="ml-auto flex">
+                                {!conflict && !failed && (
+                                    <Button
+                                        variant="ghost"
+                                        className={icon}
+                                        disabled={busy}
+                                        aria-label="Refresh bill"
+                                        onClick={() =>
+                                            void apply({ action: 'view' })
+                                        }
+                                    >
+                                        <RefreshCw />
+                                    </Button>
+                                )}
                                 <Button
                                     variant="ghost"
                                     className={icon}
+                                    aria-label="Close"
                                     disabled={busy}
-                                    aria-label="Refresh bill"
-                                    onClick={() =>
-                                        void apply({ action: 'view' })
-                                    }
+                                    onClick={close}
                                 >
-                                    <RefreshCw />
+                                    <X />
                                 </Button>
-                            )}
-                            <Button
-                                variant="ghost"
-                                className={icon}
-                                aria-label="Close"
-                                disabled={busy}
-                                onClick={close}
-                            >
-                                <X />
-                            </Button>
-                        </div>
+                            </div>
+                        )}
                     </div>
                     <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
                         {children}
                     </div>
-                    {editGuests && (
+                    {editGuests && !guestEditor && (
                         <Button
-                            variant="outline"
-                            className="h-11 rounded-xl"
+                            variant="ghost"
+                            className="-ml-3 h-11 rounded-xl text-orange-700 dark:text-orange-400"
                             disabled={busy}
                             onClick={editGuests}
                         >
+                            <Pencil />
                             Update guest count
                         </Button>
                     )}
                 </header>
-                {failed ? (
+                {guestEditor ? (
+                    <div className="grid gap-4 border-t pt-4 lg:overflow-y-auto">
+                        {guestEditor}
+                    </div>
+                ) : failed ? (
                     <div role="alert" className="grid gap-3">
                         {failed.operation.action === 'view'
                             ? 'Could not load the bill.'

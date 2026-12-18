@@ -1,4 +1,4 @@
-import { LayoutGrid, List } from 'lucide-react';
+import { LayoutGrid, List, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -232,6 +232,7 @@ export default function ServiceFloor({
         return (
             <button
                 aria-expanded={table.id === tableId}
+                disabled={pending}
                 className="absolute inset-0 cursor-pointer rounded-2xl hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500 aria-expanded:ring-2 aria-expanded:ring-orange-600"
                 aria-label={`${table.bill ? 'View bill details' : table.orderBill ? 'Take orders' : table.visit ? 'Update guest count' : 'Open bill'} · ${table.name}`}
                 onClick={() => {
@@ -269,8 +270,182 @@ export default function ServiceFloor({
         selected !== undefined && groups.has(selected) ? selected : undefined;
     const visible = zone === undefined ? tables : groups.get(zone)!;
 
+    const back = correction && (
+        <Button
+            type="button"
+            variant="outline"
+            className="h-12 rounded-xl"
+            disabled={pending}
+            onClick={dismiss}
+        >
+            Back
+        </Button>
+    );
+    const seating =
+        current &&
+        (correction &&
+        !pending &&
+        (current.visit?.editableId !== correction.visit ||
+            current.visit.guests !== correction.previous) ? (
+            <>
+                <p role="alert">
+                    This table changed. Go back to see the latest details.
+                </p>
+                {back}
+            </>
+        ) : (
+            <form
+                className="grid gap-3"
+                onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (pending) return;
+                    setPending(true);
+                    setError('');
+                    const signal = AbortSignal.timeout(10000);
+                    try {
+                        const saved = await saveSeating(
+                            {
+                                table: current.id,
+                                guests: Number(guests),
+                                ...correction,
+                            },
+                            signal,
+                        );
+                        if (!saved && correction) {
+                            setError(
+                                'Guest count not saved. Check the latest table details.',
+                            );
+                            return;
+                        }
+                        if (!saved)
+                            setNotice(
+                                `${current.name} is no longer available. Check the updated floor.`,
+                            );
+                        dismiss();
+                    } catch {
+                        if (signal.aborted && heading.current) {
+                            selectTable(undefined);
+                            // Reload the current GET without replaying the uncertain write.
+                            window.location.reload();
+                            return;
+                        }
+                        setError(
+                            'Could not confirm the bill. Refresh the floor before trying again.',
+                        );
+                    } finally {
+                        setPending(false);
+                    }
+                }}
+            >
+                <Label
+                    htmlFor="guests"
+                    className={correction ? 'text-lg font-semibold' : undefined}
+                >
+                    Guest count
+                </Label>
+                {correction && (
+                    <p className="text-muted-foreground">
+                        {current.capacity && `${seats(current.capacity)} · `}
+                        This does not change the bill.
+                    </p>
+                )}
+                <div
+                    className={
+                        correction
+                            ? 'flex items-center rounded-full border bg-zinc-100 dark:bg-zinc-800'
+                            : undefined
+                    }
+                >
+                    {correction && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            className="size-11 rounded-full"
+                            aria-label="Decrease guest count"
+                            disabled={pending || Number(guests) <= 1}
+                            onClick={() =>
+                                setGuests(String(Math.ceil(Number(guests)) - 1))
+                            }
+                        >
+                            <Minus />
+                        </Button>
+                    )}
+                    <Input
+                        id="guests"
+                        required
+                        type="number"
+                        min={1}
+                        max={2147483647}
+                        inputMode="numeric"
+                        value={guests}
+                        onChange={(e) => setGuests(e.target.value)}
+                        readOnly={pending}
+                        className={
+                            correction
+                                ? 'h-12 [appearance:textfield] border-0 bg-transparent text-center text-lg font-semibold shadow-none [&::-webkit-inner-spin-button]:appearance-none'
+                                : 'h-12'
+                        }
+                    />
+                    {correction && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            className="size-11 rounded-full"
+                            aria-label="Increase guest count"
+                            disabled={pending || Number(guests) >= 2147483647}
+                            onClick={() =>
+                                setGuests(
+                                    String(
+                                        Math.max(
+                                            1,
+                                            Math.floor(Number(guests)) + 1,
+                                        ),
+                                    ),
+                                )
+                            }
+                        >
+                            <Plus />
+                        </Button>
+                    )}
+                </div>
+                {current.capacity !== null &&
+                    Number(guests) > current.capacity && (
+                        <p
+                            role="status"
+                            className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                        >
+                            This party exceeds the table’s capacity.{' '}
+                            {correction
+                                ? 'You can still save.'
+                                : 'You can still open the bill.'}
+                        </p>
+                    )}
+                {error && (
+                    <p role="alert" className="text-sm text-destructive">
+                        {error}
+                    </p>
+                )}
+                <div className="flex gap-2 [&>button]:flex-1">
+                    {back}
+                    <Button
+                        disabled={
+                            pending || Number(guests) === correction?.previous
+                        }
+                        className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
+                    >
+                        {correction
+                            ? pending
+                                ? 'Saving…'
+                                : 'Save'
+                            : pending
+                              ? 'Opening…'
+                              : 'Open bill'}
+                    </Button>
+                </div>
+            </form>
+        ));
     return (
-        <div className="flex min-w-0 flex-1 flex-col lg:flex-row has-[section[data-catalog]]:[&>div]:hidden">
+        <div className="flex min-w-0 flex-1 flex-col lg:flex-row has-[section[data-catalog]:not([hidden])]:[&>div]:hidden">
             <div className="flex min-w-0 flex-1 flex-col gap-4 p-3 md:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2
@@ -296,7 +471,7 @@ export default function ServiceFloor({
                         {notice}
                     </p>
                 )}
-                {current && (correction || (!current.visit && canOpen)) && (
+                {current && !correction && !current.visit && canOpen && (
                     <Dialog
                         open
                         onOpenChange={(open) => {
@@ -308,141 +483,14 @@ export default function ServiceFloor({
                             className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-auto rounded-2xl bg-white p-5 text-zinc-900 sm:max-w-sm dark:bg-zinc-900 dark:text-zinc-100"
                         >
                             <DialogTitle className="pr-6 wrap-anywhere">
-                                {correction
-                                    ? 'Update guest count'
-                                    : 'Open bill'}{' '}
-                                · Table {current.name}
+                                Open bill · Table {current.name}
                             </DialogTitle>
                             <DialogDescription className="wrap-anywhere">
                                 {current.zone ?? 'No zone'}{' '}
                                 {current.capacity &&
                                     `· ${seats(current.capacity)}`}
                             </DialogDescription>
-                            {current.visit?.inactive && <InactiveNotice />}
-                            {correction &&
-                            !pending &&
-                            (current.visit?.editableId !== correction.visit ||
-                                current.visit.guests !==
-                                    correction.previous) ? (
-                                <p role="alert">
-                                    This table changed. Close and reopen it to
-                                    see the latest details.
-                                </p>
-                            ) : (
-                                <form
-                                    className="grid gap-3"
-                                    onSubmit={async (event) => {
-                                        event.preventDefault();
-                                        if (pending) return;
-                                        setPending(true);
-                                        setError('');
-                                        const signal =
-                                            AbortSignal.timeout(10000);
-                                        try {
-                                            const saved = await saveSeating(
-                                                {
-                                                    table: current.id,
-                                                    guests: Number(guests),
-                                                    ...correction,
-                                                },
-                                                signal,
-                                            );
-                                            if (!saved && correction) {
-                                                setError(
-                                                    'Guest count not saved. Check the latest table details.',
-                                                );
-                                                return;
-                                            }
-                                            if (!saved)
-                                                setNotice(
-                                                    `${current.name} is no longer available. Check the updated floor.`,
-                                                );
-                                            dismiss();
-                                        } catch {
-                                            if (
-                                                signal.aborted &&
-                                                heading.current
-                                            ) {
-                                                selectTable(undefined);
-                                                // Reload the current GET without replaying the uncertain write.
-                                                window.location.reload();
-                                                return;
-                                            }
-                                            setError(
-                                                'Could not confirm the bill. Refresh the floor before trying again.',
-                                            );
-                                        } finally {
-                                            setPending(false);
-                                        }
-                                    }}
-                                >
-                                    <Label htmlFor="guests">Guest count</Label>
-                                    <Input
-                                        id="guests"
-                                        required
-                                        type="number"
-                                        min={1}
-                                        max={2147483647}
-                                        inputMode="numeric"
-                                        value={guests}
-                                        onChange={(e) =>
-                                            setGuests(e.target.value)
-                                        }
-                                        readOnly={pending}
-                                        className="h-12"
-                                    />
-                                    {current.capacity !== null &&
-                                        Number(guests) > current.capacity && (
-                                            <p
-                                                role="status"
-                                                className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
-                                            >
-                                                This party exceeds the table’s
-                                                capacity.{' '}
-                                                {correction
-                                                    ? 'You can still save.'
-                                                    : 'You can still open the bill.'}
-                                            </p>
-                                        )}
-                                    {error && (
-                                        <p
-                                            role="alert"
-                                            className="text-sm text-destructive"
-                                        >
-                                            {error}
-                                        </p>
-                                    )}
-                                    <div className="flex gap-2 [&>button]:flex-1">
-                                        {correction && (
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                className="h-12 rounded-xl"
-                                                disabled={pending}
-                                                onClick={dismiss}
-                                            >
-                                                Cancel
-                                            </Button>
-                                        )}
-                                        <Button
-                                            disabled={
-                                                pending ||
-                                                Number(guests) ===
-                                                    correction?.previous
-                                            }
-                                            className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
-                                        >
-                                            {correction
-                                                ? pending
-                                                    ? 'Saving…'
-                                                    : 'Save'
-                                                : pending
-                                                  ? 'Opening…'
-                                                  : 'Open bill'}
-                                        </Button>
-                                    </div>
-                                </form>
-                            )}
+                            {seating}
                         </DialogContent>
                     </Dialog>
                 )}
@@ -586,43 +634,48 @@ export default function ServiceFloor({
                     </>
                 )}
             </div>
-            {current?.visit && (current.bill || current.orderBill) && (
-                <BillOrders
-                    key={`${current.bill?.id}:${current.orderBill}`}
-                    bill={current.orderBill ?? current.bill!.id}
-                    request={orderRequest}
-                    table={current.name}
-                    editGuests={
-                        current.visit.editableId
-                            ? () => editGuests(current.visit!)
-                            : undefined
-                    }
-                    close={() => {
-                        selectTable(undefined);
-                        heading.current?.scrollIntoView({ block: 'nearest' });
-                    }}
-                >
-                    {current.visit.inactive && <InactiveNotice />}
-                    <p>
-                        {current.zone ?? 'No zone'} ·{' '}
-                        <Party visit={current.visit} />
-                    </p>
-                    {current.bill && (
+            {current?.visit &&
+                (current.bill || current.orderBill || correction) && (
+                    <BillOrders
+                        key={`${current.bill?.id}:${current.orderBill}`}
+                        bill={current.orderBill ?? current.bill?.id}
+                        guestEditor={correction && seating}
+                        request={orderRequest}
+                        table={current.name}
+                        editGuests={
+                            current.visit.editableId
+                                ? () => editGuests(current.visit!)
+                                : undefined
+                        }
+                        close={() => {
+                            selectTable(undefined);
+                            heading.current?.scrollIntoView({
+                                block: 'nearest',
+                            });
+                        }}
+                    >
+                        {current.visit.inactive && <InactiveNotice />}
                         <p>
-                            Bill #{current.bill.id} · {current.bill.waiter} ·
-                            Opened{' '}
-                            {new Date(current.bill.opened).toLocaleString(
-                                undefined,
-                                {
-                                    timeZone: current.bill.timeZone ?? 'UTC',
-                                    dateStyle: 'medium',
-                                    timeStyle: 'short',
-                                },
-                            )}
+                            {current.zone ?? 'No zone'} ·{' '}
+                            <Party visit={current.visit} />
                         </p>
-                    )}
-                </BillOrders>
-            )}
+                        {current.bill && (
+                            <p>
+                                Bill #{current.bill.id} · {current.bill.waiter}{' '}
+                                · Opened{' '}
+                                {new Date(current.bill.opened).toLocaleString(
+                                    undefined,
+                                    {
+                                        timeZone:
+                                            current.bill.timeZone ?? 'UTC',
+                                        dateStyle: 'medium',
+                                        timeStyle: 'short',
+                                    },
+                                )}
+                            </p>
+                        )}
+                    </BillOrders>
+                )}
         </div>
     );
 }
