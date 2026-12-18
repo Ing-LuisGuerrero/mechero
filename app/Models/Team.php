@@ -112,9 +112,14 @@ class Team extends Model
         return $this->hasMany(Product::class, 'restaurant_id');
     }
 
-    public function hasCatalogPrices(): bool
+    public function currencyLocked(): bool
     {
-        return $this->products()->whereNotNull('currency')->exists();
+        return $this->products()->whereNotNull('currency')->exists()
+            || DB::table('bills')->join('dining_tables', 'dining_tables.id', '=', 'bills.dining_table_id')
+                ->whereIn('dining_tables.branch_id', $this->branches()->select('id'))
+                ->whereNull('visit_ended_at')
+                ->whereExists(DB::table('order_lines')->whereColumn('bill_id', 'bills.id'))
+                ->exists();
     }
 
     /**

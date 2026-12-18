@@ -104,9 +104,9 @@ export default function RegionDialog({
                 />
                 <p className="text-sm text-muted-foreground">
                     {currencyLocked
-                        ? 'Saved or published prices lock the currency.'
+                        ? 'Catalog prices or items on open bills prevent currency changes.'
                         : data.currency
-                          ? `Saving confirms ${data.currency} for all menu prices. You can’t change it while prices are saved or published.`
+                          ? `Saving confirms ${data.currency} for all menu prices. Catalog prices or items on open bills will lock this currency.`
                           : 'Confirm a currency before saving the first price, including zero.'}
                 </p>
             </div>

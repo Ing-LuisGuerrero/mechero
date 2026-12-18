@@ -50,7 +50,7 @@ class EstablishmentController extends Controller
             'products' => $current_team->products()->orderBy('name')->orderBy('id')->get(['id', 'name']),
             'countries' => Countries::getNames('en'),
             'currencies' => $this->currencies(),
-            'currencyLocked' => $current_team->hasCatalogPrices(),
+            'currencyLocked' => $current_team->currencyLocked(),
             'timeZones' => DateTimeZone::listIdentifiers(),
             'countryZones' => $current_team->country ? DateTimeZone::listIdentifiers(DateTimeZone::PER_COUNTRY, $current_team->country) : [],
             'weekdays' => Branch::WEEKDAYS,
@@ -73,8 +73,8 @@ class EstablishmentController extends Controller
             'date_format' => ['required_with:country', 'nullable', 'string', 'in:DD/MM/YYYY,MM/DD/YYYY,YYYY-MM-DD'],
             'clock' => ['required_with:country', 'nullable', 'string', 'in:12,24'],
         ]);
-        if ($data['currency'] !== $current_team->currency && $current_team->hasCatalogPrices()) {
-            return back()->withErrors(['currency' => 'The currency cannot change while there are saved or published prices.']);
+        if ($data['currency'] !== $current_team->currency && $current_team->currencyLocked()) {
+            return back()->withErrors(['currency' => 'Catalog prices or items on open bills prevent currency changes.']);
         }
         $this->changes->saveRegion($current_team, $data);
 

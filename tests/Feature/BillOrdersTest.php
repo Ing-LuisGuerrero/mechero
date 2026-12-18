@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Models\User;
+use App\Services\EstablishmentChanges;
 use App\Services\PersonalServiceSessions;
 use Illuminate\Support\Facades\DB;
 
@@ -32,6 +33,30 @@ beforeEach(function () {
     $this->add = fn ($product, $quantity = 1, $note = null) => ($this->order)('add', ['product' => $product->id, 'quantity' => $quantity, 'note' => $note])->assertOk();
     $this->send = fn ($review) => ($this->order)('send', compact('review'))->assertOk();
 });
+
+it('locks regional currency for :dataset lines until the visit ends even after clearing all catalog prices', function (bool $send) {
+    $review = ($this->add)($this->burger)->json('review');
+    if ($send) {
+        ($this->send)($review)->assertJsonPath('total', '120.00');
+    }
+    app(EstablishmentChanges::class)->unpublish($this->team, $this->burger);
+    $this->burger->refresh()->update(['price' => null]);
+    expect($this->burger->currency)->toBeNull();
+
+    $url = route('establishment.index', $this->team);
+    $this->dashboardAs($this->team->owner, $this->team)->from($url);
+    $settings = $this->get($url)->assertOk();
+    $change = ['country' => null, 'currency' => 'USD'];
+    $this->put("$url/region", $change + ['revision' => $settings->inertiaProps('revision')])->assertSessionHasErrors('currency');
+    expect($settings->inertiaProps('currencyLocked'))->toBeTrue()
+        ->and($this->team->fresh()->currency)->toBe('MXN');
+
+    DB::table('bills')->where('id', $this->bill)->update(['visit_ended_at' => now()]);
+    $settings = $this->get($url)->assertOk();
+    expect($settings->inertiaProps('currencyLocked'))->toBeFalse();
+    $this->put("$url/region", $change + ['revision' => $settings->inertiaProps('revision')])->assertSessionHasNoErrors();
+    expect($this->team->fresh()->currency)->toBe('USD');
+})->with(['unsent' => false, 'submitted' => true]);
 
 it('keeps captured prices and notes through guest changes, publication and a late retry', function () {
     $this->burger->update(['price' => '135']);
