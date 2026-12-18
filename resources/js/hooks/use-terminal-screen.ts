@@ -122,6 +122,17 @@ export function useTerminalScreen() {
                         current === generation.current &&
                         !activity.signal.aborted
                     ) {
+                        // The screen and orders share a budget. Keep the original deadline
+                        // and wait before offering a manual retry instead of polling now.
+                        if ('order' in activity && result?.status === 429) {
+                            const seconds = Number(
+                                result.headers.get('Retry-After') ?? 1,
+                            );
+                            await new Promise((resolve) =>
+                                window.setTimeout(resolve, seconds * 1000),
+                            );
+                            throw error;
+                        }
                         // Recheck identity without dropping an edit on a lost response.
                         if (
                             'order' in activity &&
@@ -134,6 +145,9 @@ export function useTerminalScreen() {
                     throw error;
                 }
                 if (current !== generation.current) return;
+                // A capacity denial on the identity recheck cannot renew or replace the actor.
+                if (result?.status === 429 && Date.now() < deadline.current)
+                    return;
                 hide();
                 setError('Service is unavailable on this terminal.');
             } finally {
@@ -274,9 +288,17 @@ export function useTerminalScreen() {
         );
     }
 
-    const orderRequest: OrderRequest = async (order, signal) => {
+    const orderRequest: OrderRequest = async (
+        order,
+        signal,
+        automaticRetry,
+    ) => {
         if (!version) throw new Error();
-        const result = await check({ screen: version, order, signal });
+        const result = await check({
+            screen: version,
+            order: automaticRetry ? { ...order, automatic_retry: true } : order,
+            signal,
+        });
         if (typeof result !== 'object') throw new Error();
         return result;
     };

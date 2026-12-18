@@ -39,7 +39,8 @@ final class TerminalSessionController extends Controller
         $seating = $request->routeIs('terminal.bills') ? SeatingInput::from($request) : null;
 
         $order = $request->routeIs('terminal.orders') ? OrderRequest::from($request) : null;
+        $automaticRetry = $order !== null && $request->boolean('automatic_retry');
 
-        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating, $order));
+        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry));
     }
 }

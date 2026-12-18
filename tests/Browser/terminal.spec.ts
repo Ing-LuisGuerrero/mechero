@@ -838,21 +838,45 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(
         terminal.getByText(/removed or sent on another device/),
     ).toHaveCount(0);
-    const waterAttempts: string[] = [];
+    const waterAttempts: { automatic_retry?: boolean; operation: string }[] =
+        [];
+    let deniedAt = 0;
     await terminal.route(
         '**/terminal/orders',
         async (route) => {
-            waterAttempts.push(route.request().postData()!);
-            if (waterAttempts.length === 2) return route.continue();
+            waterAttempts.push(route.request().postDataJSON());
+            if (waterAttempts.length === 2) {
+                deniedAt = Date.now();
+                return route.fulfill({
+                    status: 429,
+                    headers: { 'Retry-After': '1' },
+                });
+            }
+            if (waterAttempts.length === 3) return route.continue();
             const response = await route.fetch();
             expect(response.status()).toBe(200);
+            await terminal.route(
+                '**/terminal/screen',
+                (r) =>
+                    r.fulfill({ status: 429, headers: { 'Retry-After': '1' } }),
+                { times: 1 },
+            );
             await route.fulfill({ response, body: '{"actor":' });
         },
-        { times: 2 },
+        { times: 3 },
     );
     await click(terminal, 'Quick add Water');
+    const retry = terminal.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeEnabled();
+    expect(Date.now() - deniedAt).toBeGreaterThanOrEqual(1000);
+    expect(waterAttempts).toHaveLength(2);
+    await retry.click();
     await expect(terminal.getByText('1 × Water')).toBeVisible();
-    expect(waterAttempts).toEqual([waterAttempts[0], waterAttempts[0]]);
+    expect(waterAttempts).toEqual([
+        waterAttempts[0],
+        { ...waterAttempts[0], automatic_retry: true },
+        waterAttempts[0],
+    ]);
     await expect(terminal.getByText('Unsent · 2')).toBeVisible();
     await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();

@@ -118,6 +118,11 @@ it('checks opening and bill visibility separately at the current branch in both 
     $taking = $grant('orders:take', $this->branch->id);
     $this->postJson($orders, ['screen' => (string) Str::uuid()] + $add)->assertConflict();
     $draft = $this->postJson($orders, $screen + $add)->assertOk()->assertJsonCount(1, 'actor.orders.draft')->json('actor.orders');
+    $this->time = $this->time->addSeconds(2);
+    $this->postJson($orders, $screen + $add + ['automatic_retry' => true])->assertOk()
+        ->assertJsonPath('actor.remaining', 118000)->assertJsonCount(1, 'actor.orders.draft');
+    $this->postJson($orders, $screen + $add)->assertOk()->assertJsonPath('actor.remaining', 120000);
+    $this->assertDatabaseCount('order_operations', 1);
     $this->roles->remove($this->team, $this->owner, $this->user, $taking);
     $this->postJson($orders, $screen + $add)->assertForbidden();
     $this->postJson($orders, $screen + ['action' => 'remove', 'bill' => $add['bill'], 'line' => $draft['draft'][0]['id'], 'version' => 1, 'operation' => (string) Str::uuid()])->assertForbidden();
@@ -137,6 +142,8 @@ it('checks opening and bill visibility separately at the current branch in both 
     $this->postJson($orders, $send)->assertOk()->assertJsonPath('actor.orders.alreadySent', 1)
         ->assertJsonPath('actor.orders.warnings', $warnings)->assertJsonMissingPath('actor.orders.rounds')->assertJsonMissingPath('actor.orders.total');
     $this->assertDatabaseCount('preparation_requests', 1)->assertDatabaseCount('order_rounds', 1);
+    $this->time = $this->time->addSeconds(120);
+    $this->postJson($orders, $send + ['automatic_retry' => true])->assertOk()->assertJsonPath('actor', null);
     $this->branch->update(['is_active' => false]);
     $this->postJson($terminal, ['screen' => $actor['screen']] + $input)->assertForbidden();
 });

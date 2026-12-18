@@ -76,6 +76,7 @@ export type Orders = {
 export type OrderRequest = (
     operation: Operation & { bill: number; operation?: string },
     signal: AbortSignal,
+    automaticRetry: boolean,
 ) => Promise<Orders>;
 
 async function requestWithRetries(
@@ -83,6 +84,7 @@ async function requestWithRetries(
     payload: Parameters<OrderRequest>[0],
     signal: AbortSignal,
     reconnect: () => void,
+    resumedOnline: boolean,
 ) {
     const delays = [500, 1500];
     for (let attempt = 0; ; attempt++) {
@@ -91,6 +93,7 @@ async function requestWithRetries(
             return await request(
                 payload,
                 AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+                resumedOnline || attempt > 0,
             );
         } catch (error) {
             const transient =
@@ -854,7 +857,11 @@ export default function BillOrders({
         setDetail(undefined);
         setRejected(undefined);
     }
-    async function apply(operation: Operation, id?: string) {
+    async function apply(
+        operation: Operation,
+        id?: string,
+        resumedOnline = false,
+    ) {
         if (running.current) return;
         const controller = new AbortController();
         running.current = controller;
@@ -869,6 +876,7 @@ export default function BillOrders({
                 payload,
                 controller.signal,
                 () => setReconnecting(true),
+                resumedOnline,
             );
             if (controller.signal.aborted) return;
             setOrders(next);
@@ -916,10 +924,11 @@ export default function BillOrders({
         };
     }, [bill]);
     useEffect(() => {
-        if (!retry || navigator.onLine) return;
-        window.addEventListener('online', retry);
-        return () => window.removeEventListener('online', retry);
-    }, [retry]);
+        if (!failed || navigator.onLine) return;
+        const resume = () => void apply(failed.operation, failed.id, true);
+        window.addEventListener('online', resume);
+        return () => window.removeEventListener('online', resume);
+    }, [failed]);
     const notice = orders?.alreadySent
         ? `Round ${orders.alreadySent} was already sent.`
         : orders?.sent
