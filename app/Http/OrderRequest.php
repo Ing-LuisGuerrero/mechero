@@ -14,6 +14,7 @@ final class OrderRequest
         $data = $request->validate([
             'bill' => 'required|integer:strict|min:1',
             'action' => ['required', Rule::enum(OrderAction::class)],
+            'operation' => 'required_if:action,add,edit,remove|uuid:4|lowercase',
             'product' => 'required_if:action,add|integer:strict|min:1',
             'line' => 'required_if:action,edit,remove|integer:strict|min:1',
             'version' => 'required_if:action,edit,remove|integer:strict|min:1',

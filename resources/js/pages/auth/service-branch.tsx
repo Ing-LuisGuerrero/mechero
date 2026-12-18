@@ -72,11 +72,8 @@ export default function ServiceBranch({
             body: JSON.stringify(data),
         });
         if (!response.ok) {
-            if (
-                response.status !== 422 &&
-                !(path === 'orders' && response.status >= 500)
-            )
-                window.location.reload();
+            if (path === 'orders' && response.status >= 500) throw response;
+            if (response.status !== 422) window.location.reload();
             throw new Error();
         }
         return response.json();

@@ -110,7 +110,7 @@ it('checks opening and bill visibility separately at the current branch in both 
     $this->team->forceFill(['currency' => 'MXN'])->save();
     $product = $this->team->products()->create(['name' => 'Water', 'category_id' => $this->team->categories()->create(['name' => 'Drinks'])->id, 'price' => '10', 'currency' => 'MXN']);
     $product->publish($product->draftRevision());
-    $add = ['action' => 'add', 'product' => $product->id, 'quantity' => 1, 'bill' => DB::table('bills')->sole()->id];
+    $add = ['action' => 'add', 'product' => $product->id, 'quantity' => 1, 'bill' => DB::table('bills')->sole()->id, 'operation' => (string) Str::uuid()];
     $orders = 'https://localhost/terminal/orders';
     $screen = ['screen' => $actor['screen']];
     $grant('orders:take', $south->id);
@@ -120,7 +120,7 @@ it('checks opening and bill visibility separately at the current branch in both 
     $draft = $this->postJson($orders, $screen + $add)->assertOk()->assertJsonCount(1, 'actor.orders.draft')->json('actor.orders');
     $this->roles->remove($this->team, $this->owner, $this->user, $taking);
     $this->postJson($orders, $screen + $add)->assertForbidden();
-    $this->postJson($orders, $screen + ['action' => 'remove', 'bill' => $add['bill'], 'line' => $draft['draft'][0]['id'], 'version' => 1])->assertForbidden();
+    $this->postJson($orders, $screen + ['action' => 'remove', 'bill' => $add['bill'], 'line' => $draft['draft'][0]['id'], 'version' => 1, 'operation' => (string) Str::uuid()])->assertForbidden();
     $this->postJson($orders, $screen + ['action' => 'send', 'bill' => $add['bill'], 'review' => $draft['review']])->assertForbidden();
     $this->assertDatabaseCount('order_lines', 1)->assertDatabaseEmpty('order_rounds');
     $this->branch->update(['is_active' => false]);

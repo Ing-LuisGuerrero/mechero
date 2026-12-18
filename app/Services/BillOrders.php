@@ -48,9 +48,8 @@ final readonly class BillOrders
             $offers = $canOrder ? $restaurant->publishedOffers() : collect();
             $result = match ($input->action) {
                 OrderAction::View => [],
-                OrderAction::Add => $this->add($restaurant, $input, $offers->get($input->product)),
-                OrderAction::Edit, OrderAction::Remove => $this->change($input, $draft->firstWhere('id', $input->line)),
                 OrderAction::Send => $this->send($branch, $bill, $input, $draft, $offers),
+                default => $this->applyOnce($restaurant, $bill->waiter_id, $input, $draft->firstWhere('id', $input->line), $offers->get($input->product)),
             };
 
             return $result + $this->snapshot($input->bill, $details, $offers) + [
@@ -58,6 +57,38 @@ final readonly class BillOrders
                 'menu' => $offers->map(fn ($offer, $id) => ['id' => $id] + $offer)->sortBy('name')->values(),
             ];
         }, 5);
+    }
+
+    /**
+     * The visit lock serializes the receipt with the write, even after a line is deleted.
+     * Return the current bill on replay, never an old snapshot or a new write.
+     *
+     * @param  array{name: string, price: string}|null  $offer
+     * @return array<string, mixed>
+     */
+    private function applyOnce(Team $restaurant, int $waiter, OrderInput $input, ?stdClass $line, ?array $offer): array
+    {
+        $key = ['bill_id' => $input->bill, 'operation' => $input->operation];
+        $fingerprint = hash('sha256', json_encode([$waiter, $input], JSON_THROW_ON_ERROR));
+        $receipt = DB::table('order_operations')->where($key)->first();
+        if ($receipt) {
+            abort_unless($receipt->fingerprint === $fingerprint, 409);
+            if (! $line && ($input->action === OrderAction::Edit || $receipt->issue === 'conflict')) {
+                return ['issue' => 'gone'];
+            }
+            if ($input->action === OrderAction::Edit && $line->version !== $input->version + 1) {
+                return ['issue' => 'conflict'];
+            }
+
+            return $receipt->issue ? ['issue' => $receipt->issue] : [];
+        }
+
+        $result = $input->action === OrderAction::Add
+            ? $this->add($restaurant, $input, $offer)
+            : $this->change($input, $line);
+        DB::table('order_operations')->insert($key + ['fingerprint' => $fingerprint, 'issue' => $result['issue'] ?? null]);
+
+        return $result;
     }
 
     /** @param array{name: string, price: string}|null $offer

@@ -85,7 +85,7 @@ export function useTerminalScreen() {
                         ? terminalRequest('activity', { screen: activity })
                         : terminalRequest('screen'));
                 }
-                if (!result.ok) throw new Error();
+                if (!result.ok) throw result;
                 const next: Screen = await result.json();
                 if (current !== generation.current || document.hidden) return;
                 window.clearTimeout(expiry.current);

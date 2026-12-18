@@ -29,6 +29,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import { randomUuid } from '@/lib/uuid';
 
 type Product = {
     id: number;
@@ -73,9 +74,44 @@ export type Orders = {
     warnings?: string[];
 };
 export type OrderRequest = (
-    operation: Operation & { bill: number },
+    operation: Operation & { bill: number; operation?: string },
     signal: AbortSignal,
 ) => Promise<Orders>;
+
+async function requestWithRetries(
+    request: OrderRequest,
+    payload: Parameters<OrderRequest>[0],
+    signal: AbortSignal,
+    reconnect: () => void,
+) {
+    const delays = [500, 1500];
+    for (let attempt = 0; ; attempt++) {
+        signal.throwIfAborted();
+        try {
+            return await request(
+                payload,
+                AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+            );
+        } catch (error) {
+            const transient =
+                error instanceof TypeError ||
+                (error instanceof DOMException &&
+                    error.name === 'TimeoutError') ||
+                (error instanceof Response && error.status >= 500);
+            if (
+                !transient ||
+                payload.action === 'view' ||
+                attempt >= delays.length ||
+                signal.aborted
+            )
+                throw error;
+            reconnect();
+            await new Promise((resolve) =>
+                window.setTimeout(resolve, delays[attempt]),
+            );
+        }
+    }
+}
 
 const primary =
     'min-h-12 h-auto rounded-2xl bg-orange-700 font-semibold text-white hover:bg-orange-800 whitespace-normal';
@@ -347,7 +383,8 @@ function DishDetail({
     dish,
     savedNote,
     review,
-    error,
+    retry,
+    reconnecting,
     setDish,
     product,
     line,
@@ -360,7 +397,8 @@ function DishDetail({
     dish: Dish;
     savedNote?: string | null;
     review?: () => void;
-    error: boolean;
+    retry?: () => void;
+    reconnecting: boolean;
     setDish: (dish: Dish) => void;
     product?: Product;
     line?: Line;
@@ -370,9 +408,10 @@ function DishDetail({
     apply: (operation: Operation) => void;
 }) {
     const price = line?.unit_price ?? product!.price;
-    const adding = busy && !line;
+    const adding = (busy || !!retry) && !line;
     const changed =
         line &&
+        !retry &&
         !review &&
         (dish.quantity !== line.quantity ||
             (dish.note !== savedNote &&
@@ -394,6 +433,13 @@ function DishDetail({
         return () => window.clearTimeout(timer);
     }, [pending, dish]);
     const saving = busy || changed;
+    function actionLabel() {
+        if (reconnecting) return 'Reconnecting…';
+        if (retry) return 'Retry';
+        if (review) return 'Review changes';
+        if (!line) return adding ? 'Adding…' : 'Add to unsent';
+        return saving && dish.quantity ? 'Saving…' : 'Done';
+    }
     const blocked =
         !dish.quantity && (line || dish.note?.trim())
             ? 'Enter a quantity'
@@ -436,7 +482,7 @@ function DishDetail({
                     (e.currentTarget as HTMLElement).focus();
                 }}
                 ref={sheet}
-                closeDisabled={adding}
+                closeDisabled={busy && !line}
                 data-compact={compact}
                 overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
                 className="dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:max-w-[min(95vw,780px)] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
@@ -543,13 +589,13 @@ function DishDetail({
                     </div>
                 </div>
                 <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
-                    {review && (
+                    {(review || retry) && (
                         <p
                             role="alert"
                             className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
                         >
-                            {error
-                                ? 'Could not confirm the save. Refresh to compare changes.'
+                            {retry
+                                ? 'Could not confirm the save. You can safely retry.'
                                 : 'This item changed on another device. Review before saving.'}
                         </p>
                     )}
@@ -616,8 +662,9 @@ function DishDetail({
                             primary,
                             'grow basis-52 max-lg:rounded-full lg:max-w-80',
                         )}
-                        disabled={saving || !dish.quantity}
+                        disabled={saving || (!retry && !dish.quantity)}
                         onClick={
+                            retry ??
                             review ??
                             (() =>
                                 line
@@ -629,16 +676,10 @@ function DishDetail({
                                       }))
                         }
                     >
-                        {review
-                            ? error
-                                ? 'Refresh bill'
-                                : 'Review changes'
-                            : line
-                              ? saving && dish.quantity
-                                  ? 'Saving…'
-                                  : 'Done'
-                              : 'Add to unsent'}
+                        {actionLabel()}
                         {!review &&
+                            !retry &&
+                            !reconnecting &&
                             dish.quantity > 0 &&
                             ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
                     </Button>
@@ -768,7 +809,11 @@ export default function BillOrders({
 }) {
     const [orders, setOrders] = useState<Orders>();
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(false);
+    const [failed, setFailed] = useState<{
+        operation: Operation;
+        id?: string;
+    }>();
+    const [reconnecting, setReconnecting] = useState(false);
     const [detail, setDetail] = useState<{
         product?: Product;
         line?: number;
@@ -776,17 +821,10 @@ export default function BillOrders({
         savedNote?: string | null;
     }>();
     const [rejected, setRejected] = useState<Change>();
-    const [unconfirmed, setUnconfirmed] = useState<{
-        product: Product;
-        dish: Dish;
-    }>();
-    const published = orders?.menu.find(
-        (item) => item.id === unconfirmed?.product.id,
-    );
     const [menu, setMenu] = useState(false);
     const ticket = useRef<HTMLElement>(null);
     const items = useRef<HTMLDivElement>(null);
-    const running = useRef(false);
+    const running = useRef<AbortController | null>(null);
     // An autosave can return after the waiter has continued typing.
     const conflict =
         rejected?.action === 'edit' && detail
@@ -805,35 +843,23 @@ export default function BillOrders({
         setDetail(undefined);
         setRejected(undefined);
     }
-    async function apply(operation: Operation) {
+    async function apply(operation: Operation, id?: string) {
         if (running.current) return;
-        running.current = true;
+        const controller = new AbortController();
+        running.current = controller;
+        if (operation.action !== 'view' && operation.action !== 'send')
+            id ??= randomUuid();
+        const payload = { bill, ...operation, operation: id };
         setBusy(true);
+        setFailed(undefined);
         try {
-            const next = await request(
-                { bill, ...operation },
-                AbortSignal.timeout(10000),
+            const next = await requestWithRetries(
+                request,
+                payload,
+                controller.signal,
+                () => setReconnecting(true),
             );
-            setError(false);
-            if (!next.canOrder) setUnconfirmed(undefined);
-            if (
-                operation.action === 'view' &&
-                conflict?.action === 'edit' &&
-                next.canOrder
-            ) {
-                const current = next.draft.find(
-                    (item) => item.id === conflict.line,
-                );
-                if (!current) next.issue = 'gone';
-                else if (
-                    current.quantity !== conflict.quantity ||
-                    current.note !== conflict.note
-                ) {
-                    setOrders(next);
-                    requestAnimationFrame(showTicket);
-                    return;
-                }
-            }
+            if (controller.signal.aborted) return;
             setOrders(next);
             if (next.issue || next.sent || next.alreadySent)
                 requestAnimationFrame(showTicket);
@@ -855,26 +881,34 @@ export default function BillOrders({
             }
             if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
         } catch {
-            if (operation.action === 'add' && detail?.product)
-                setUnconfirmed({ product: detail.product, dish: detail.dish });
-            if (operation.action === 'edit') setRejected(operation);
-            else if (operation.action !== 'view' || !rejected) dismiss();
-            setError(true);
-            if (operation.action !== 'edit' && !rejected) setMenu(false);
-            requestAnimationFrame(showTicket);
+            if (controller.signal.aborted) return;
+            setFailed({ operation, id });
+            if (!detail) requestAnimationFrame(showTicket);
         } finally {
-            running.current = false;
-            setBusy(false);
+            if (running.current === controller) {
+                running.current = null;
+                setBusy(false);
+                setReconnecting(false);
+            }
         }
     }
+    const retry = failed
+        ? () => void apply(failed.operation, failed.id)
+        : undefined;
     const load = useEffectEvent(() => void apply({ action: 'view' }));
     useEffect(() => {
         load();
         showTicket();
+        return () => {
+            running.current?.abort();
+            running.current = null;
+        };
     }, [bill]);
     useEffect(() => {
-        if (unconfirmed && !error) showTicket();
-    }, [unconfirmed, error]);
+        if (!retry || navigator.onLine) return;
+        window.addEventListener('online', retry);
+        return () => window.removeEventListener('online', retry);
+    }, [retry]);
     const notice = orders?.alreadySent
         ? `Round ${orders.alreadySent} was already sent.`
         : orders?.sent
@@ -910,7 +944,7 @@ export default function BillOrders({
                             note: null,
                         })
                     }
-                    disabled={busy || !!conflict}
+                    disabled={busy || !!conflict || !!failed}
                 />
             )}
             <aside
@@ -928,7 +962,7 @@ export default function BillOrders({
                             Open
                         </span>
                         <div className="ml-auto flex">
-                            {!conflict && !error && (
+                            {!conflict && !failed && (
                                 <Button
                                     variant="ghost"
                                     className={icon}
@@ -956,16 +990,12 @@ export default function BillOrders({
                         {children}
                     </div>
                 </header>
-                {error ? (
+                {failed ? (
                     <div role="alert" className="grid gap-3">
-                        Could not confirm the change. Refresh the bill before
-                        trying again.
-                        <Button
-                            disabled={busy}
-                            onClick={() => void apply({ action: 'view' })}
-                        >
-                            Refresh bill
-                        </Button>
+                        {failed.operation.action === 'view'
+                            ? 'Could not load the bill.'
+                            : 'Could not confirm the change. You can safely retry.'}
+                        <Button onClick={retry}>Retry</Button>
                     </div>
                 ) : !orders ? (
                     <p role="status">Loading items…</p>
@@ -985,52 +1015,7 @@ export default function BillOrders({
                                         orders.warnings?.join(' ')}
                                 </p>
                             )}
-                            {unconfirmed && (
-                                <fieldset
-                                    disabled={busy}
-                                    role="alert"
-                                    className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
-                                >
-                                    <strong>
-                                        Check the bill before adding again
-                                    </strong>
-                                    <p className="whitespace-pre-wrap">
-                                        Your draft: {unconfirmed.dish.quantity}{' '}
-                                        × {unconfirmed.product.name}
-                                        {unconfirmed.dish.note &&
-                                            ` · ${unconfirmed.dish.note}`}
-                                    </p>
-                                    <p>
-                                        {published
-                                            ? 'Restore the draft only if this item is missing below.'
-                                            : 'This product is no longer available.'}
-                                    </p>
-                                    <Button
-                                        variant="outline"
-                                        className="h-11 rounded-xl"
-                                        onClick={() =>
-                                            setUnconfirmed(undefined)
-                                        }
-                                    >
-                                        Keep bill as is
-                                    </Button>
-                                    {published && (
-                                        <Button
-                                            className={primary}
-                                            onClick={() => {
-                                                setDetail({
-                                                    product: published,
-                                                    dish: unconfirmed.dish,
-                                                });
-                                                setMenu(true);
-                                                setUnconfirmed(undefined);
-                                            }}
-                                        >
-                                            Restore item
-                                        </Button>
-                                    )}
-                                </fieldset>
-                            )}
+                            {reconnecting && <p role="status">Reconnecting…</p>}
                             {conflict && saved ? (
                                 <fieldset
                                     disabled={busy}
@@ -1142,7 +1127,6 @@ export default function BillOrders({
                             )}
                             {orders.canOrder &&
                                 !conflict &&
-                                !unconfirmed &&
                                 (menu ? (
                                     <Button
                                         className={primary}
@@ -1188,14 +1172,14 @@ export default function BillOrders({
                     table={table}
                     dish={detail.dish}
                     savedNote={detail.savedNote}
-                    error={error}
+                    retry={retry}
+                    reconnecting={reconnecting}
                     review={
                         conflict?.action === 'edit'
                             ? () => {
                                   setRejected(conflict);
                                   setDetail(undefined);
-                                  if (error) void apply({ action: 'view' });
-                                  else requestAnimationFrame(showTicket);
+                                  requestAnimationFrame(showTicket);
                               }
                             : undefined
                     }

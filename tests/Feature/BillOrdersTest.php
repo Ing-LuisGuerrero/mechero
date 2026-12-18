@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Services\EstablishmentChanges;
 use App\Services\PersonalServiceSessions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $owner = User::factory()->create();
@@ -29,9 +30,29 @@ beforeEach(function () {
     $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
     $this->seat = fn ($table) => $this->postJson($this->url.'/bills', ['table' => $table->id, 'guests' => 2])->assertJsonPath('opened', true)->collect('tables')->firstWhere('id', $table->id)['orderBill'];
     $this->bill = ($this->seat)($this->table);
-    $this->order = fn ($action, $data = []) => $this->postJson($this->url.'/orders', $data + ['bill' => $this->bill, 'action' => $action]);
+    $this->order = fn ($action, $data = []) => $this->postJson($this->url.'/orders', $data + ['bill' => $this->bill, 'action' => $action, 'operation' => (string) Str::uuid()]);
     $this->add = fn ($product, $quantity = 1, $note = null) => ($this->order)('add', ['product' => $product->id, 'quantity' => $quantity, 'note' => $note])->assertOk();
     $this->send = fn ($review) => ($this->order)('send', compact('review'))->assertOk();
+});
+
+it('replays each item write once without restoring deleted lines or overwriting newer edits', function () {
+    $add = ['product' => $this->burger->id, 'quantity' => 2, 'operation' => (string) Str::uuid()];
+    ($this->order)('add', ['operation' => null] + $add)->assertUnprocessable();
+    $line = ($this->order)('add', $add)->assertOk()->json('draft.0.id');
+    ($this->order)('add', $add)->assertJsonCount(1, 'draft')->assertJsonPath('draft.0.id', $line);
+    ($this->order)('add', ['quantity' => 4] + $add)->assertConflict();
+    ($this->add)($this->burger, 2)->assertJsonCount(2, 'draft');
+    $edit = ['line' => $line, 'version' => 1, 'quantity' => 3, 'note' => 'No onion', 'operation' => (string) Str::uuid()];
+    ($this->order)('edit', $edit)->assertJsonPath('draft.0.version', 2);
+    ($this->order)('edit', $edit)->assertJsonMissingPath('issue')->assertJsonPath('draft.0.version', 2);
+    ($this->order)('edit', ['operation' => (string) Str::uuid(), 'version' => 2, 'note' => 'No cheese'] + $edit)->assertOk();
+    ($this->order)('edit', $edit)->assertJsonPath('issue', 'conflict')->assertJsonPath('draft.0.note', 'No cheese');
+    $remove = ['line' => $line, 'version' => 3, 'operation' => (string) Str::uuid()];
+    ($this->order)('remove', $remove)->assertJsonCount(1, 'draft');
+    ($this->order)('remove', $remove)->assertJsonMissingPath('issue')->assertJsonCount(1, 'draft');
+    ($this->order)('edit', $edit)->assertJsonPath('issue', 'gone');
+    ($this->order)('add', $add)->assertJsonCount(1, 'draft');
+    $this->assertDatabaseCount('order_operations', 5);
 });
 
 it('locks regional currency for :dataset lines until the visit ends even after clearing all catalog prices', function (bool $send) {
@@ -154,7 +175,7 @@ it('numbers rounds per visit and orders per branch without accepting another bra
     $url = "https://localhost/service/{$this->team->slug}/branches/{$south->id}";
     $bill = $this->postJson($url.'/bills', ['table' => $table->id, 'guests' => 2])->assertOk()->json('tables.0.orderBill');
     ($this->order)('view', compact('bill'))->assertForbidden();
-    $add = ['action' => 'add', 'product' => $this->burger->id, 'quantity' => 1, 'bill' => $bill];
+    $add = ['action' => 'add', 'product' => $this->burger->id, 'quantity' => 1, 'bill' => $bill, 'operation' => (string) Str::uuid()];
     ($this->order)('add', $add)->assertForbidden();
     $review = $this->postJson($url.'/orders', $add)->assertOk()->json('review');
     ($this->order)('send', compact('bill', 'review'))->assertForbidden();

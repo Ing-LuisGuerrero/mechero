@@ -115,7 +115,13 @@ it('charges a reviewed round once when two terminals send it concurrently', func
     }
     $bill = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 2))['actor']['tables'][0]['orderBill'];
     $submit = fn (OrderInput $order) => $sessions->screen($this->team, 'first', $screens['first'], order: $order)['actor']['orders'];
-    $review = $submit(new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 2))['review'];
+    $operation = (string) Str::uuid();
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, 'add', [$this->team->id, 'second', $screens['second'], $bill, $key, $product->id, $operation]], JSON_THROW_ON_ERROR));
+    $review = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $bill, $product, $operation) {
+        $submit(new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 2, operation: $operation));
+    });
+    $this->assertDatabaseCount('order_lines', 1)->assertDatabaseCount('order_operations', 1);
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
     $worker->setInput(json_encode([$this->schema, 'send', [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
     $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $bill, $review) {

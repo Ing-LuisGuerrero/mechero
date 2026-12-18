@@ -552,13 +552,19 @@ async function checkOrders(terminal: Page, personal: Page) {
     await click(personal, 'Increase quantity');
     await personal.getByLabel('Note (optional)').fill('No onion');
     const adding = Promise.withResolvers<void>();
+    const attempts: string[] = [];
     await personal.route(
         '**/orders',
         async (route) => {
+            attempts.push(route.request().postData()!);
             await adding.promise;
-            await route.fulfill({ status: 503 });
+            if (attempts.length === 1) return route.fulfill({ status: 503 });
+            // Commit the second attempt, then lose both acknowledgements.
+            if (attempts.length === 4) return route.continue();
+            await route.fetch();
+            await route.abort();
         },
-        { times: 1 },
+        { times: 4 },
     );
     await click(personal, 'Add to unsent · 240.00');
     for (const label of [
@@ -575,32 +581,42 @@ async function checkOrders(terminal: Page, personal: Page) {
     await personal.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
     adding.resolve();
-    await click(personal, 'Refresh bill');
-    await expect(personal.getByText('No items yet.')).toBeVisible();
-    await expect(
-        personal.getByRole('button', { name: 'Restore item' }),
-    ).toBeInViewport({ ratio: 1 });
-    await click(personal, 'Restore item');
-    await click(personal, 'No onion');
+    await expect(dialog.getByText('Reconnecting…')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(attempts).toHaveLength(3);
     await expect(dialog.getByLabel('Note (optional)')).toHaveValue('No onion');
     await expect(dialog.getByLabel('Quantity', { exact: true })).toHaveValue(
         '2',
     );
-    // This time the server commits the addition but the response is lost.
+    await click(personal, 'Retry');
+    await expect(dialog).toBeHidden();
+    expect(attempts).toHaveLength(4);
+    expect(new Set(attempts).size).toBe(1);
+    await expect(personal.getByText('Unsent · 1')).toBeVisible();
+    await personal.setViewportSize(desktop);
+    await expect(personal.getByText('2 × Burger')).toBeVisible();
+    const interrupted = Promise.withResolvers<void>();
     await personal.route(
         '**/orders',
         async (route) => {
             await route.fetch();
+            interrupted.resolve();
             await route.abort();
         },
         { times: 1 },
     );
-    await click(personal, 'Add to unsent · 240.00');
-    await click(personal, 'Refresh bill');
-    await expect(personal.getByText('Unsent · 1')).toBeVisible();
-    await click(personal, 'Keep bill as is');
-    await personal.setViewportSize(desktop);
-    await click(personal, 'Continue order');
+    await click(personal, 'Increase Burger');
+    await interrupted.promise;
+    await personal.context().setOffline(true);
+    try {
+        await expect(
+            personal.getByRole('button', { name: 'Retry', exact: true }),
+        ).toBeVisible();
+    } finally {
+        await personal.context().setOffline(false);
+    }
+    await expect(personal.getByText('3 × Burger')).toBeVisible();
+    await click(personal, 'Decrease Burger');
     await expect(personal.getByText('2 × Burger')).toBeVisible();
     await click(personal, 'Edit Burger');
     const edits: string[] = [];
@@ -719,23 +735,10 @@ async function checkOrders(terminal: Page, personal: Page) {
     await committed.promise;
     await note.fill('No onion or cheese');
     drop.resolve();
-    await expect(drawer.getByRole('alert')).toContainText('Could not confirm');
+    await expect(drawer.getByText('Reconnecting…')).toBeVisible();
     await expect(note).toHaveValue('No onion or cheese');
-    await terminal.route(
-        '**/terminal/orders',
-        (route) => route.fulfill({ status: 503 }),
-        { times: 1 },
-    );
-    await click(terminal, 'Refresh bill');
+    await click(terminal, 'Done · 240.00');
     await expect(drawer).toBeHidden();
-    await click(terminal, 'Refresh bill');
-    await expect(
-        terminal.getByText('Saved: 2 · No', { exact: true }),
-    ).toBeVisible();
-    await expect(
-        terminal.getByText('Proposed: 2 · No onion or cheese'),
-    ).toBeVisible();
-    await click(terminal, 'Use proposed change');
     await click(terminal, 'Edit Burger');
     await pull(120);
     await expect(drawer).toBeHidden();
@@ -776,6 +779,29 @@ async function checkOrders(terminal: Page, personal: Page) {
     ).toBeVisible();
     await click(terminal, 'Use proposed change');
     await expect(terminal.getByText('12 × Burger')).toBeVisible();
+    await terminal.route(
+        '**/terminal/orders',
+        async (route) => {
+            await route.fetch();
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await click(terminal, 'Quick add Water');
+    await expect(terminal.getByText('Unsent · 2')).toBeVisible();
+    await terminal.route(
+        '**/terminal/orders',
+        async (route) => {
+            await route.fetch();
+            await route.abort();
+        },
+        { times: 1 },
+    );
+    await click(terminal, 'Remove Water');
+    await expect(terminal.getByText('Unsent · 1')).toBeVisible();
+    await expect(
+        terminal.getByText(/removed or sent on another device/),
+    ).toHaveCount(0);
     await click(terminal, 'Quick add Water');
     await expect(terminal.getByText('1 × Water')).toBeVisible();
     await click(personal, 'Send to preparation · 360.00');
@@ -785,7 +811,8 @@ async function checkOrders(terminal: Page, personal: Page) {
         '**/orders',
         async (route) => {
             await sending.promise;
-            await route.continue();
+            await route.fetch();
+            await route.abort();
         },
         { times: 1 },
     );
@@ -794,7 +821,7 @@ async function checkOrders(terminal: Page, personal: Page) {
         personal.getByRole('button', { name: 'Back', exact: true }),
     ).toBeDisabled();
     sending.resolve();
-    await expect(personal.getByText('Round 1 sent.')).toBeVisible();
+    await expect(personal.getByText('Round 1 was already sent.')).toBeVisible();
     await click(terminal, 'Send to preparation · 1450.00');
     await expect(terminal.getByText('Round 1 was already sent.')).toBeVisible();
     await personal.reload();
