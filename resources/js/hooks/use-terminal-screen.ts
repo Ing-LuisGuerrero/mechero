@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { WorkspaceProps } from '@/components/service-workspace';
+import type { Orders, OrderRequest } from '@/components/bill-orders';
 import { terminalRequest } from '@/lib/browser-mode';
 import { randomUuid } from '@/lib/uuid';
 
@@ -14,6 +15,7 @@ type Screen = {
               screen: string;
               remaining: number;
               opened?: boolean;
+              orders?: Orders;
           })
         | null;
 };
@@ -52,9 +54,15 @@ export function useTerminalScreen() {
     }, []);
 
     const check = useCallback(
-        async function check(activity?: string | Seating, message = '') {
+        async function check(
+            activity?:
+                | string
+                | Seating
+                | { screen: string; order: object; signal: AbortSignal },
+            message = '',
+        ) {
             if (document.hidden || writing.current) return;
-            // An opening already returns the whole screen. Only a reset can supersede it.
+            // A bill operation returns the whole screen. Only a reset can supersede it.
             if (opening.current === generation.current) return;
             const current = ++generation.current;
             const started = Date.now();
@@ -64,7 +72,14 @@ export function useTerminalScreen() {
                 if (seating) {
                     opening.current = current;
                     const { signal, ...party } = activity;
-                    result = await terminalRequest('bills', party, signal);
+                    result =
+                        'order' in party
+                            ? await terminalRequest(
+                                  'orders',
+                                  { screen: party.screen, ...party.order },
+                                  signal,
+                              )
+                            : await terminalRequest('bills', party, signal);
                 } else {
                     result = await (activity
                         ? terminalRequest('activity', { screen: activity })
@@ -97,7 +112,7 @@ export function useTerminalScreen() {
                     }, delay);
                 }
                 setScreen(next);
-                return next.actor?.opened;
+                return next.actor?.orders ?? next.actor?.opened;
             } catch (error) {
                 if (seating) {
                     if (
@@ -250,6 +265,13 @@ export function useTerminalScreen() {
         );
     }
 
+    const orderRequest: OrderRequest = async (order, signal) => {
+        if (!version) throw new Error();
+        const result = await check({ screen: version, order, signal });
+        if (typeof result !== 'object') throw new Error();
+        return result;
+    };
+
     const employee = screen?.names.find(
         (person) => person.selection === selected,
     );
@@ -262,5 +284,6 @@ export function useTerminalScreen() {
         retry,
         change,
         openBill,
+        orderRequest,
     };
 }

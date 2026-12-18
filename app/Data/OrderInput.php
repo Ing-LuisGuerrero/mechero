@@ -1,0 +1,22 @@
+<?php
+
+namespace App\Data;
+
+use App\Enums\OrderAction;
+use InvalidArgumentException;
+
+final readonly class OrderInput
+{
+    public function __construct(
+        public int $bill, public OrderAction $action, public ?int $product = null,
+        public ?int $line = null, public ?int $version = null, public ?int $quantity = null,
+        public ?string $note = null, public ?string $review = null,
+    ) {
+        if ($bill < 1 || ($action === OrderAction::Add && $product < 1)
+            || (in_array($action, [OrderAction::Edit, OrderAction::Remove], true) && ($line < 1 || $version < 1))
+            || (in_array($action, [OrderAction::Add, OrderAction::Edit], true) && ($quantity < 1 || $quantity > 9999))
+            || ($action === OrderAction::Send && ! $review)) {
+            throw new InvalidArgumentException('Incomplete order operation.');
+        }
+    }
+}

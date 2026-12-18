@@ -12,11 +12,13 @@ use Symfony\Component\Intl\Currencies;
 /**
  * @property string|null $price
  * @property string|null $currency
- * @property array{name: string, description?: string|null, category: string, price: string}|null $published
+ * @property array{name: string, description?: string|null, category: string, price: string, requires_preparation?: bool}|null $published
  */
-#[Fillable(['name', 'description', 'category_id', 'price', 'currency'])]
+#[Fillable(['name', 'description', 'category_id', 'price', 'currency', 'requires_preparation'])]
 class Product extends Model
 {
+    protected $attributes = ['requires_preparation' => true];
+
     protected static function booted(): void
     {
         static::saving(function (Product $product) {
@@ -51,12 +53,12 @@ class Product extends Model
 
     protected function casts(): array
     {
-        return ['published' => 'array'];
+        return ['published' => 'array', 'requires_preparation' => 'boolean'];
     }
 
     public function draftRevision(): string
     {
-        return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->currency, $this->price], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$this->name, $this->description, $this->category_id, $this->currency, $this->price, $this->requires_preparation], JSON_THROW_ON_ERROR));
     }
 
     public function publicationStatus(): string
@@ -70,6 +72,7 @@ class Product extends Model
             && ($published['description'] ?? null) === $this->description
             && $published['category'] === $this->category?->name
             && $published['price'] === $this->price
+            && ($published['requires_preparation'] ?? true) === $this->requires_preparation
                 ? 'Published'
                 : 'Unpublished changes';
     }
@@ -119,7 +122,7 @@ class Product extends Model
             return $missing;
         }
 
-        $this->published = ['name' => $this->name, 'description' => $this->description, 'category' => $this->category->name, 'price' => $this->price];
+        $this->published = ['name' => $this->name, 'description' => $this->description, 'category' => $this->category->name, 'price' => $this->price, 'requires_preparation' => $this->requires_preparation];
         $this->save();
 
         return [];

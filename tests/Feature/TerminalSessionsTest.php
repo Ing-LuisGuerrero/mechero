@@ -107,6 +107,22 @@ it('checks opening and bill visibility separately at the current branch in both 
     $this->postJson($terminal, ['screen' => $actor['screen'], 'guests' => 2] + $input)->assertOk()
         ->assertJsonPath('actor.opened', false)->assertJsonPath('actor.tables.0.bill.waiter', 'Luis')->assertJsonPath('actor.tables.0.visit.guests', 7);
     $this->assertDatabaseCount('bills', 1)->assertDatabaseHas('bills', ['opened_by' => $this->member->id, 'waiter_id' => $this->member->id]);
+    $this->team->forceFill(['currency' => 'MXN'])->save();
+    $product = $this->team->products()->create(['name' => 'Water', 'category_id' => $this->team->categories()->create(['name' => 'Drinks'])->id, 'price' => '10', 'currency' => 'MXN']);
+    $product->publish($product->draftRevision());
+    $add = ['action' => 'add', 'product' => $product->id, 'quantity' => 1, 'bill' => DB::table('bills')->sole()->id];
+    $orders = 'https://localhost/terminal/orders';
+    $screen = ['screen' => $actor['screen']];
+    $grant('orders:take', $south->id);
+    $this->postJson($orders, $screen + $add)->assertForbidden();
+    $taking = $grant('orders:take', $this->branch->id);
+    $this->postJson($orders, ['screen' => (string) Str::uuid()] + $add)->assertConflict();
+    $draft = $this->postJson($orders, $screen + $add)->assertOk()->assertJsonCount(1, 'actor.orders.draft')->json('actor.orders');
+    $this->roles->remove($this->team, $this->owner, $this->user, $taking);
+    $this->postJson($orders, $screen + $add)->assertForbidden();
+    $this->postJson($orders, $screen + ['action' => 'remove', 'bill' => $add['bill'], 'line' => $draft['draft'][0]['id'], 'version' => 1])->assertForbidden();
+    $this->postJson($orders, $screen + ['action' => 'send', 'bill' => $add['bill'], 'review' => $draft['review']])->assertForbidden();
+    $this->assertDatabaseCount('order_lines', 1)->assertDatabaseEmpty('order_rounds');
     $this->branch->update(['is_active' => false]);
     $this->postJson($terminal, ['screen' => $actor['screen']] + $input)->assertForbidden();
 });

@@ -53,13 +53,14 @@ final readonly class ServiceWorkspace
 
         $canOpen = $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch);
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
+        $ordering = $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
         $result = ['sections' => ['Mesas'], 'canOpen' => $canOpen];
 
         $visits = DB::table('bills')->whereNull('visit_ended_at')
             ->whereIn('dining_table_id', $branch->tables()->select('id'))
             ->join('team_members', 'team_members.id', '=', 'bills.waiter_id')
             ->leftJoin('users', 'users.id', '=', 'team_members.user_id')
-            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'users.name as waiter'])->keyBy('dining_table_id');
+            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'users.name as waiter', 'users.id as waiter_user'])->keyBy('dining_table_id');
         $now = $this->clock->now();
         $zones = $branch->zones()->whereNotNull('applied_at')->get(['id', 'name'])->keyBy('id');
         $floor = $branch->tables()->whereNotNull('applied_at')
@@ -80,6 +81,9 @@ final readonly class ServiceWorkspace
                     'inactive' => ! $table->is_active, 'guests' => $visit->guest_count,
                     'elapsed' => (int) $opened->diffInSeconds($now),
                 ];
+                if ($ordering && $visit->waiter_user === $actor->id) {
+                    $row['orderBill'] = $visit->id;
+                }
                 if ($details) {
                     $row['bill'] = ['id' => $visit->id, 'waiter' => $visit->waiter ?? 'Former employee', 'opened' => $opened->toISOString(), 'timeZone' => $branch->time_zone];
                 }

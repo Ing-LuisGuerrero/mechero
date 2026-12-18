@@ -1,9 +1,11 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\OrderInput;
 use App\Data\RoleDefinition;
 use App\Data\Seating;
 use App\Enums\EmploymentStatus;
+use App\Enums\OrderAction;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\EmployeeReactivation;
@@ -92,6 +94,36 @@ function afterLockedChange(Team|Membership|Closure $record, Process $worker, Clo
         $worker->stop();
     }
 }
+
+it('charges a reviewed round once when two terminals send it concurrently', function () {
+    $key = base64_encode(random_bytes(32));
+    config(['auth.service_pin_keys' => $key]);
+    $this->team->forceFill(['currency' => 'MXN'])->save();
+    $product = $this->team->products()->create(['name' => 'Burger', 'category_id' => $this->team->categories()->create(['name' => 'Food'])->id, 'price' => '120', 'currency' => 'MXN']);
+    $product->publish($product->draftRevision());
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $branch->forceFill(['table_service' => true])->save();
+    $table = $branch->tables()->create(['name' => '5']);
+    $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    $sessions = app(TerminalSessions::class);
+    app(ServicePinStore::class)->replace($this->team->memberships()->sole(), '047293');
+    foreach (['first', 'second'] as $proof) {
+        ServiceTerminal::forceCreate(['name' => $proof, 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', $proof)]);
+        $selection = $sessions->screen($this->team, $proof)['names'][0]['selection'];
+        expect($sessions->unlock($this->team, $proof, $selection, '047293'))->toBeTrue();
+        $screens[$proof] = $sessions->screen($this->team, $proof)['actor']['screen'];
+    }
+    $bill = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 2))['actor']['tables'][0]['orderBill'];
+    $submit = fn (OrderInput $order) => $sessions->screen($this->team, 'first', $screens['first'], order: $order)['actor']['orders'];
+    $review = $submit(new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 2))['review'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, 'send', [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $bill, $review) {
+        expect($submit(new OrderInput($bill, OrderAction::Send, review: $review))['sent'])->toBe(1);
+    });
+    expect(json_decode($result, true))->toBe([1, '240.00']);
+    $this->assertDatabaseCount('order_rounds', 1)->assertDatabaseCount('preparation_requests', 1)->assertDatabaseHas('branch_order_numbers', ['last_number' => 1]);
+});
 
 it('returns the winning visit when two terminals open the same table concurrently', function () {
     $key = base64_encode(random_bytes(32));

@@ -12,7 +12,10 @@ export default function ServiceBranch({
     session,
     revision,
     ...workspace
-}: Omit<WorkspaceProps, 'openBill'> & { session: string; revision: string }) {
+}: Omit<WorkspaceProps, 'openBill' | 'orderRequest'> & {
+    session: string;
+    revision: string;
+}) {
     const { url } = usePage();
     const [floor, setFloor] =
         useState<Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'>>(
@@ -54,14 +57,9 @@ export default function ServiceBranch({
             window.clearInterval(timer);
         };
     }, [refreshFloor, workspace.tables]);
-    async function openBill(
-        table: number,
-        guests: number,
-        signal: AbortSignal,
-    ) {
-        const current = ++generation.current;
+    async function post(path: string, data: object, signal: AbortSignal) {
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
-        const response = await fetch(`${window.location.pathname}/bills`, {
+        const response = await fetch(`${window.location.pathname}/${path}`, {
             method: 'POST',
             signal,
             redirect: 'error',
@@ -71,13 +69,21 @@ export default function ServiceBranch({
                 'X-Service-Session': session,
                 'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
             },
-            body: JSON.stringify({ table, guests }),
+            body: JSON.stringify(data),
         });
         if (!response.ok) {
             if (response.status !== 422) window.location.reload();
             throw new Error();
         }
-        const result = await response.json();
+        return response.json();
+    }
+    async function openBill(
+        table: number,
+        guests: number,
+        signal: AbortSignal,
+    ) {
+        const current = ++generation.current;
+        const result = await post('bills', { table, guests }, signal);
         // Keep a newer snapshot, but don't wait for a stalled read to show the opening.
         setFloor((latest) => (latest === floor ? result : latest));
         if (current !== generation.current) void refreshFloor();
@@ -93,6 +99,7 @@ export default function ServiceBranch({
                 employee={workspace.employee}
                 {...floor}
                 openBill={openBill}
+                orderRequest={(data, signal) => post('orders', data, signal)}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">

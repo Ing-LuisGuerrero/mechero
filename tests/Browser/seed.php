@@ -75,6 +75,11 @@ foreach ([$launch, $dining, $kitchen, $cafe, $patio, $garden, $terrace, $termina
     $water = $restaurant->products()->create(['name' => 'Water', 'price' => '0', 'currency' => 'MXN', 'category_id' => $restaurant->categories()->create(['name' => 'Drinks'])->id]);
     $water->publish($water->draftRevision());
 }
+$burger = $terminalRestaurant->products()->create(['name' => 'Burger', 'price' => '120', 'currency' => 'MXN', 'category_id' => $terminalRestaurant->categories()->create(['name' => 'Food'])->id]);
+$burger->publish($burger->draftRevision());
+$bottle = $terminalRestaurant->products()->where('name', 'Water')->sole();
+$bottle->update(['requires_preparation' => false, 'price' => '10']);
+$bottle->publish($bottle->draftRevision());
 foreach ([$mirto, $azahar] as $restaurant) {
     $restaurant->branches()->sole()->forceFill(['takeaway' => true, 'is_active' => true, 'resource_period_started_at' => now()])->save();
     $restaurant->createPendingBranch('plaza', 'Plaza');

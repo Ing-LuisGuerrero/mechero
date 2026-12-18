@@ -9,6 +9,7 @@ enum AccessPermission: string
     case ViewFloor = 'floor:view';
     case ViewBillDetails = 'bills:view';
     case OpenBill = 'bills:open';
+    case TakeOrders = 'orders:take';
     case ViewRoles = 'roles:view';
     case ViewEmployees = 'employees:view';
     case InviteEmployees = 'employees:invite';
@@ -20,7 +21,7 @@ enum AccessPermission: string
     case AuthorizeTerminals = 'terminals:authorize';
     case RevokeTerminals = 'terminals:revoke';
 
-    public const SERVICE = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill];
+    public const SERVICE = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill, self::TakeOrders];
 
     public function isBranchScoped(): bool
     {

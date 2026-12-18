@@ -785,7 +785,8 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(button('Review role')).toBeDisabled();
     await button('Use Mesero defaults').click();
     await expect(page.getByLabel('Role name')).toHaveValue('Mesero');
-    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(4);
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(5);
+    await page.getByLabel('Take orders').uncheck();
     await page.getByLabel('View bill details').uncheck();
     await page.getByLabel('Open bill').uncheck();
     for (const name of ['Access Service', 'View floor']) {

@@ -531,6 +531,55 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
     await admin.close();
 });
 
+async function checkOrders(terminal: Page, personal: Page) {
+    const click = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true }).click();
+    const open = (tab: Page) => click(tab, 'View bill details · 2');
+    await open(personal);
+    await click(personal, 'Add item');
+    await personal.getByRole('button', { name: /Burger/ }).click();
+    await click(personal, 'Increase quantity');
+    await personal.getByLabel('Note (optional)').fill('No onion');
+    await click(personal, 'Add to unsent');
+    await expect(personal.getByText('2 × Burger')).toBeVisible();
+    await click(terminal, 'Lock');
+    await unlock(terminal, 'Inés Luna', '731905');
+    await open(terminal);
+    await expect(terminal.getByText('No onion')).toBeVisible();
+    expect(
+        await terminal
+            .getByRole('dialog')
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    for (const tab of [personal, terminal]) await click(tab, 'Edit item');
+    await personal.getByLabel('Quantity', { exact: true }).fill('3');
+    await click(personal, 'Done');
+    await terminal.getByLabel('Quantity', { exact: true }).fill('4');
+    await expect(terminal.getByText('Saved: 3 · No onion')).toBeVisible();
+    await expect(terminal.getByText('Proposed: 4 · No onion')).toBeVisible();
+    await click(terminal, 'Use proposed change');
+    await expect(terminal.getByText('4 × Burger')).toBeVisible();
+    await click(terminal, 'Add item');
+    await terminal.getByRole('button', { name: /Water/ }).click();
+    await click(terminal, 'Add to unsent');
+    await expect(terminal.getByText('1 × Water')).toBeVisible();
+    await click(personal, 'Send to preparation');
+    await expect(personal.getByText(/The round changed/)).toBeVisible();
+    await click(personal, 'Send to preparation');
+    await expect(personal.getByText('Round 1 sent.')).toBeVisible();
+    await click(terminal, 'Send to preparation');
+    await expect(terminal.getByText('Round 1 was already sent.')).toBeVisible();
+    await personal.reload();
+    await open(personal);
+    await expect(
+        personal.getByText('Confirmed total · MXN 490.00'),
+    ).toBeVisible();
+    await expect(personal.getByText('Pending', { exact: true })).toBeVisible();
+    await expect(personal.getByText('Ready', { exact: true })).toBeVisible();
+    await click(terminal, 'Close');
+    await click(personal, 'Close');
+}
+
 test('personal Service and a stale terminal see the same party without exposing bill details to floor readers', async ({
     page,
     browser,
@@ -541,6 +590,7 @@ test('personal Service and a stale terminal see the same party without exposing 
         ignoreHTTPSErrors: true,
     });
     const personal = await context.newPage();
+    test.setTimeout(60000);
     await openService(page, personal);
     await unlock(page, 'Inés Luna', '731905');
     await page.setViewportSize({ width: 320, height: 740 });
@@ -616,6 +666,7 @@ test('personal Service and a stale terminal see the same party without exposing 
         observer.getByRole('button', { name: 'List' }),
     ).toHaveAttribute('aria-pressed', 'true');
     await observer.close();
+    await checkOrders(page, personal);
     await page.getByRole('button', { name: 'Switch employee' }).click();
     await unlock(page, 'Ana López', '385107');
     await expect(page.getByText(/5 guests/)).toBeVisible();

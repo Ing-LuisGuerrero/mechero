@@ -10,6 +10,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import BillOrders, { type OrderRequest } from './bill-orders';
 
 export type FloorTable = {
     id: number;
@@ -17,6 +18,7 @@ export type FloorTable = {
     capacity: number | null;
     zone: string | null;
     visit?: { inactive: boolean; guests: number; elapsed: number };
+    orderBill?: number;
     bill?: {
         id: number;
         waiter: string;
@@ -26,6 +28,7 @@ export type FloorTable = {
 };
 
 export type FloorProps = {
+    orderRequest: OrderRequest;
     tables: FloorTable[];
     openBill?: (
         table: number,
@@ -189,6 +192,7 @@ function fadeHiddenZones(row: HTMLDivElement) {
 
 export default function ServiceFloor({
     tables: snapshot,
+    orderRequest,
     openBill,
 }: FloorProps) {
     const tables = useLiveTables(snapshot);
@@ -200,11 +204,12 @@ export default function ServiceFloor({
     const [notice, setNotice] = useState('');
     const current = tables.find((table) => table.id === tableId);
     function action(table: FloorTable) {
-        if (table.visit ? !table.bill : !openBill) return null;
+        if (table.visit ? !table.bill && !table.orderBill : !openBill)
+            return null;
         return (
             <button
                 className="absolute inset-0 cursor-pointer rounded-2xl hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500"
-                aria-label={`${table.visit ? 'View bill details' : 'Open bill'} · ${table.name}`}
+                aria-label={`${table.bill ? 'View bill details' : table.orderBill ? 'Take orders' : 'Open bill'} · ${table.name}`}
                 onClick={() => {
                     setGuests('');
                     setError('');
@@ -254,127 +259,158 @@ export default function ServiceFloor({
                     {notice}
                 </p>
             )}
-            {current && (current.visit ? current.bill : openBill) && (
-                <Dialog
-                    open
-                    onOpenChange={(open) => {
-                        if (!open && !pending) selectTable(undefined);
-                    }}
-                >
-                    <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-auto rounded-2xl bg-white p-5 text-zinc-900 sm:max-w-sm dark:bg-zinc-900 dark:text-zinc-100">
-                        <DialogTitle className="pr-6 wrap-anywhere">
-                            {current.visit
-                                ? `Bill #${current.bill?.id}`
-                                : 'Open bill'}{' '}
-                            · Table {current.name}
-                        </DialogTitle>
-                        <DialogDescription className="wrap-anywhere">
-                            {current.zone ?? 'No zone'}{' '}
-                            {current.visit
-                                ? '· Occupied'
-                                : current.capacity &&
-                                  `· ${seats(current.capacity)}`}
-                        </DialogDescription>
-                        {current.visit && current.bill ? (
-                            <>
-                                {current.visit.inactive && <InactiveNotice />}
-                                <Party visit={current.visit} />
-                                <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm [&_dd]:text-right [&_dd]:font-medium [&_dd]:wrap-anywhere">
-                                    <dt>Status</dt>
-                                    <dd>Open</dd>
-                                    <dt>Waiter</dt>
-                                    <dd>{current.bill.waiter}</dd>
-                                    <dt>Opened</dt>
-                                    <dd>
-                                        {new Date(
-                                            current.bill.opened,
-                                        ).toLocaleString(undefined, {
-                                            timeZone:
-                                                current.bill.timeZone ?? 'UTC',
-                                            dateStyle: 'medium',
-                                            timeStyle: 'short',
-                                        })}
-                                    </dd>
-                                </dl>
-                            </>
-                        ) : (
-                            <form
-                                className="grid gap-3"
-                                onSubmit={async (event) => {
-                                    event.preventDefault();
-                                    if (!openBill || pending) return;
-                                    setPending(true);
-                                    setError('');
-                                    const signal = AbortSignal.timeout(10000);
-                                    try {
-                                        const opened = await openBill(
-                                            current.id,
-                                            Number(guests),
-                                            signal,
-                                        );
-                                        if (!opened)
-                                            setNotice(
-                                                `${current.name} is no longer available. Check the updated floor.`,
-                                            );
-                                        selectTable(undefined);
-                                    } catch {
-                                        if (signal.aborted && heading.current) {
-                                            selectTable(undefined);
-                                            // Reload the current GET without replaying the uncertain write.
-                                            window.location.reload();
-                                            return;
+            {current &&
+                (current.visit
+                    ? current.bill || current.orderBill
+                    : openBill) && (
+                    <Dialog
+                        open
+                        onOpenChange={(open) => {
+                            if (!open && !pending) selectTable(undefined);
+                        }}
+                    >
+                        <DialogContent
+                            className={cn(
+                                'max-h-[90dvh] w-[calc(100%-2rem)] overflow-auto rounded-2xl bg-white p-5 text-zinc-900 sm:max-w-sm dark:bg-zinc-900 dark:text-zinc-100',
+                                current.visit && 'sm:max-w-xl',
+                            )}
+                        >
+                            <DialogTitle className="pr-6 wrap-anywhere">
+                                {current.visit
+                                    ? current.bill
+                                        ? `Bill #${current.bill.id}`
+                                        : 'Take orders'
+                                    : 'Open bill'}{' '}
+                                · Table {current.name}
+                            </DialogTitle>
+                            <DialogDescription className="wrap-anywhere">
+                                {current.zone ?? 'No zone'}{' '}
+                                {current.visit
+                                    ? '· Occupied'
+                                    : current.capacity &&
+                                      `· ${seats(current.capacity)}`}
+                            </DialogDescription>
+                            {current.visit &&
+                            (current.bill || current.orderBill) ? (
+                                <>
+                                    {current.visit.inactive && (
+                                        <InactiveNotice />
+                                    )}
+                                    <Party visit={current.visit} />
+                                    {current.bill && (
+                                        <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm [&_dd]:text-right [&_dd]:font-medium [&_dd]:wrap-anywhere">
+                                            <dt>Status</dt>
+                                            <dd>Open</dd>
+                                            <dt>Waiter</dt>
+                                            <dd>{current.bill.waiter}</dd>
+                                            <dt>Opened</dt>
+                                            <dd>
+                                                {new Date(
+                                                    current.bill.opened,
+                                                ).toLocaleString(undefined, {
+                                                    timeZone:
+                                                        current.bill.timeZone ??
+                                                        'UTC',
+                                                    dateStyle: 'medium',
+                                                    timeStyle: 'short',
+                                                })}
+                                            </dd>
+                                        </dl>
+                                    )}
+                                    <BillOrders
+                                        key={`${current.bill?.id}:${current.orderBill}`}
+                                        bill={
+                                            current.orderBill ??
+                                            current.bill!.id
                                         }
-                                        setError(
-                                            'Could not confirm the bill. Refresh the floor before trying again.',
-                                        );
-                                    } finally {
-                                        setPending(false);
-                                    }
-                                }}
-                            >
-                                <Label htmlFor="guests">Guest count</Label>
-                                <Input
-                                    id="guests"
-                                    required
-                                    type="number"
-                                    min={1}
-                                    max={2147483647}
-                                    inputMode="numeric"
-                                    value={guests}
-                                    onChange={(e) => setGuests(e.target.value)}
-                                    readOnly={pending}
-                                    className="h-12"
-                                />
-                                {current.capacity !== null &&
-                                    Number(guests) > current.capacity && (
+                                        request={orderRequest}
+                                        setPending={setPending}
+                                    />
+                                </>
+                            ) : (
+                                <form
+                                    className="grid gap-3"
+                                    onSubmit={async (event) => {
+                                        event.preventDefault();
+                                        if (!openBill || pending) return;
+                                        setPending(true);
+                                        setError('');
+                                        const signal =
+                                            AbortSignal.timeout(10000);
+                                        try {
+                                            const opened = await openBill(
+                                                current.id,
+                                                Number(guests),
+                                                signal,
+                                            );
+                                            if (!opened)
+                                                setNotice(
+                                                    `${current.name} is no longer available. Check the updated floor.`,
+                                                );
+                                            selectTable(undefined);
+                                        } catch {
+                                            if (
+                                                signal.aborted &&
+                                                heading.current
+                                            ) {
+                                                selectTable(undefined);
+                                                // Reload the current GET without replaying the uncertain write.
+                                                window.location.reload();
+                                                return;
+                                            }
+                                            setError(
+                                                'Could not confirm the bill. Refresh the floor before trying again.',
+                                            );
+                                        } finally {
+                                            setPending(false);
+                                        }
+                                    }}
+                                >
+                                    <Label htmlFor="guests">Guest count</Label>
+                                    <Input
+                                        id="guests"
+                                        required
+                                        type="number"
+                                        min={1}
+                                        max={2147483647}
+                                        inputMode="numeric"
+                                        value={guests}
+                                        onChange={(e) =>
+                                            setGuests(e.target.value)
+                                        }
+                                        readOnly={pending}
+                                        className="h-12"
+                                    />
+                                    {current.capacity !== null &&
+                                        Number(guests) > current.capacity && (
+                                            <p
+                                                role="status"
+                                                className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                                            >
+                                                This party exceeds the table’s
+                                                capacity. You can still open the
+                                                bill.
+                                            </p>
+                                        )}
+                                    {error && (
                                         <p
-                                            role="status"
-                                            className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                                            role="alert"
+                                            className="text-sm text-destructive"
                                         >
-                                            This party exceeds the table’s
-                                            capacity. You can still open the
-                                            bill.
+                                            {error}
                                         </p>
                                     )}
-                                {error && (
-                                    <p
-                                        role="alert"
-                                        className="text-sm text-destructive"
+                                    <Button
+                                        disabled={pending}
+                                        className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
                                     >
-                                        {error}
-                                    </p>
-                                )}
-                                <Button
-                                    disabled={pending}
-                                    className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
-                                >
-                                    {pending ? 'Opening…' : 'Open bill'}
-                                </Button>
-                            </form>
-                        )}
-                    </DialogContent>
-                </Dialog>
-            )}
+                                        {pending ? 'Opening…' : 'Open bill'}
+                                    </Button>
+                                </form>
+                            )}
+                        </DialogContent>
+                    </Dialog>
+                )}
             {tables.length === 0 ? (
                 <p className="grid flex-1 place-content-center rounded-[20px] border border-zinc-200 bg-white p-6 text-center text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
                     No active tables at this branch.
