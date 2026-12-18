@@ -1,7 +1,10 @@
 import {
     ArrowDown,
     ArrowLeft,
+    ChevronDown,
+    ChevronRight,
     Minus,
+    Pencil,
     Plus,
     RefreshCw,
     Search,
@@ -13,6 +16,7 @@ import {
     useEffectEvent,
     useRef,
     useState,
+    type PointerEvent,
     type ReactNode,
 } from 'react';
 import { Button } from '@/components/ui/button';
@@ -255,6 +259,85 @@ function Catalog({
     );
 }
 
+function DrawerHandle({
+    compact,
+    toggle,
+    dismiss,
+    blocked,
+}: {
+    compact: boolean;
+    toggle: () => void;
+    dismiss: () => void;
+    blocked: boolean;
+}) {
+    const start = useRef<number | null>(null);
+    const [cue, setCue] = useState('');
+    function drag(e: PointerEvent<HTMLButtonElement>, release = false) {
+        if (start.current === null || !e.isPrimary) return;
+        const sheet = e.currentTarget.parentElement!;
+        const delta = e.clientY - start.current;
+        const close = compact && delta >= 92 && !blocked;
+        const snap = compact ? delta <= -56 : delta >= 56;
+        if (
+            release ||
+            e.type === 'pointercancel' ||
+            e.type === 'lostpointercapture'
+        ) {
+            start.current = null;
+            setCue('');
+            if (release && close) return dismiss();
+            sheet.style.removeProperty('--pull');
+            sheet.style.removeProperty('transition');
+            if (release && (snap || (!cue && Math.abs(delta) < 5))) toggle();
+            return;
+        }
+        if (Math.abs(delta) < 5 && !cue) return;
+        const distance = compact
+            ? Math.min(delta, blocked ? 16 : 160)
+            : Math.max(-10, delta);
+        sheet.style.transition = 'none';
+        sheet.style.setProperty('--pull', `${distance}px`);
+        const action = !compact ? 'collapse' : delta < 0 ? 'expand' : 'close';
+        setCue(
+            blocked && action === 'close'
+                ? 'Saving…'
+                : `${close || snap ? 'Release' : 'Pull'} to ${action}`,
+        );
+    }
+    return (
+        <button
+            className="relative flex h-12 w-full shrink-0 touch-none items-center justify-center select-none lg:hidden"
+            aria-label={compact ? 'Expand product' : 'Collapse product'}
+            aria-expanded={!compact}
+            onPointerDown={(e) => {
+                if (!e.isPrimary || e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                start.current = e.clientY;
+            }}
+            onPointerMove={(e) => drag(e)}
+            onPointerUp={(e) => drag(e, true)}
+            onPointerCancel={drag}
+            onLostPointerCapture={drag}
+            onClick={(e) => {
+                if (!e.detail) toggle();
+            }}
+        >
+            {!compact && !cue && (
+                <span className="absolute left-4 flex items-center gap-1 text-sm font-semibold text-orange-700 dark:text-orange-300">
+                    Collapse <ChevronDown className="size-4" />
+                </span>
+            )}
+            {cue ? (
+                <span className="text-sm font-semibold text-orange-700 dark:text-orange-300">
+                    {cue}
+                </span>
+            ) : (
+                <span className="h-1.5 w-11 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+            )}
+        </button>
+    );
+}
+
 function DishDetail({
     table,
     product,
@@ -296,11 +379,32 @@ function DishDetail({
         return () => window.clearTimeout(timer);
     }, [changed, dish, busy]);
     const blocked = busy || !!(changed && dish.quantity);
+    const [compact, setCompact] = useState(true);
+    const [noteOpen, setNoteOpen] = useState(false);
+    const sheet = useRef<HTMLDivElement>(null);
+    function dismiss() {
+        const el = sheet.current;
+        if (blocked || !el || el.inert) return;
+        if (
+            !window.matchMedia(
+                '(width < 64rem) and (prefers-reduced-motion: no-preference)',
+            ).matches
+        )
+            return close();
+        el.inert = true;
+        el.animate(
+            [
+                { transform: getComputedStyle(el).transform },
+                { transform: 'translateY(100%)' },
+            ],
+            { duration: 230, easing: 'ease-in', fill: 'forwards' },
+        ).onfinish = close;
+    }
     return (
         <Dialog
             open
             onOpenChange={(open) => {
-                if (!open && !blocked) close();
+                if (!open) dismiss();
             }}
         >
             <DialogContent
@@ -308,31 +412,88 @@ function DishDetail({
                     e.preventDefault();
                     (e.currentTarget as HTMLElement).focus();
                 }}
-                overlayClassName="bg-black/45"
-                className="flex h-dvh max-h-dvh max-w-full flex-col gap-0 overflow-hidden rounded-none border-none bg-white p-0 wrap-anywhere sm:h-auto sm:max-h-[92dvh] sm:max-w-[min(95vw,780px)] sm:rounded-3xl dark:bg-zinc-900 [&>button]:top-2 [&>button]:right-2 [&>button]:grid [&>button]:size-11 [&>button]:place-items-center"
+                ref={sheet}
+                data-compact={compact}
+                overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
+                className="dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:max-w-[min(95vw,780px)] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
             >
-                <div className="grid min-h-0 grow content-start overflow-y-auto sm:grid-cols-[40%_1fr]">
-                    <div className="space-y-3 bg-orange-50 p-6 pr-14 sm:min-h-64 sm:p-8 dark:bg-orange-950/40">
-                        <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
+                <DrawerHandle
+                    compact={compact}
+                    toggle={() => setCompact(!compact)}
+                    dismiss={dismiss}
+                    blocked={blocked}
+                />
+                <div className="grid min-h-0 grow content-start overflow-y-auto overscroll-contain lg:grid-cols-[40%_1fr]">
+                    <div className="space-y-1 px-5 lg:min-h-64 lg:space-y-3 lg:bg-orange-50 lg:p-8 lg:dark:bg-orange-950/40">
+                        <p className="text-sm font-medium text-muted-foreground lg:text-orange-800 lg:dark:text-orange-300">
+                            <span className="lg:hidden">Table {table} · </span>
                             {product?.category ?? 'Unsent'}
                         </p>
-                        <DialogTitle className="text-3xl font-bold tracking-tight">
+                        <DialogTitle className="text-2xl font-bold tracking-tight lg:text-3xl">
                             {line?.name ?? product?.name}
                         </DialogTitle>
                         {product?.description && (
-                            <p className="text-sm">{product.description}</p>
+                            <p
+                                className={cn(
+                                    'text-sm',
+                                    compact && 'max-lg:hidden',
+                                )}
+                            >
+                                {product.description}
+                            </p>
                         )}
                         <p className="font-semibold tabular-nums">
                             {currency} {price} each
                         </p>
                     </div>
-                    <div className="space-y-4 p-6 sm:p-8">
-                        <DialogDescription className="pr-8">
+                    {compact && (
+                        <button
+                            className="mx-5 flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold text-orange-700 lg:hidden dark:text-orange-300"
+                            onClick={() => {
+                                setCompact(false);
+                                setNoteOpen(true);
+                            }}
+                        >
+                            <Pencil className="size-4 shrink-0" />
+                            <span className="truncate">
+                                {dish.note?.trim() || 'Add note'}
+                            </span>
+                            <ChevronRight className="size-4 shrink-0" />
+                        </button>
+                    )}
+                    <div
+                        className={cn(
+                            'max-lg:m-5 max-lg:rounded-2xl max-lg:border lg:space-y-4 lg:p-8',
+                            compact && 'max-lg:hidden',
+                            noteOpen && 'max-lg:border-orange-400',
+                        )}
+                    >
+                        <DialogDescription className="pr-8 max-lg:sr-only">
                             {line ? 'Edit item' : 'Add item'} · Table {table}
                         </DialogDescription>
+                        <button
+                            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 text-left lg:hidden"
+                            aria-expanded={noteOpen}
+                            aria-controls="dish-note"
+                            onClick={() => setNoteOpen(!noteOpen)}
+                        >
+                            <span className="min-w-0 font-semibold">
+                                Note
+                                {!noteOpen && (
+                                    <span className="block truncate text-sm font-normal text-muted-foreground">
+                                        {dish.note?.trim() || 'Optional'}
+                                    </span>
+                                )}
+                            </span>
+                            {noteOpen ? (
+                                <Minus className="size-5 shrink-0 text-orange-700" />
+                            ) : (
+                                <Plus className="size-5 shrink-0" />
+                            )}
+                        </button>
                         <Label
                             htmlFor="dish-note"
-                            className="text-base font-semibold"
+                            className="text-base font-semibold max-lg:sr-only"
                         >
                             Note (optional)
                         </Label>
@@ -340,7 +501,10 @@ function DishDetail({
                             id="dish-note"
                             placeholder="e.g. No onion"
                             rows={4}
-                            className="w-full rounded-2xl border bg-transparent p-3 focus-visible:outline-orange-600"
+                            className={cn(
+                                'w-full rounded-2xl border bg-transparent p-3 text-base focus-visible:outline-orange-600 max-lg:mx-3 max-lg:mb-3 max-lg:w-[calc(100%-1.5rem)] max-lg:resize-none max-lg:bg-zinc-50 max-lg:dark:bg-zinc-800',
+                                !noteOpen && 'max-lg:hidden',
+                            )}
                             maxLength={1000}
                             value={dish.note ?? ''}
                             onChange={(e) =>
@@ -349,8 +513,8 @@ function DishDetail({
                         />
                     </div>
                 </div>
-                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 sm:p-6">
-                    <div className="flex items-center rounded-full border">
+                <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
+                    <div className="flex items-center justify-between rounded-full max-lg:bg-zinc-100 max-sm:w-full lg:border max-lg:dark:bg-zinc-800">
                         <Button
                             variant="ghost"
                             className={icon}
@@ -394,11 +558,14 @@ function DishDetail({
                         </Button>
                     </div>
                     <Button
-                        className={cn(primary, 'grow basis-52 sm:max-w-80')}
+                        className={cn(
+                            primary,
+                            'grow basis-52 max-lg:rounded-full lg:max-w-80',
+                        )}
                         disabled={blocked || !dish.quantity}
                         onClick={() =>
                             line
-                                ? close()
+                                ? dismiss()
                                 : apply({
                                       action: 'add',
                                       product: product!.id,

@@ -583,7 +583,35 @@ async function checkOrders(terminal: Page, personal: Page) {
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
     for (const tab of [personal, terminal]) await click(tab, 'Edit Burger');
-    await expect(terminal.getByRole('dialog')).toHaveCSS('width', '320px');
+    const drawer = terminal.getByRole('dialog');
+    await expect(drawer).toHaveCSS('width', '320px');
+    await drawer.getByRole('button', { name: 'No onion' }).click();
+    await expect(drawer).toHaveCSS('height', '703px');
+    const pull = async (distance: number) => {
+        const handle = drawer.getByRole('button', { name: /product$/ });
+        await handle.hover();
+        const box = (await handle.boundingBox())!;
+        await terminal.mouse.down();
+        await terminal.mouse.move(
+            box.x + box.width / 2,
+            box.y + box.height / 2 + distance,
+            { steps: 8 },
+        );
+        await terminal.mouse.up();
+    };
+    await pull(150);
+    await expect(
+        drawer.getByRole('button', { name: 'No onion' }),
+    ).toBeVisible();
+    await expect(drawer).toHaveCSS('height', '332px');
+    await pull(-100);
+    await expect(drawer.getByLabel('Note (optional)')).toBeVisible();
+    await expect(drawer.getByLabel('Note (optional)')).toHaveValue('No onion');
+    await click(terminal, 'Collapse product');
+    await expect(drawer).toHaveCSS('height', '332px');
+    await pull(120);
+    await expect(drawer).toBeHidden();
+    await click(terminal, 'Edit Burger');
     await personal.getByLabel('Quantity', { exact: true }).fill('3');
     await click(personal, 'Done · 360.00');
     await terminal.getByLabel('Quantity', { exact: true }).fill('4');
