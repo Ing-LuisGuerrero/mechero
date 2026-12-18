@@ -9,7 +9,7 @@ type Screen = {
     branch: string;
     names: { name: string; selection: string }[];
     actor:
-        | (Pick<WorkspaceProps, 'sections' | 'tables'> & {
+        | (Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'> & {
               name: string;
               screen: string;
               remaining: number;
@@ -207,8 +207,29 @@ export function useTerminalScreen() {
         }
     }
 
+    async function openBill(table: number, guests: number) {
+        if (!version || writing.current || document.hidden) throw new Error();
+        const response = await terminalRequest('bills', {
+            screen: version,
+            table,
+            guests,
+        });
+        await check();
+        if (!response.ok) throw new Error();
+        return (await response.json()).actor?.opened === true;
+    }
+
     const employee = screen?.names.find(
         (person) => person.selection === selected,
     );
-    return { screen, employee, setSelected, pending, error, retry, change };
+    return {
+        screen,
+        employee,
+        setSelected,
+        pending,
+        error,
+        retry,
+        change,
+        openBill,
+    };
 }

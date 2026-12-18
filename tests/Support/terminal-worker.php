@@ -1,5 +1,6 @@
 <?php
 
+use App\Data\Seating;
 use App\Models\Team;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
@@ -25,6 +26,11 @@ try {
         [$restaurant, $proof, $selection, $pin, $key] = $args;
         config(['auth.service_pin_keys' => $key]);
         $sessions = app(TerminalSessions::class);
+        if ($action === 'seat') {
+            $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, new Seating($args[3], 2))['actor'];
+            $table = $actor['tables'][0];
+            exit(json_encode([$actor['opened'], $table['bill']['id'], $table['visit']['guests'], $table['bill']['waiter']], JSON_THROW_ON_ERROR));
+        }
         if ($action === 'unlock') {
             if (! $sessions->unlock(Team::findOrFail($restaurant), $proof, $selection, $pin)) {
                 exit('rejected');

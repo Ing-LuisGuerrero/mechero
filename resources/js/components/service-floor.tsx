@@ -1,13 +1,78 @@
 import { LayoutGrid, List } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
 export type FloorTable = {
+    id: number;
     name: string;
     capacity: number | null;
     zone: string | null;
+    visit?: { inactive: boolean; guests: number; elapsed: number };
+    bill?: {
+        id: number;
+        waiter: string;
+        opened: string;
+        timeZone: string | null;
+    };
 };
+
+type FloorProps = {
+    tables: FloorTable[];
+    openBill?: (table: number, guests: number) => Promise<boolean>;
+};
+
+function useLiveTables(snapshot: FloorTable[]) {
+    const [tick, setTick] = useState({ snapshot, seconds: 0 });
+    useEffect(() => {
+        if (!snapshot.some((table) => table.visit)) return;
+        const start = Date.now();
+        const timer = window.setInterval(
+            () => setTick({ snapshot, seconds: (Date.now() - start) / 1000 }),
+            10000,
+        );
+        return () => window.clearInterval(timer);
+    }, [snapshot]);
+    if (tick.snapshot !== snapshot) return snapshot;
+    return snapshot.map((table) =>
+        table.visit
+            ? {
+                  ...table,
+                  visit: {
+                      ...table.visit,
+                      elapsed: table.visit.elapsed + tick.seconds,
+                  },
+              }
+            : table,
+    );
+}
+
+function Party({ visit }: { visit: NonNullable<FloorTable['visit']> }) {
+    const minutes = Math.floor(visit.elapsed / 60);
+    return (
+        <span className="tabular-nums">
+            {visit.guests} {visit.guests === 1 ? 'guest' : 'guests'} ·{' '}
+            {minutes >= 60 && `${Math.floor(minutes / 60)}h `}
+            {minutes % 60}m
+        </span>
+    );
+}
+
+function InactiveNotice() {
+    return (
+        <span className="col-span-full mt-1 text-center text-xs font-semibold text-amber-800 dark:text-amber-300">
+            Mesa inactiva · Atención en curso
+        </span>
+    );
+}
 
 function seats(capacity: number | null) {
     return capacity === null
@@ -15,46 +80,86 @@ function seats(capacity: number | null) {
         : `${capacity} ${capacity === 1 ? 'seat' : 'seats'}`;
 }
 
-function TableSurface({ name, capacity }: FloorTable) {
+function TableSurface({
+    name,
+    capacity,
+    visit,
+    children,
+}: FloorTable & { children: ReactNode }) {
     // Large banquet tables use the exact seat label rather than overlapping chairs.
     const chairs = capacity && capacity <= 8 ? capacity : 0;
     return (
-        <li className="relative isolate my-3 w-[5.25rem] md:w-[clamp(7rem,10vw,9rem)]">
-            {Array.from({ length: chairs }, (_, i) => {
-                const side = i % 4;
-                const offset =
-                    side + 4 >= chairs ? '50%' : i < 4 ? '32%' : '68%';
-                return (
+        <li className="relative my-3 w-[5.25rem] self-start md:w-[clamp(7rem,10vw,9rem)]">
+            <div className="relative isolate">
+                {Array.from({ length: chairs }, (_, i) => {
+                    const side = i % 4;
+                    const offset =
+                        side + 4 >= chairs ? '50%' : i < 4 ? '32%' : '68%';
+                    return (
+                        <span
+                            key={i}
+                            aria-hidden
+                            className={cn(
+                                'absolute -z-10 aspect-square w-[24%] -translate-1/2 rounded-lg border',
+                                visit
+                                    ? 'border-blue-800/15 bg-blue-100 dark:bg-blue-900'
+                                    : 'border-emerald-800/15 bg-[#daeae6] dark:bg-emerald-900',
+                            )}
+                            style={{
+                                top:
+                                    side < 2
+                                        ? side === 0
+                                            ? '3%'
+                                            : '97%'
+                                        : offset,
+                                left:
+                                    side < 2
+                                        ? offset
+                                        : side === 2
+                                          ? '3%'
+                                          : '97%',
+                            }}
+                        />
+                    );
+                })}
+                <div
+                    className={cn(
+                        'flex min-h-[5.25rem] flex-col items-center justify-center gap-0.5 border border-emerald-700/30 bg-[#ebfaf4] px-1 py-3 text-center text-[11px] shadow-xs md:min-h-[clamp(7rem,10vw,9rem)] md:text-xs dark:bg-emerald-950',
+                        visit &&
+                            'border-blue-700/30 bg-blue-50 dark:bg-blue-950',
+                        capacity === 2 ? 'rounded-full' : 'rounded-[22px]',
+                    )}
+                >
+                    <strong className="max-w-full text-lg leading-tight tracking-tight wrap-anywhere md:text-2xl">
+                        {name}
+                    </strong>
                     <span
-                        key={i}
-                        aria-hidden
-                        className="absolute -z-10 aspect-square w-[24%] -translate-1/2 rounded-lg border border-emerald-800/15 bg-[#daeae6] dark:bg-emerald-900"
-                        style={{
-                            top:
-                                side < 2 ? (side === 0 ? '3%' : '97%') : offset,
-                            left: side < 2 ? offset : side === 2 ? '3%' : '97%',
-                        }}
-                    />
-                );
-            })}
-            <div
-                className={cn(
-                    'flex min-h-[5.25rem] flex-col items-center justify-center gap-0.5 border border-emerald-700/30 bg-[#ebfaf4] px-1 py-3 text-center text-[11px] shadow-xs md:min-h-[clamp(7rem,10vw,9rem)] md:text-xs dark:bg-emerald-950',
-                    capacity === 2 ? 'rounded-full' : 'rounded-[22px]',
-                )}
-            >
-                <strong className="max-w-full text-lg leading-tight tracking-tight wrap-anywhere md:text-2xl">
-                    {name}
-                </strong>
-                <span className="font-semibold text-emerald-800 dark:text-emerald-300">
-                    Available
-                </span>
-                {capacity !== null && (
-                    <span className="text-zinc-600 dark:text-zinc-300">
-                        {seats(capacity)}
+                        className={cn(
+                            'font-semibold',
+                            visit
+                                ? 'text-blue-800 dark:text-blue-300'
+                                : 'text-emerald-800 dark:text-emerald-300',
+                        )}
+                    >
+                        {visit ? 'Occupied' : 'Available'}
                     </span>
-                )}
+                    {visit ? (
+                        <Party visit={visit} />
+                    ) : (
+                        capacity !== null && (
+                            <span className="text-zinc-600 dark:text-zinc-300">
+                                {seats(capacity)}
+                            </span>
+                        )
+                    )}
+                </div>
             </div>
+            {visit?.inactive && (
+                <div className="mt-4 text-center leading-tight">
+                    <InactiveNotice />
+                </div>
+            )}
+            {children}
         </li>
     );
 }
@@ -78,8 +183,33 @@ function fadeHiddenZones(row: HTMLDivElement) {
     };
 }
 
-export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
+export default function ServiceFloor({
+    tables: snapshot,
+    openBill,
+}: FloorProps) {
+    const tables = useLiveTables(snapshot);
     const heading = useRef<HTMLHeadingElement>(null);
+    const [tableId, selectTable] = useState<number>();
+    const [guests, setGuests] = useState('');
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const current = tables.find((table) => table.id === tableId);
+    function action(table: FloorTable) {
+        if (table.visit ? !table.bill : !openBill) return null;
+        return (
+            <button
+                className="absolute inset-0 cursor-pointer rounded-2xl hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500"
+                aria-label={`${table.visit ? 'View bill details' : 'Open bill'} · ${table.name}`}
+                onClick={() => {
+                    setGuests('');
+                    setError('');
+                    setNotice('');
+                    selectTable(table.id);
+                }}
+            />
+        );
+    }
     const [view, setView] = useState('Floor');
     const [selected, setSelected] = useState<string | null>();
     const groups = Map.groupBy(tables, (table) => table.zone);
@@ -108,9 +238,131 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                     className="flex items-center gap-2 text-xs text-zinc-600 md:text-sm dark:text-zinc-300"
                 >
                     <span className="size-2 rounded-full bg-emerald-600" />
-                    {visible.length} free / {visible.length} total
+                    {visible.filter((table) => !table.visit).length} free /{' '}
+                    {visible.length} total
                 </p>
             </div>
+            {notice && (
+                <p
+                    role="status"
+                    className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                >
+                    {notice}
+                </p>
+            )}
+            {current && (current.visit ? current.bill : openBill) && (
+                <Dialog
+                    open
+                    onOpenChange={(open) => {
+                        if (!open && !pending) selectTable(undefined);
+                    }}
+                >
+                    <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-auto rounded-2xl bg-white p-5 text-zinc-900 sm:max-w-sm dark:bg-zinc-900 dark:text-zinc-100">
+                        <DialogTitle className="pr-6 wrap-anywhere">
+                            {current.visit
+                                ? `Bill #${current.bill?.id}`
+                                : 'Open bill'}{' '}
+                            · Table {current.name}
+                        </DialogTitle>
+                        <DialogDescription className="wrap-anywhere">
+                            {current.zone ?? 'No zone'}{' '}
+                            {current.visit
+                                ? '· Occupied'
+                                : current.capacity &&
+                                  `· ${seats(current.capacity)}`}
+                        </DialogDescription>
+                        {current.visit && current.bill ? (
+                            <>
+                                {current.visit.inactive && <InactiveNotice />}
+                                <Party visit={current.visit} />
+                                <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm [&_dd]:text-right [&_dd]:font-medium [&_dd]:wrap-anywhere">
+                                    <dt>Status</dt>
+                                    <dd>Open</dd>
+                                    <dt>Waiter</dt>
+                                    <dd>{current.bill.waiter}</dd>
+                                    <dt>Opened</dt>
+                                    <dd>
+                                        {new Date(
+                                            current.bill.opened,
+                                        ).toLocaleString(undefined, {
+                                            timeZone:
+                                                current.bill.timeZone ?? 'UTC',
+                                            dateStyle: 'medium',
+                                            timeStyle: 'short',
+                                        })}
+                                    </dd>
+                                </dl>
+                            </>
+                        ) : (
+                            <form
+                                className="grid gap-3"
+                                onSubmit={async (event) => {
+                                    event.preventDefault();
+                                    if (!openBill || pending) return;
+                                    setPending(true);
+                                    setError('');
+                                    try {
+                                        const opened = await openBill(
+                                            current.id,
+                                            Number(guests),
+                                        );
+                                        if (!opened)
+                                            setNotice(
+                                                `${current.name} is no longer available. Check the updated floor.`,
+                                            );
+                                        selectTable(undefined);
+                                    } catch {
+                                        setError(
+                                            'Could not confirm the bill. Refresh the floor before trying again.',
+                                        );
+                                    } finally {
+                                        setPending(false);
+                                    }
+                                }}
+                            >
+                                <Label htmlFor="guests">Guest count</Label>
+                                <Input
+                                    id="guests"
+                                    required
+                                    type="number"
+                                    min={1}
+                                    max={2147483647}
+                                    inputMode="numeric"
+                                    value={guests}
+                                    onChange={(e) => setGuests(e.target.value)}
+                                    readOnly={pending}
+                                    className="h-12"
+                                />
+                                {current.capacity !== null &&
+                                    Number(guests) > current.capacity && (
+                                        <p
+                                            role="status"
+                                            className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                                        >
+                                            This party exceeds the table’s
+                                            capacity. You can still open the
+                                            bill.
+                                        </p>
+                                    )}
+                                {error && (
+                                    <p
+                                        role="alert"
+                                        className="text-sm text-destructive"
+                                    >
+                                        {error}
+                                    </p>
+                                )}
+                                <Button
+                                    disabled={pending}
+                                    className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
+                                >
+                                    {pending ? 'Opening…' : 'Open bill'}
+                                </Button>
+                            </form>
+                        )}
+                    </DialogContent>
+                </Dialog>
+            )}
             {tables.length === 0 ? (
                 <p className="grid flex-1 place-content-center rounded-[20px] border border-zinc-200 bg-white p-6 text-center text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
                     No active tables at this branch.
@@ -186,19 +438,34 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                             {visible.map((table) => (
                                 <li
                                     key={table.name}
-                                    className="grid min-h-16 grid-cols-[1fr_auto_auto] items-center gap-x-3 rounded-2xl border border-zinc-200 bg-white p-3 text-sm wrap-anywhere md:grid-cols-4 md:px-5 md:text-base dark:border-zinc-800 dark:bg-zinc-900"
+                                    className="relative grid min-h-16 grid-cols-[1fr_auto_auto] items-center gap-x-3 rounded-2xl border border-zinc-200 bg-white p-3 text-sm wrap-anywhere md:grid-cols-4 md:px-5 md:text-base dark:border-zinc-800 dark:bg-zinc-900"
                                 >
                                     <strong>{table.name}</strong>
                                     <span className="col-start-1 row-start-2 text-xs text-zinc-600 md:col-auto md:row-auto md:text-sm dark:text-zinc-300">
                                         {table.zone ?? 'No zone'}
                                     </span>
                                     <span className="row-span-2 text-xs font-medium md:row-auto md:text-sm">
-                                        {seats(table.capacity)}
+                                        {table.visit ? (
+                                            <Party visit={table.visit} />
+                                        ) : (
+                                            seats(table.capacity)
+                                        )}
                                     </span>
-                                    <span className="row-span-2 flex items-center gap-1.5 justify-self-end rounded-full bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 md:row-auto md:text-sm dark:bg-emerald-950 dark:text-emerald-300">
-                                        <span className="size-2 rounded-full bg-emerald-600" />
-                                        Available
+                                    <span
+                                        className={cn(
+                                            'row-span-2 flex items-center gap-1.5 justify-self-end rounded-full px-2.5 py-1.5 text-xs font-semibold md:row-auto md:text-sm',
+                                            table.visit
+                                                ? 'bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                                : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+                                        )}
+                                    >
+                                        <span className="size-2 rounded-full bg-current" />
+                                        {table.visit ? 'Occupied' : 'Available'}
                                     </span>
+                                    {table.visit?.inactive && (
+                                        <InactiveNotice />
+                                    )}
+                                    {action(table)}
                                 </li>
                             ))}
                         </ul>
@@ -218,7 +485,9 @@ export default function ServiceFloor({ tables }: { tables: FloorTable[] }) {
                                                 <TableSurface
                                                     key={table.name}
                                                     {...table}
-                                                />
+                                                >
+                                                    {action(table)}
+                                                </TableSurface>
                                             ))}
                                         </ul>
                                     </section>

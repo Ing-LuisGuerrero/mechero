@@ -8,8 +8,16 @@ import { useTerminalScreen } from '@/hooks/use-terminal-screen';
 import AuthEntryLayout from '@/layouts/auth/auth-entry-layout';
 
 export default function TerminalService() {
-    const { screen, employee, setSelected, pending, error, retry, change } =
-        useTerminalScreen();
+    const {
+        screen,
+        employee,
+        setSelected,
+        pending,
+        error,
+        retry,
+        change,
+        openBill,
+    } = useTerminalScreen();
     const actor = screen?.actor;
 
     if (actor) {
@@ -21,6 +29,8 @@ export default function TerminalService() {
                 employee={actor.name}
                 sections={actor.sections}
                 tables={actor.tables}
+                canOpen={actor.canOpen}
+                openBill={openBill}
             >
                 <Head title="Terminal Service" />
                 <div className="grid gap-1">

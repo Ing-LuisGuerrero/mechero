@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
     PermissionList,
     permissions,
+    servicePermissions,
     templateNames,
     type Template,
     type Role,
@@ -13,7 +14,6 @@ import { Input } from '@/components/ui/input';
 import { review, store } from '@/routes/role-creation';
 
 const customService: Template = { template: 'custom_service', permissions: [] };
-const servicePermissions = ['service:access', 'floor:view'] as const;
 type Choice = { scope: string; branches: number[] };
 
 type Review = Omit<Role, 'id'> & {
@@ -216,10 +216,35 @@ export default function RoleCreation({
                             <PermissionList role={selected} />
                         )}
                         {custom && (
-                            <p className="text-muted-foreground">
-                                Choose one or both permissions. View floor does
-                                not include Service entry.
-                            </p>
+                            <div className="space-y-2">
+                                <p className="text-muted-foreground">
+                                    Choose permissions independently. Opening a
+                                    bill does not grant access to its details.
+                                </p>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setChoices(
+                                            Object.fromEntries(
+                                                servicePermissions.map(
+                                                    (key) => [
+                                                        key,
+                                                        choices[key] ?? {
+                                                            scope: '',
+                                                            branches: [],
+                                                        },
+                                                    ],
+                                                ),
+                                            ),
+                                        );
+                                        setName(name || 'Mesero');
+                                        setSuggestion('');
+                                    }}
+                                >
+                                    Use Mesero defaults
+                                </Button>
+                            </div>
                         )}
                         {fields.map((field) => {
                             const { scope, branches: ids } = choices[field] ?? {

@@ -9,6 +9,7 @@ import {
 import {
     PermissionList,
     permissions,
+    servicePermissions as capabilities,
     scopeLabel,
     type Role,
 } from '@/components/role-details';
@@ -20,7 +21,6 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
-const capabilities = ['service:access', 'floor:view'] as const;
 type Capability = (typeof capabilities)[number];
 type Source = number | 'owner';
 export type ServiceSources = {
@@ -137,8 +137,12 @@ function CellDetail({
     const excluded = [...roles.values()].filter((role) => !ids.has(role.id));
     const remaining = after.filter((id) => id !== change?.id);
     const names = remaining.map((id) => sourceName(id, roles)).join(', ');
-    const action =
-        permission === 'floor:view' ? 'view the floor' : 'enter Service';
+    const action = {
+        'service:access': 'enter Service',
+        'floor:view': 'view the floor',
+        'bills:view': 'view bill details',
+        'bills:open': 'open a bill',
+    }[permission];
     function explanation() {
         if (!ids.size) return 'No assigned role grants this permission here.';
         if (!change || before.length === after.length)
@@ -298,8 +302,12 @@ function impact(changed: Cell[], total: number, employee: string) {
     );
     return Array.from(groups, ([key, cells]) => {
         const [cell] = cells;
-        const access =
-            cell.permission === 'floor:view' ? 'floor access' : 'Service entry';
+        const access = {
+            'service:access': 'Service entry',
+            'floor:view': 'floor access',
+            'bills:view': 'access to bill details',
+            'bills:open': 'permission to open bills',
+        }[cell.permission];
         const retained = cell.before.length && cell.after.length;
         const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
         const locations =

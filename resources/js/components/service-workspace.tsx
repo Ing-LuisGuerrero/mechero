@@ -12,6 +12,8 @@ export type WorkspaceProps = {
     employee: string;
     sections: ServiceSection[];
     tables?: FloorTable[];
+    canOpen?: boolean;
+    openBill: (table: number, guests: number) => Promise<boolean>;
 };
 
 export default function ServiceWorkspace({
@@ -20,12 +22,19 @@ export default function ServiceWorkspace({
     employee,
     sections,
     tables,
+    canOpen,
+    openBill,
     children,
 }: WorkspaceProps & { children: ReactNode }) {
     const initials = useInitials();
     const [selected, select] = useState<ServiceSection>();
     const visible = visibleSections(sections, {
-        Mesas: tables && <ServiceFloor tables={tables} />,
+        Mesas: tables && (
+            <ServiceFloor
+                tables={tables}
+                openBill={canOpen ? openBill : undefined}
+            />
+        ),
     });
     const active = visible.find(({ name }) => name === selected) ?? visible[0];
 

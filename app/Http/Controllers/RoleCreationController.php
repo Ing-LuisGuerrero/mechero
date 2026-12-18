@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Data\RoleDefinition;
+use App\Enums\AccessPermission;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\Team;
@@ -30,12 +31,14 @@ class RoleCreationController extends Controller
             'scope' => $custom ? ['missing'] : ['required', Rule::enum(PermissionScope::class)],
             'branches' => $custom ? ['missing'] : ['present', 'list'],
             'branches.*' => $branch,
-            'grants' => $custom ? ['required', 'array:service:access,floor:view'] : ['missing'],
+            'grants' => $custom ? ['required', Rule::array(array_column(AccessPermission::SERVICE, 'value'))] : ['missing'],
             'grants.*' => ['array:scope,branches'],
             'grants.*.scope' => ['required', Rule::enum(PermissionScope::class)],
             'grants.*.branches' => ['present', 'list'],
             'grants.service:access.branches.*' => $branch,
             'grants.floor:view.branches.*' => $branch,
+            'grants.bills:view.branches.*' => $branch,
+            'grants.bills:open.branches.*' => $branch,
             'name' => ['sometimes', 'required', 'string'],
         ]);
         $scope = $data['grants'] ?? PermissionScope::from($data['scope']);

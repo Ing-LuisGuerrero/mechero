@@ -1,10 +1,12 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\Seating;
 use App\Enums\BranchState;
 use App\Models\Branch;
 use App\Models\DiningTable;
 use App\Models\User;
+use App\Services\ServiceWorkspace;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
@@ -80,6 +82,34 @@ beforeEach(function () {
     };
     $this->assignmentReview = fn () => ['revision' => ($this->view)()['areaAssignments'][0]['revision'], 'confirmed' => true];
 });
+
+it('preserves a seated party but rejects stale seating after an effective deactivation', function (bool $seatFirst) {
+    $table = $this->branch->tables()->create(['name' => '5']);
+    $table->forceFill(['is_active' => true, 'applied_at' => $this->period])->save();
+    $this->table = $table;
+    ($this->draft)(false);
+    ($this->queue)($table);
+    $cutoff = ($this->cutoff)();
+    $workspace = app(ServiceWorkspace::class);
+    $floor = fn () => $workspace->sections($this->restaurant, $this->owner, $this->branch->fresh());
+    $seat = fn () => DB::transaction(fn () => $workspace->openBill($this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, 6)));
+    expect($floor()['tables'][0]['name'])->toBe('5');
+    if ($seatFirst) {
+        $before = $seat()['tables'][0];
+        expect($before['visit']['inactive'])->toBeFalse();
+    }
+    $this->post($this->cutoffUrl, $cutoff)->assertSessionHasNoErrors();
+    $after = $seat();
+    expect($after['opened'])->toBeFalse();
+    if ($seatFirst) {
+        expect($after['tables'][0]['bill'])->toBe($before['bill'])
+            ->and($after['tables'][0]['visit'])->toMatchArray(['guests' => 6, 'inactive' => true]);
+        DB::table('bills')->update(['visit_ended_at' => now()]);
+    } else {
+        $this->assertDatabaseEmpty('bills');
+    }
+    expect(array_column($floor()['tables'], 'name'))->toBe(['Terrace']);
+})->with([true, false]);
 
 it('rejects invalid capacities without creating a table or overwriting the current value, queue or draft', function (string $capacity) {
     $this->table->forceFill(['capacity' => 4, 'queued_capacity' => ['people' => 6], 'draft_capacity' => ['people' => 8]])->save();

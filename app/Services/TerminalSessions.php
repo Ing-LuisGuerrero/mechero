@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Data\Seating;
 use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\ServiceTerminal;
@@ -56,11 +57,13 @@ final class TerminalSessions
     /**
      * Only deliberate input supplies an activity version. Reads never move the deadline.
      *
-     * @return array{branch: string, restaurant: string, actor: array{name: string, screen: string, remaining: int, sections: list<string>, tables?: list<array{name: string, capacity: int|null, zone: string|null}>}|null, names: list<array{name: string, selection: string}>}
+     * @return array{branch: string, restaurant: string, actor: array<string, mixed>|null, names: list<array{name: string, selection: string}>}
      */
-    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null): array
+    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null): array
     {
-        return DB::transaction(function () use ($restaurant, $credential, $activity) {
+        abort_if($seating && ! $activity, 409);
+
+        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating) {
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
@@ -87,14 +90,15 @@ final class TerminalSessions
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
-                        ...$this->workspace->sections($current, $actor, $branch),
+                        ...($seating ? $this->workspace->openBill($current, $actor, $branch, $seating)
+                            : $this->workspace->sections($current, $actor, $branch)),
                     ]];
                 }
                 $query->delete();
             }
 
             return $context + ['actor' => null, 'names' => $this->employees->names($current, $credential)];
-        });
+        }, attempts: 5);
     }
 
     private function binding(Membership $member, User $actor, ServiceTerminal $device, Branch $branch): ?string

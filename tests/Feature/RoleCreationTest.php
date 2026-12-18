@@ -40,14 +40,14 @@ it('seals independent Service scopes and rechecks every named branch before crea
     $this->assertDatabaseCount('role_delegations', 0);
 });
 
-it('saves either Service grant alone across current and future branches', function (string $permission) {
+it('saves each Service grant alone across current and future branches', function (string $permission) {
     $grants = [$permission => ['scope' => 'all_branches', 'branches' => []]];
     $review = $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])
         ->assertOk()->assertJsonPath('grants', $grants)->assertJsonPath('area.service', $permission === 'service:access');
     $this->postJson($this->url, ['ticket' => $review->json('ticket')])->assertOk()->assertJsonPath('grants', $grants);
     $this->get($this->url)->assertInertia(fn ($page) => $page->has('templates', 3)->where('roles.0.template', 'custom_service')
         ->where('roles.0.grants', $grants));
-})->with(['service:access', 'floor:view']);
+})->with(['service:access', 'floor:view', 'bills:view', 'bills:open']);
 
 it('rejects empty, unsupported or invalid custom Service grants', function (array $grants) {
     $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])->assertUnprocessable()->assertJsonMissingPath('ticket');

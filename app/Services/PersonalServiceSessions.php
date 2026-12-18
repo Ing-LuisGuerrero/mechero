@@ -102,16 +102,16 @@ class PersonalServiceSessions extends PersonalAreaSessions
     }
 
     /**
-     * Read-only entry check. The account preference and other tabs never supply the destination.
+     * Keep the authorized destination and session locked until the operation completes.
      *
      * @template T
      *
-     * @param  Closure(User, Team, Branch): T  $read
+     * @param  Closure(User, Team, Branch): T  $operation
      * @return T
      */
-    public function withAccess(Team $restaurant, Branch $branch, #[SensitiveParameter] string $credential, Closure $read): mixed
+    public function withAccess(Team $restaurant, Branch $branch, #[SensitiveParameter] string $credential, Closure $operation): mixed
     {
-        return DB::transaction(function () use ($restaurant, $branch, $credential, $read) {
+        return DB::transaction(function () use ($restaurant, $branch, $credential, $operation) {
             $session = $this->findSession($credential);
             $actor = User::query()->sharedLock()->findOrFail($session->user_id);
             $current = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->sharedLock()->find($restaurant->id);
@@ -125,10 +125,10 @@ class PersonalServiceSessions extends PersonalAreaSessions
                 throw new ServiceSignInRequired('Sign in to Service again for this branch.');
             }
 
-            $result = $read($actor, $current, $destination);
+            $result = $operation($actor, $current, $destination);
             $this->requireValid($session, $actor, $this->clock->now());
 
             return $result;
-        });
+        }, attempts: 5);
     }
 }

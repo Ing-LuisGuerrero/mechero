@@ -294,7 +294,7 @@ class RoleAdministration
                         default => array_intersect($removed['branch_ids'], $retained['branch_ids']),
                     };
                     // Closed branches still support terminal administration, but never Service operations.
-                    if (in_array($permission, [AccessPermission::AccessService->value, AccessPermission::ViewFloor->value], true) && $overlap !== []) {
+                    if (in_array(AccessPermission::from($permission), AccessPermission::SERVICE, true) && $overlap !== []) {
                         $overlap = array_diff($overlap, $closed ??= $restaurant->closedBranchIds());
                     }
                     if ($overlap !== []) {

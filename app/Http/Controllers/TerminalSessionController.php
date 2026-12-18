@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\SeatingInput;
 use App\Http\TerminalCookies;
 use App\Models\Branch;
 use App\Models\Team;
@@ -34,6 +35,8 @@ final class TerminalSessionController extends Controller
             return response()->noContent();
         }
 
-        return response()->json($sessions->screen($restaurant, $proof, $screen));
+        $seating = $request->routeIs('terminal.bills') ? SeatingInput::from($request) : null;
+
+        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating));
     }
 }

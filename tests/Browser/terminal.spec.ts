@@ -530,3 +530,48 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
     await expect(page.getByText('Alma Vidal')).toHaveCount(0);
     await admin.close();
 });
+
+test('personal Service and a stale terminal see the same party without exposing bill details to floor readers', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const personal = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+    });
+    await openService(page, personal);
+    await unlock(page, 'Inés Luna', '731905');
+    await page.setViewportSize({ width: 320, height: 740 });
+    await signIn(personal, '/service-login', 'terminal@example.test');
+    await personal.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const seat = (tab: Page) =>
+        tab.getByRole('button', { name: 'Open bill', exact: true });
+    for (const tab of [personal, page]) {
+        await tab.getByRole('button', { name: 'Open bill · 2' }).click();
+        await tab.getByLabel('Guest count').fill(tab === personal ? '7' : '3');
+    }
+    await expect(personal.getByText(/exceeds the table/)).toBeVisible();
+    await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
+    await seat(personal).click();
+    await expect(personal.getByText('2 free / 3 total')).toBeVisible();
+    await seat(page).click();
+    await expect(page.getByText(/no longer available/)).toBeVisible();
+    await page.getByRole('button', { name: 'List' }).click();
+    await expect(page.getByText(/7 guests/)).toBeVisible();
+    await page.getByRole('button', { name: 'View bill details · 2' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Inés Luna');
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Open bill · Window' }).click();
+    await page.getByLabel('Guest count').fill('5');
+    await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
+    await seat(page).click();
+    await expect(page.getByText('1 free / 3 total')).toBeVisible();
+    await page.getByRole('button', { name: 'Switch employee' }).click();
+    await unlock(page, 'Ana López', '385107');
+    await expect(page.getByText(/5 guests/)).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: /Open bill|View bill details/ }),
+    ).toHaveCount(0);
+    await personal.close();
+});

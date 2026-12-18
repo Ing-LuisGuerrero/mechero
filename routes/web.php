@@ -40,6 +40,7 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::get('screen', TerminalSessionController::class)->name('screen');
         Route::post('unlock', TerminalSessionController::class)->name('unlock');
         Route::post('activity', TerminalSessionController::class)->name('activity');
+        Route::post('bills', TerminalSessionController::class)->name('bills');
         Route::post('lock', TerminalSessionController::class)->name('lock');
     });
 
@@ -66,10 +67,11 @@ Route::withoutMiddleware([HandleInertiaRequests::class, SetTeamUrlDefaults::clas
         });
 });
 
-Route::withoutMiddleware(SetTeamUrlDefaults::class)->group(function () {
-    Route::get('service', PersonalServiceController::class)->name('service.index');
-    Route::get('service/restaurants/{restaurant}/branches', PersonalServiceController::class)->name('service.branches');
-    Route::get('service/{restaurant}/branches/{branch}', PersonalServiceController::class)->whereNumber('branch')->name('service.branch');
+Route::withoutMiddleware(SetTeamUrlDefaults::class)->controller(PersonalServiceController::class)->group(function () {
+    Route::get('service', 'show')->name('service.index');
+    Route::get('service/restaurants/{restaurant}/branches', 'show')->name('service.branches');
+    Route::get('service/{restaurant}/branches/{branch}', 'show')->whereNumber('branch')->name('service.branch');
+    Route::post('service/{restaurant}/branches/{branch}/bills', 'openBill')->whereNumber('branch')->name('service.bills');
 });
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');

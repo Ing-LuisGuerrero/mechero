@@ -1,9 +1,18 @@
 import { Monitor, UsersRound, Utensils } from 'lucide-react';
 
+export const servicePermissions = [
+    'service:access',
+    'floor:view',
+    'bills:view',
+    'bills:open',
+] as const;
+
 export const permissions = {
     'dashboard:access': 'Access Dashboard',
     'service:access': 'Access Service',
     'floor:view': 'View floor',
+    'bills:view': 'View bill details',
+    'bills:open': 'Open bill',
     'employees:view': 'View employees',
     'employees:invite': 'Invite employees',
     'roles:view': 'View roles',

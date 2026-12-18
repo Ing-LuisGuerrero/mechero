@@ -49,7 +49,7 @@ class EffectivePermissions
         $matrix = [];
         foreach ($branches->whereNull('closed_at') as $branch) {
             $sources = [];
-            foreach ([AccessPermission::AccessService, AccessPermission::ViewFloor] as $permission) {
+            foreach (AccessPermission::SERVICE as $permission) {
                 $ids = [];
                 if ($restaurant->owner_id === $employment->user_id && $permission->isGrantedToOwner()) {
                     $ids[] = 'owner';
@@ -155,7 +155,11 @@ class EffectivePermissions
             $choice = ['id' => $branch->id, 'name' => $labels[$branch->id]];
             // Invalidate a personal tab on resume or activity even when entry survives a floor grant removal.
             if ($branch->table_service && $this->covered($restaurant, $user, AccessPermission::ViewFloor, $branch, $roles)) {
-                $choice['floorRevision'] = hash('sha256', (string) $branch->resource_period_started_at);
+                $choice['floorRevision'] = hash('sha256', json_encode([
+                    $branch->resource_period_started_at,
+                    $this->covered($restaurant, $user, AccessPermission::ViewBillDetails, $branch, $roles),
+                    $this->covered($restaurant, $user, AccessPermission::OpenBill, $branch, $roles),
+                ], JSON_THROW_ON_ERROR));
             }
             $available[] = $choice;
         }

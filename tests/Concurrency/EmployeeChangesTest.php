@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Data\RoleDefinition;
+use App\Data\Seating;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
@@ -62,11 +63,15 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
     return afterLockedChange($restaurant, $worker, $first);
 }
 
-function afterLockedChange(Team|Membership $record, Process $worker, Closure $first): string
+function afterLockedChange(Team|Membership|Closure $record, Process $worker, Closure $first): string
 {
     try {
         DB::transaction(function () use ($record, $worker, $first) {
-            $record->newQuery()->lockForUpdate()->findOrFail($record->id);
+            if ($record instanceof Closure) {
+                $record();
+            } else {
+                $record->newQuery()->lockForUpdate()->findOrFail($record->id);
+            }
             $worker->start();
             $deadline = hrtime(true) + 8_000_000_000;
             while ($worker->isRunning() && hrtime(true) < $deadline) {
@@ -87,6 +92,39 @@ function afterLockedChange(Team|Membership $record, Process $worker, Closure $fi
         $worker->stop();
     }
 }
+
+it('returns the winning visit when two terminals open the same table concurrently', function () {
+    $key = base64_encode(random_bytes(32));
+    config(['auth.service_pin_keys' => $key]);
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $branch->forceFill(['table_service' => true])->save();
+    $table = $branch->tables()->create(['name' => '5']);
+    $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    $sessions = app(TerminalSessions::class);
+    $pins = app(ServicePinStore::class);
+    $pins->replace($this->team->memberships()->sole(), '047293');
+    $waiter = $this->team->memberships()->create(['user_id' => $this->employee->id]);
+    $pins->replace($waiter, '731905');
+    $definition = new RoleDefinition($this->team->id, 'Mesero', RoleTemplate::CustomService,
+        array_fill_keys(['service:access', 'floor:view', 'bills:open', 'bills:view'], ['scope' => 'named_branches', 'branches' => [$branch->id]]));
+    $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($this->team, $this->owner, $this->employee, $role);
+    foreach (['first' => [$this->employee, '731905'], 'second' => [$this->owner, '047293']] as $proof => [$user, $pin]) {
+        ServiceTerminal::forceCreate(['name' => $proof, 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', $proof)]);
+        $selection = array_column($sessions->screen($this->team, $proof)['names'], 'selection', 'name')[$user->name];
+        expect($sessions->unlock($this->team, $proof, $selection, $pin))->toBeTrue();
+        $screens[$proof] = $sessions->screen($this->team, $proof)['actor']['screen'];
+    }
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, 'seat', [$this->team->id, 'second', $screens['second'], $table->id, $key]], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange(function () use ($sessions, $screens, $table) {
+        $actor = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 7))['actor'];
+        expect($actor['opened'])->toBeTrue();
+    }, $worker, fn () => $this->assertDatabaseCount('bills', 1));
+    $bill = DB::table('bills')->sole();
+    expect($bill->waiter_id)->toBe($waiter->id)->and($bill->opened_by)->toBe($waiter->id)
+        ->and(json_decode($result, true, flags: JSON_THROW_ON_ERROR))->toBe([false, $bill->id, 7, $this->employee->name]);
+});
 
 it('never applies a waiting :dataset to a different employee session', function (string $action) {
     $key = base64_encode(random_bytes(32));

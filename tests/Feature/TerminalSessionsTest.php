@@ -53,6 +53,61 @@ beforeEach(function () {
     };
 });
 
+it('checks opening and bill visibility separately at the current branch in both session modes', function () {
+    $this->branch->forceFill(['table_service' => true])->save();
+    $table = $this->branch->tables()->create(['name' => '5']);
+    $table->forceFill(['applied_at' => now(), 'is_active' => true, 'capacity' => 4])->save();
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $other = $south->tables()->create(['name' => '5']);
+    $other->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    $grant = function (string $permission, int $branch) {
+        $definition = new RoleDefinition($this->team->id, $permission, RoleTemplate::CustomService, [
+            $permission => ['scope' => 'named_branches', 'branches' => [$branch]],
+        ]);
+        $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        $this->roles->assign($this->team, $this->owner, $this->user, $role);
+
+        return $role;
+    };
+    $grant('floor:view', $this->branch->id);
+    $grant('bills:open', $south->id);
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->user->email, 'password');
+    $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
+    $url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
+    $session = $this->get($url)->assertOk()->inertiaProps('session');
+    $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
+    $input = ['table' => $table->id, 'guests' => 7];
+    $this->postJson("$url/bills", $input)->assertForbidden();
+    $opening = $grant('bills:open', $this->branch->id);
+    foreach ([0, -1, 1.5, true, 'two'] as $invalid) {
+        $this->postJson("$url/bills", ['guests' => $invalid] + $input)->assertUnprocessable();
+    }
+    $this->postJson("$url/bills", ['table' => $other->id] + $input)->assertJsonPath('opened', false);
+    $this->postJson("$url/bills", $input, ['X-Service-Session' => 'old'])->assertConflict();
+    $this->assertDatabaseEmpty('bills');
+    $this->postJson("$url/bills", $input)->assertOk()->assertJsonPath('opened', true)
+        ->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
+    $this->roles->remove($this->team, $this->owner, $this->user, $opening);
+    expect(($this->unlock)())->toBeTrue();
+    $actor = ($this->screen)()['actor'];
+    expect($actor['tables'][0])->not->toHaveKey('bill');
+    $grant('bills:view', $this->branch->id);
+    $this->time = $this->time->addSeconds(75);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('canOpen', false)->where('tables.0.bill.waiter', 'Luis')->where('tables.0.visit.elapsed', 75));
+    $browser = bin2hex(random_bytes(32));
+    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+    $this->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+    $terminal = 'https://localhost/terminal/bills';
+    $this->postJson($terminal, ['screen' => $actor['screen']] + $input)->assertForbidden();
+    $this->roles->assign($this->team, $this->owner, $this->user, $opening);
+    $this->postJson($terminal, ['screen' => (string) Str::uuid()] + $input)->assertConflict();
+    $this->postJson($terminal, ['screen' => $actor['screen'], 'guests' => 2] + $input)->assertOk()
+        ->assertJsonPath('actor.opened', false)->assertJsonPath('actor.tables.0.bill.waiter', 'Luis')->assertJsonPath('actor.tables.0.visit.guests', 7);
+    $this->assertDatabaseCount('bills', 1)->assertDatabaseHas('bills', ['opened_by' => $this->member->id, 'waiter_id' => $this->member->id]);
+    $this->branch->update(['is_active' => false]);
+    $this->postJson($terminal, ['screen' => $actor['screen']] + $input)->assertForbidden();
+});
+
 it('removes floor data from both live sessions when the last branch grant disappears', function () {
     $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     foreach ([$this->branch, $south] as $branch) {
@@ -69,7 +124,7 @@ it('removes floor data from both live sessions when the last branch grant disapp
     $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->user->email, 'password');
     $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
     $url = "https://localhost/service/{$this->team->slug}/branches";
-    $tables = [['name' => '2', 'capacity' => 4, 'zone' => null]];
+    $tables = [['id' => $this->branch->tables()->sole()->id, 'name' => '2', 'capacity' => 4, 'zone' => null]];
     $north = $this->get("$url/{$this->branch->id}")->assertInertia(fn ($page) => $page->where('tables', $tables));
     $this->get("$url/$south->id")->assertInertia(fn ($page) => $page->where('sections', [])->missing('tables'));
     expect(($this->unlock)())->toBeTrue();

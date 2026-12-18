@@ -4,12 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\ServiceSignInRequired;
 use App\Http\PersonalServiceCookies;
+use App\Http\SeatingInput;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\PersonalServiceSessions;
 use App\Services\ServiceWorkspace;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -17,7 +19,24 @@ use Inertia\Response;
 
 class PersonalServiceController extends Controller
 {
-    public function __invoke(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, ?string $restaurant = null, ?string $branch = null): Response|RedirectResponse
+    public function openBill(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, string $restaurant, string $branch): JsonResponse
+    {
+        $credential = $cookies->credential($request);
+        abort_unless($credential && $request->user('personal_service'), 403);
+        abort_unless(hash_equals($cookies->sessionBinding($credential), (string) $request->header('X-Service-Session')), 409);
+        $seating = SeatingInput::from($request);
+        $team = Team::query()->where('slug', $restaurant)->firstOrFail();
+        $location = $team->branches()->findOrFail($branch);
+
+        try {
+            return response()->json($sessions->withAccess($team, $location, $credential,
+                fn (User $actor, Team $current, Branch $destination) => $workspace->openBill($current, $actor, $destination, $seating)));
+        } catch (ServiceSignInRequired) {
+            abort(403);
+        }
+    }
+
+    public function show(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, ?string $restaurant = null, ?string $branch = null): Response|RedirectResponse
     {
         $credential = $cookies->credential($request);
         if (! $credential || ! $request->user('personal_service')) {
