@@ -9,6 +9,7 @@ import {
     RefreshCw,
     Search,
     Trash2,
+    UsersRound,
     X,
 } from 'lucide-react';
 import {
@@ -1029,7 +1030,7 @@ export default function BillOrders({
                             disabled={busy}
                             onClick={editGuests}
                         >
-                            <Pencil />
+                            <UsersRound />
                             Update guest count
                         </Button>
                     )}
