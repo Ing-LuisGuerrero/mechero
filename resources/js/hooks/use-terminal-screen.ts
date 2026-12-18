@@ -13,8 +13,16 @@ type Screen = {
               name: string;
               screen: string;
               remaining: number;
+              opened?: boolean;
           })
         | null;
+};
+
+type Seating = {
+    screen: string;
+    table: number;
+    guests: number;
+    signal: AbortSignal;
 };
 
 // A version is not a credential. Never store names, PINs or work in the browser.
@@ -31,6 +39,7 @@ export function useTerminalScreen() {
     const deadline = useRef(0);
     const expiry = useRef<number>(undefined);
     const writing = useRef(false);
+    const opening = useRef<number>(undefined);
 
     const hide = useCallback(() => {
         generation.current++;
@@ -43,14 +52,24 @@ export function useTerminalScreen() {
     }, []);
 
     const check = useCallback(
-        async function check(activity?: string, message = '') {
+        async function check(activity?: string | Seating, message = '') {
             if (document.hidden || writing.current) return;
+            // An opening already returns the whole screen. Only a reset can supersede it.
+            if (opening.current === generation.current) return;
             const current = ++generation.current;
             const started = Date.now();
+            const seating = typeof activity === 'object';
             try {
-                const result = await (activity
-                    ? terminalRequest('activity', { screen: activity })
-                    : terminalRequest('screen'));
+                let result: Response;
+                if (seating) {
+                    opening.current = current;
+                    const { signal, ...party } = activity;
+                    result = await terminalRequest('bills', party, signal);
+                } else {
+                    result = await (activity
+                        ? terminalRequest('activity', { screen: activity })
+                        : terminalRequest('screen'));
+                }
                 if (!result.ok) throw new Error();
                 const next: Screen = await result.json();
                 if (current !== generation.current || document.hidden) return;
@@ -78,10 +97,23 @@ export function useTerminalScreen() {
                     }, delay);
                 }
                 setScreen(next);
-            } catch {
+                return next.actor?.opened;
+            } catch (error) {
+                if (seating) {
+                    if (
+                        current === generation.current &&
+                        !activity.signal.aborted
+                    ) {
+                        hide();
+                        void check();
+                    }
+                    throw error;
+                }
                 if (current !== generation.current) return;
                 hide();
                 setError('Service is unavailable on this terminal.');
+            } finally {
+                if (opening.current === current) opening.current = undefined;
             }
         },
         [hide],
@@ -213,18 +245,9 @@ export function useTerminalScreen() {
         signal: AbortSignal,
     ) {
         if (!version || writing.current || document.hidden) throw new Error();
-        const response = await terminalRequest(
-            'bills',
-            {
-                screen: version,
-                table,
-                guests,
-            },
-            signal,
+        return (
+            (await check({ screen: version, table, guests, signal })) === true
         );
-        void check();
-        if (!response.ok) throw new Error();
-        return (await response.json()).actor?.opened === true;
     }
 
     const employee = screen?.names.find(

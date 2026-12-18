@@ -59,6 +59,7 @@ export default function ServiceBranch({
         guests: number,
         signal: AbortSignal,
     ) {
+        const current = ++generation.current;
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
         const response = await fetch(`${window.location.pathname}/bills`, {
             method: 'POST',
@@ -77,8 +78,9 @@ export default function ServiceBranch({
             throw new Error();
         }
         const result = await response.json();
-        generation.current++;
-        setFloor(result);
+        // Keep a newer snapshot, but don't wait for a stalled read to show the opening.
+        setFloor((latest) => (latest === floor ? result : latest));
+        if (current !== generation.current) void refreshFloor();
         return result.opened;
     }
     return (

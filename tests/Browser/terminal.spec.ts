@@ -557,8 +557,17 @@ test('personal Service and a stale terminal see the same party without exposing 
     }
     await expect(personal.getByText(/exceeds the table/)).toBeVisible();
     await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
+    const committed = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<void>();
+    await personal.route('**/bills', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const response = await route.fetch();
+        committed.resolve();
+        await deliver.promise;
+        await route.fulfill({ response });
+    });
     await seat(personal).click();
-    await expect(personal.getByText('2 free / 3 total')).toBeVisible();
+    await committed.promise;
     await seat(page).click();
     await expect(page.getByText(/no longer available/)).toBeVisible();
     await observer.getByRole('button', { name: 'List' }).click();
@@ -572,8 +581,33 @@ test('personal Service and a stale terminal see the same party without exposing 
     await page.getByRole('button', { name: 'Open bill · Window' }).click();
     await page.getByLabel('Guest count').fill('5');
     await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
+    // The confirmed opening must update the terminal even if the next poll stalls.
+    const resumePolling = Promise.withResolvers<void>();
+    await page.route('**/terminal/screen', async (route) => {
+        await resumePolling.promise;
+        await route.continue();
+    });
     await seat(page).click();
     await expect(page.getByText('1 free / 3 total')).toBeVisible();
+    resumePolling.resolve();
+    await personal.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await expect(personal.getByText('1 free / 3 total')).toBeAttached();
+    // A delayed opening must not undo the newer read, even before another poll.
+    const resumeReads = Promise.withResolvers<void>();
+    await personal.route('**/bills', async (route) => {
+        await resumeReads.promise;
+        await route.continue();
+    });
+    deliver.resolve();
+    await expect(personal.getByRole('dialog')).toHaveCount(0);
+    expect(await personal.getByText('1 free / 3 total').count()).toBe(1);
+    await expect(
+        personal.getByRole('button', { name: 'Open bill · Window' }),
+    ).toHaveCount(0);
+    resumeReads.resolve();
+    await personal.unrouteAll({ behavior: 'wait' });
     await observer.evaluate(() =>
         document.dispatchEvent(new Event('visibilitychange')),
     );
