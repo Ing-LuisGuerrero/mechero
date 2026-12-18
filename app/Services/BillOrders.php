@@ -143,7 +143,7 @@ final readonly class BillOrders
     {
         $rounds = DB::table('order_rounds')->where('bill_id', $bill->id);
         if ($sent = (clone $rounds)->where('review', $input->review)->first()) {
-            return ['alreadySent' => $sent->number];
+            return ['alreadySent' => $sent->number, 'warnings' => $this->routingWarnings($sent->id)];
         }
         if ($draft->isEmpty() || $this->review($draft) !== $input->review) {
             return ['issue' => 'changed'];
@@ -162,7 +162,6 @@ final readonly class BillOrders
         ]);
         $assignments = $branch->areaAssignments()->whereIn('product_id', $draft->pluck('product_id'))->pluck('area_id', 'product_id');
         $areas = $branch->workAreas()->whereIn('id', $assignments->filter())->get()->keyBy('id');
-        $warnings = [];
         foreach ($draft as $line) {
             $offer = $offers->get($line->product_id);
             $prepare = ($offer['requires_preparation'] ?? true) !== false;
@@ -172,9 +171,6 @@ final readonly class BillOrders
             if ($prepare) {
                 $area = $areas->get($assignments->get($line->product_id));
                 $active = $area?->effective['active'] ?? false;
-                if (! $active && $area?->effective) {
-                    $warnings[] = $area->effective['name'].' is inactive. Sent '.$line->name.' to General preparation.';
-                }
                 DB::table('preparation_requests')->insert([
                     'line_id' => $line->id, 'branch_id' => $branch->id, 'area_id' => $active ? $area->id : null,
                     'destination' => $active ? $area->effective['name'] : 'General preparation',
@@ -183,7 +179,21 @@ final readonly class BillOrders
             }
         }
 
-        return ['sent' => $number, 'warnings' => $warnings];
+        return ['sent' => $number, 'warnings' => $this->routingWarnings($round)];
+    }
+
+    /** @return list<string> */
+    private function routingWarnings(int $round): array
+    {
+        $rerouted = DB::table('order_lines')->join('preparation_requests', 'line_id', '=', 'order_lines.id')
+            ->where('round_id', $round)->whereNotNull('inactive_area')->orderBy('line_id')
+            ->get(['inactive_area', 'name', 'destination']);
+        $warnings = [];
+        foreach ($rerouted as $line) {
+            $warnings[] = $line->inactive_area.' is inactive. Sent '.$line->name.' to '.$line->destination.'.';
+        }
+
+        return $warnings;
     }
 
     /**

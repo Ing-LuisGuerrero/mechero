@@ -531,6 +531,41 @@ test('a resumed terminal rechecks deadlines, stale selections, branch access and
     await admin.close();
 });
 
+async function checkExhaustedAutosave(page: Page) {
+    const click = (name: string) =>
+        page.getByRole('button', { name, exact: true }).click();
+    await click('Edit Burger');
+    const edits: { operation: string; note: string; version: number }[] = [];
+    await page.route(
+        '**/orders',
+        async (route) => {
+            edits.push(route.request().postDataJSON());
+            if (edits.length > 3) return route.continue();
+            await route.fetch();
+            await route.abort();
+        },
+        { times: 5 },
+    );
+    const drawer = page.getByRole('dialog');
+    const note = drawer.getByLabel('Note (optional)');
+    await note.fill('No');
+    await expect(drawer.getByText('Reconnecting…')).toBeVisible();
+    await note.fill('No onion');
+    await expect(drawer.getByText('Retry', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(note).toHaveValue('No onion');
+    await click('Retry');
+    await click('Done · 240.00');
+    await expect(page.getByText('No onion', { exact: true })).toBeVisible();
+    expect(edits).toHaveLength(5);
+    expect(edits.slice(0, 4)).toEqual(Array(4).fill(edits[0]));
+    expect(edits[4]).toMatchObject({
+        note: 'No onion',
+        version: edits[0].version + 1,
+    });
+    expect(edits[4].operation).not.toBe(edits[0].operation);
+}
+
 async function checkOrders(terminal: Page, personal: Page) {
     const click = (tab: Page, name: string) =>
         tab.getByRole('button', { name, exact: true }).click();
@@ -618,6 +653,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(personal.getByText('3 × Burger')).toBeVisible();
     await click(personal, 'Decrease Burger');
     await expect(personal.getByText('2 × Burger')).toBeVisible();
+    await checkExhaustedAutosave(personal);
     await click(personal, 'Edit Burger');
     const edits: string[] = [];
     const track = (request: Request) => {
@@ -802,8 +838,22 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(
         terminal.getByText(/removed or sent on another device/),
     ).toHaveCount(0);
+    const waterAttempts: string[] = [];
+    await terminal.route(
+        '**/terminal/orders',
+        async (route) => {
+            waterAttempts.push(route.request().postData()!);
+            if (waterAttempts.length === 2) return route.continue();
+            const response = await route.fetch();
+            expect(response.status()).toBe(200);
+            await route.fulfill({ response, body: '{"actor":' });
+        },
+        { times: 2 },
+    );
     await click(terminal, 'Quick add Water');
     await expect(terminal.getByText('1 × Water')).toBeVisible();
+    expect(waterAttempts).toEqual([waterAttempts[0], waterAttempts[0]]);
+    await expect(terminal.getByText('Unsent · 2')).toBeVisible();
     await click(personal, 'Send to preparation · 360.00');
     await expect(personal.getByText(/The round changed/)).toBeVisible();
     const sending = Promise.withResolvers<void>();

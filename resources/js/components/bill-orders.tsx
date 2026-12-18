@@ -95,6 +95,7 @@ async function requestWithRetries(
         } catch (error) {
             const transient =
                 error instanceof TypeError ||
+                error instanceof SyntaxError ||
                 (error instanceof DOMException &&
                     error.name === 'TimeoutError') ||
                 (error instanceof Response && error.status >= 500);
@@ -384,6 +385,7 @@ function DishDetail({
     savedNote,
     review,
     retry,
+    failedEdit,
     reconnecting,
     setDish,
     product,
@@ -398,6 +400,7 @@ function DishDetail({
     savedNote?: string | null;
     review?: () => void;
     retry?: () => void;
+    failedEdit?: Dish;
     reconnecting: boolean;
     setDish: (dish: Dish) => void;
     product?: Product;
@@ -409,6 +412,10 @@ function DishDetail({
 }) {
     const price = line?.unit_price ?? product!.price;
     const adding = (busy || !!retry) && !line;
+    const newerDraft =
+        failedEdit &&
+        (dish.quantity !== failedEdit.quantity ||
+            dish.note !== failedEdit.note);
     const changed =
         line &&
         !retry &&
@@ -447,7 +454,9 @@ function DishDetail({
               ? 'Review changes'
               : saving
                 ? 'Saving…'
-                : undefined;
+                : newerDraft
+                  ? 'Retry to save changes'
+                  : undefined;
     const [compact, setCompact] = useState(true);
     const [noteOpen, setNoteOpen] = useState(false);
     const sheet = useRef<HTMLDivElement>(null);
@@ -482,7 +491,7 @@ function DishDetail({
                     (e.currentTarget as HTMLElement).focus();
                 }}
                 ref={sheet}
-                closeDisabled={busy && !line}
+                closeDisabled={(busy && !line) || newerDraft}
                 data-compact={compact}
                 overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
                 className="dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:max-w-[min(95vw,780px)] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
@@ -594,9 +603,11 @@ function DishDetail({
                             role="alert"
                             className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
                         >
-                            {retry
-                                ? 'Could not confirm the save. You can safely retry.'
-                                : 'This item changed on another device. Review before saving.'}
+                            {newerDraft
+                                ? 'Retry to confirm the previous save and apply your latest changes.'
+                                : retry
+                                  ? 'Could not confirm the save. You can safely retry.'
+                                  : 'This item changed on another device. Review before saving.'}
                         </p>
                     )}
                     {!dish.quantity && (
@@ -1173,6 +1184,11 @@ export default function BillOrders({
                     dish={detail.dish}
                     savedNote={detail.savedNote}
                     retry={retry}
+                    failedEdit={
+                        failed?.operation.action === 'edit'
+                            ? failed.operation
+                            : undefined
+                    }
                     reconnecting={reconnecting}
                     review={
                         conflict?.action === 'edit'

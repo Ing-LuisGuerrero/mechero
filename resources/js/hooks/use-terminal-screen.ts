@@ -68,6 +68,7 @@ export function useTerminalScreen() {
             const started = Date.now();
             const seating = typeof activity === 'object';
             let result: Response | undefined;
+            let readingBody = false;
             try {
                 if (seating) {
                     opening.current = current;
@@ -86,7 +87,9 @@ export function useTerminalScreen() {
                         : terminalRequest('screen'));
                 }
                 if (!result.ok) throw result;
+                readingBody = true;
                 const next: Screen = await result.json();
+                readingBody = false;
                 if (current !== generation.current || document.hidden) return;
                 window.clearTimeout(expiry.current);
                 setRetry('');
@@ -122,7 +125,7 @@ export function useTerminalScreen() {
                         // Recheck identity without dropping an edit on a lost response.
                         if (
                             'order' in activity &&
-                            (!result || result.status >= 500)
+                            (!result || readingBody || result.status >= 500)
                         )
                             opening.current = undefined;
                         else hide();

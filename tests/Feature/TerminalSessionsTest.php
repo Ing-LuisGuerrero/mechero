@@ -94,7 +94,7 @@ it('checks opening and bill visibility separately at the current branch in both 
     expect(($this->unlock)())->toBeTrue();
     $actor = ($this->screen)()['actor'];
     expect($actor['tables'][0])->not->toHaveKey('bill');
-    $grant('bills:view', $this->branch->id);
+    $details = $grant('bills:view', $this->branch->id);
     $this->time = $this->time->addSeconds(75);
     $this->get($url)->assertInertia(fn ($page) => $page->where('canOpen', false)->where('tables.0.bill.waiter', 'Luis')->where('tables.0.visit.elapsed', 75));
     $browser = bin2hex(random_bytes(32));
@@ -123,6 +123,20 @@ it('checks opening and bill visibility separately at the current branch in both 
     $this->postJson($orders, $screen + ['action' => 'remove', 'bill' => $add['bill'], 'line' => $draft['draft'][0]['id'], 'version' => 1, 'operation' => (string) Str::uuid()])->assertForbidden();
     $this->postJson($orders, $screen + ['action' => 'send', 'bill' => $add['bill'], 'review' => $draft['review']])->assertForbidden();
     $this->assertDatabaseCount('order_lines', 1)->assertDatabaseEmpty('order_rounds');
+
+    $this->roles->assign($this->team, $this->owner, $this->user, $taking);
+    $this->roles->remove($this->team, $this->owner, $this->user, $details);
+    $area = $this->branch->workAreas()->make();
+    $area->forceFill(['effective' => ['name' => 'Bar', 'active' => false], 'applied_at' => now()])->save();
+    $this->branch->areaAssignments()->make()->forceFill(['restaurant_id' => $this->team->id, 'product_id' => $product->id, 'area_id' => $area->id, 'applied_at' => now()])->save();
+    $send = $screen + ['action' => 'send', 'bill' => $add['bill'], 'review' => $draft['review']];
+    $warnings = ['Bar is inactive. Sent Water to General preparation.'];
+    $this->postJson($orders, $send)->assertOk()->assertJsonPath('actor.orders.sent', 1)
+        ->assertJsonPath('actor.orders.warnings', $warnings)->assertJsonMissingPath('actor.orders.rounds');
+    $area->forceFill(['effective' => ['name' => 'New bar', 'active' => true]])->save();
+    $this->postJson($orders, $send)->assertOk()->assertJsonPath('actor.orders.alreadySent', 1)
+        ->assertJsonPath('actor.orders.warnings', $warnings)->assertJsonMissingPath('actor.orders.rounds')->assertJsonMissingPath('actor.orders.total');
+    $this->assertDatabaseCount('preparation_requests', 1)->assertDatabaseCount('order_rounds', 1);
     $this->branch->update(['is_active' => false]);
     $this->postJson($terminal, ['screen' => $actor['screen']] + $input)->assertForbidden();
 });
