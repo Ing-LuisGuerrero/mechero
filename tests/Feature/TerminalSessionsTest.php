@@ -84,10 +84,13 @@ it('checks opening and bill visibility separately at the current branch in both 
     }
     $this->postJson("$url/bills", ['table' => $other->id] + $input)->assertJsonPath('opened', false);
     $this->postJson("$url/bills", $input, ['X-Service-Session' => 'old'])->assertConflict();
+    $this->getJson("$url/bills", ['X-Service-Session' => 'old'])->assertConflict();
+    $this->getJson("$url/bills")->assertOk()->assertJsonCount(1, 'tables')->assertJsonMissingPath('tables.0.visit');
     $this->assertDatabaseEmpty('bills');
     $this->postJson("$url/bills", $input)->assertOk()->assertJsonPath('opened', true)
         ->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
     $this->roles->remove($this->team, $this->owner, $this->user, $opening);
+    $this->getJson("$url/bills")->assertJsonPath('canOpen', false)->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
     expect(($this->unlock)())->toBeTrue();
     $actor = ($this->screen)()['actor'];
     expect($actor['tables'][0])->not->toHaveKey('bill');

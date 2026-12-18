@@ -536,15 +536,19 @@ test('personal Service and a stale terminal see the same party without exposing 
     browser,
     baseURL,
 }) => {
-    const personal = await browser.newPage({
+    const context = await browser.newContext({
         baseURL,
         ignoreHTTPSErrors: true,
     });
+    const personal = await context.newPage();
     await openService(page, personal);
     await unlock(page, 'Inés Luna', '731905');
     await page.setViewportSize({ width: 320, height: 740 });
     await signIn(personal, '/service-login', 'terminal@example.test');
     await personal.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const observer = await context.newPage();
+    await observer.goto(personal.url());
+    await expect(observer.getByText('3 free / 3 total')).toBeVisible();
     const seat = (tab: Page) =>
         tab.getByRole('button', { name: 'Open bill', exact: true });
     for (const tab of [personal, page]) {
@@ -557,6 +561,9 @@ test('personal Service and a stale terminal see the same party without exposing 
     await expect(personal.getByText('2 free / 3 total')).toBeVisible();
     await seat(page).click();
     await expect(page.getByText(/no longer available/)).toBeVisible();
+    await observer.getByRole('button', { name: 'List' }).click();
+    await expect(observer.getByText('2 free / 3 total')).toBeVisible();
+    await expect(observer.getByText(/7 guests/)).toBeVisible();
     await page.getByRole('button', { name: 'List' }).click();
     await expect(page.getByText(/7 guests/)).toBeVisible();
     await page.getByRole('button', { name: 'View bill details · 2' }).click();
@@ -567,11 +574,35 @@ test('personal Service and a stale terminal see the same party without exposing 
     await expect(page.getByText(/exceeds the table/)).toHaveCount(0);
     await seat(page).click();
     await expect(page.getByText('1 free / 3 total')).toBeVisible();
+    await observer.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await expect(observer.getByText('1 free / 3 total')).toBeVisible();
+    await expect(
+        observer.getByRole('button', { name: 'List' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await observer.close();
     await page.getByRole('button', { name: 'Switch employee' }).click();
     await unlock(page, 'Ana López', '385107');
     await expect(page.getByText(/5 guests/)).toBeVisible();
     await expect(
         page.getByRole('button', { name: /Open bill|View bill details/ }),
     ).toHaveCount(0);
-    await personal.close();
+    // Commit the write but withhold its response. Recovery must only read.
+    let submissions = 0;
+    await personal.route('**/bills', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        submissions++;
+        await route.fetch();
+    });
+    await personal.getByRole('button', { name: 'Open bill · 10' }).click();
+    await personal.getByLabel('Guest count').fill('6');
+    await seat(personal).click();
+    await expect(personal.getByText('0 free / 3 total')).toBeVisible({
+        timeout: 13000,
+    });
+    await expect(personal.getByRole('dialog')).toHaveCount(0);
+    await expect(personal.getByText(/6 guests/)).toBeVisible();
+    expect(submissions).toBe(1);
+    await context.close();
 });

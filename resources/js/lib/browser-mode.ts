@@ -140,10 +140,15 @@ export async function switchBrowserMode(enter: boolean) {
     replacePage(enter ? '/terminal' : '/');
 }
 
-export function terminalRequest(path: string, data?: object) {
+export function terminalRequest(
+    path: string,
+    data?: object,
+    signal?: AbortSignal,
+) {
     const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
     return fetch(`/terminal/${path}`, {
         method: data ? 'POST' : 'GET',
+        signal,
         cache: 'no-store',
         redirect: 'error',
         headers: {

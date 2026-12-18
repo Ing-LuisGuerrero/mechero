@@ -71,7 +71,9 @@ Route::withoutMiddleware(SetTeamUrlDefaults::class)->controller(PersonalServiceC
     Route::get('service', 'show')->name('service.index');
     Route::get('service/restaurants/{restaurant}/branches', 'show')->name('service.branches');
     Route::get('service/{restaurant}/branches/{branch}', 'show')->whereNumber('branch')->name('service.branch');
-    Route::post('service/{restaurant}/branches/{branch}/bills', 'openBill')->whereNumber('branch')->name('service.bills');
+    Route::get('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.floor')
+        ->withoutMiddleware([HandleInertiaRequests::class, StartSession::class, ShareErrorsFromSession::class]);
+    Route::post('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.bills');
 });
 
 Route::get('{current_team}/menu/{branch:slug}', PublicMenuController::class)->scopeBindings()->name('menu.show');

@@ -19,18 +19,20 @@ use Inertia\Response;
 
 class PersonalServiceController extends Controller
 {
-    public function openBill(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, string $restaurant, string $branch): JsonResponse
+    public function bills(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, string $restaurant, string $branch): JsonResponse
     {
         $credential = $cookies->credential($request);
         abort_unless($credential && $request->user('personal_service'), 403);
         abort_unless(hash_equals($cookies->sessionBinding($credential), (string) $request->header('X-Service-Session')), 409);
-        $seating = SeatingInput::from($request);
+        $seating = $request->isMethod('post') ? SeatingInput::from($request) : null;
         $team = Team::query()->where('slug', $restaurant)->firstOrFail();
         $location = $team->branches()->findOrFail($branch);
 
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
-                fn (User $actor, Team $current, Branch $destination) => $workspace->openBill($current, $actor, $destination, $seating)));
+                fn (User $actor, Team $current, Branch $destination) => $seating
+                    ? $workspace->openBill($current, $actor, $destination, $seating)
+                    : $workspace->sections($current, $actor, $destination)));
         } catch (ServiceSignInRequired) {
             abort(403);
         }

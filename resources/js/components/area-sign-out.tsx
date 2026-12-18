@@ -20,7 +20,12 @@ function conceal(hidden: boolean) {
 
 type Props =
     | { area: 'dashboard' }
-    | { area: 'service'; session: string; revision: string };
+    | {
+          area: 'service';
+          session: string;
+          revision: string;
+          refreshFloor?: () => void;
+      };
 
 export default function AreaSignOut(props: Props) {
     return props.area === 'service' ? (
@@ -61,9 +66,11 @@ function DashboardSignOut() {
 function ServiceSignOut({
     session,
     revision,
+    refreshFloor,
 }: {
     session: string;
     revision: string;
+    refreshFloor?: () => void;
 }) {
     const lock = useServiceLoginLock();
 
@@ -102,6 +109,7 @@ function ServiceSignOut({
         async function check(activity = false) {
             const current = ++generation;
             const started = Date.now();
+            refreshFloor?.();
             try {
                 const response = await send(activity ? 'POST' : 'GET');
                 if (current !== generation || document.hidden) return;
@@ -190,7 +198,7 @@ function ServiceSignOut({
                 window.removeEventListener(name, activity, true);
             conceal(false);
         };
-    }, [session, revision]);
+    }, [session, revision, refreshFloor]);
 
     async function signOut() {
         setPending(true);

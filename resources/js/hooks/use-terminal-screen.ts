@@ -207,14 +207,22 @@ export function useTerminalScreen() {
         }
     }
 
-    async function openBill(table: number, guests: number) {
+    async function openBill(
+        table: number,
+        guests: number,
+        signal: AbortSignal,
+    ) {
         if (!version || writing.current || document.hidden) throw new Error();
-        const response = await terminalRequest('bills', {
-            screen: version,
-            table,
-            guests,
-        });
-        await check();
+        const response = await terminalRequest(
+            'bills',
+            {
+                screen: version,
+                table,
+                guests,
+            },
+            signal,
+        );
+        void check();
         if (!response.ok) throw new Error();
         return (await response.json()).actor?.opened === true;
     }

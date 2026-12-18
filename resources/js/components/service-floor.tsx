@@ -25,9 +25,13 @@ export type FloorTable = {
     };
 };
 
-type FloorProps = {
+export type FloorProps = {
     tables: FloorTable[];
-    openBill?: (table: number, guests: number) => Promise<boolean>;
+    openBill?: (
+        table: number,
+        guests: number,
+        signal: AbortSignal,
+    ) => Promise<boolean>;
 };
 
 function useLiveTables(snapshot: FloorTable[]) {
@@ -301,10 +305,12 @@ export default function ServiceFloor({
                                     if (!openBill || pending) return;
                                     setPending(true);
                                     setError('');
+                                    const signal = AbortSignal.timeout(10000);
                                     try {
                                         const opened = await openBill(
                                             current.id,
                                             Number(guests),
+                                            signal,
                                         );
                                         if (!opened)
                                             setNotice(
@@ -312,6 +318,12 @@ export default function ServiceFloor({
                                             );
                                         selectTable(undefined);
                                     } catch {
+                                        if (signal.aborted && heading.current) {
+                                            selectTable(undefined);
+                                            // Reload the current GET without replaying the uncertain write.
+                                            window.location.reload();
+                                            return;
+                                        }
                                         setError(
                                             'Could not confirm the bill. Refresh the floor before trying again.',
                                         );

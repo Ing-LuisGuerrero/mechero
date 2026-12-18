@@ -1,6 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
 import ServiceWorkspace, {
     type WorkspaceProps,
@@ -14,11 +14,55 @@ export default function ServiceBranch({
     ...workspace
 }: Omit<WorkspaceProps, 'openBill'> & { session: string; revision: string }) {
     const { url } = usePage();
-    const [floor, setFloor] = useState(workspace.tables);
-    async function openBill(table: number, guests: number) {
+    const [floor, setFloor] =
+        useState<Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'>>(
+            workspace,
+        );
+    const generation = useRef(0);
+    const refreshFloor = useCallback(async () => {
+        if (document.hidden) return;
+        const current = ++generation.current;
+        try {
+            const response = await fetch(`${window.location.pathname}/bills`, {
+                cache: 'no-store',
+                redirect: 'error',
+                signal: AbortSignal.timeout(10000),
+                headers: {
+                    Accept: 'application/json',
+                    'X-Service-Session': session,
+                },
+            });
+            if (!response.ok) {
+                if (
+                    current === generation.current &&
+                    [401, 403, 409].includes(response.status)
+                )
+                    window.location.reload();
+                return;
+            }
+            const result = await response.json();
+            if (current === generation.current) setFloor(result);
+        } catch {
+            // The next session check or visible poll retries the read, never the write.
+        }
+    }, [session]);
+    useEffect(() => {
+        if (!workspace.tables) return;
+        const timer = window.setInterval(refreshFloor, 15000);
+        return () => {
+            generation.current++;
+            window.clearInterval(timer);
+        };
+    }, [refreshFloor, workspace.tables]);
+    async function openBill(
+        table: number,
+        guests: number,
+        signal: AbortSignal,
+    ) {
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
         const response = await fetch(`${window.location.pathname}/bills`, {
             method: 'POST',
+            signal,
             redirect: 'error',
             headers: {
                 Accept: 'application/json',
@@ -33,7 +77,8 @@ export default function ServiceBranch({
             throw new Error();
         }
         const result = await response.json();
-        setFloor(result.tables);
+        generation.current++;
+        setFloor(result);
         return result.opened;
     }
     return (
@@ -41,8 +86,10 @@ export default function ServiceBranch({
             <Head title="Service" />
             <ServiceWorkspace
                 key={`${session}:${url}`}
-                {...workspace}
-                tables={floor}
+                restaurant={workspace.restaurant}
+                branch={workspace.branch}
+                employee={workspace.employee}
+                {...floor}
                 openBill={openBill}
             >
                 <Button asChild variant="ghost" className="h-12">
@@ -55,6 +102,7 @@ export default function ServiceBranch({
                     area="service"
                     session={session}
                     revision={revision}
+                    refreshFloor={workspace.tables ? refreshFloor : undefined}
                 />
             </ServiceWorkspace>
         </>

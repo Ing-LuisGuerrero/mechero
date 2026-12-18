@@ -1,7 +1,7 @@
 import { LayoutGrid } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import AppLogo from '@/components/app-logo';
-import ServiceFloor, { type FloorTable } from '@/components/service-floor';
+import ServiceFloor, { type FloorProps } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
 import { useInitials } from '@/hooks/use-initials';
 import { visibleSections, type ServiceSection } from '@/lib/service-sections';
@@ -11,9 +11,9 @@ export type WorkspaceProps = {
     branch: string;
     employee: string;
     sections: ServiceSection[];
-    tables?: FloorTable[];
+    tables?: FloorProps['tables'];
     canOpen?: boolean;
-    openBill: (table: number, guests: number) => Promise<boolean>;
+    openBill: NonNullable<FloorProps['openBill']>;
 };
 
 export default function ServiceWorkspace({
