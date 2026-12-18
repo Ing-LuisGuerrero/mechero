@@ -341,6 +341,9 @@ function DrawerHandle({
 function DishDetail({
     table,
     dish,
+    savedNote,
+    review,
+    error,
     setDish,
     product,
     line,
@@ -351,6 +354,9 @@ function DishDetail({
 }: {
     table: string;
     dish: Dish;
+    savedNote?: string | null;
+    review?: () => void;
+    error: boolean;
     setDish: (dish: Dish) => void;
     product?: Product;
     line?: Line;
@@ -360,31 +366,38 @@ function DishDetail({
     apply: (operation: Operation) => void;
 }) {
     const price = line?.unit_price ?? product!.price;
+    const adding = busy && !line;
     const changed =
         line &&
+        !review &&
         (dish.quantity !== line.quantity ||
-            (dish.note?.trim() || null) !== line.note);
-    const save = useEffectEvent(() => {
-        if (line)
+            (dish.note !== savedNote &&
+                (dish.note?.trim() || null) !== line.note));
+    const pending = changed && !!dish.quantity && !busy;
+    function save() {
+        if (line && pending)
             apply({
                 action: 'edit',
                 line: line.id,
                 version: line.version,
                 ...dish,
             });
-    });
+    }
+    const autosave = useEffectEvent(save);
     useEffect(() => {
-        if (!changed || !dish.quantity || busy) return;
-        const timer = window.setTimeout(save, 500);
+        if (!pending) return;
+        const timer = window.setTimeout(autosave, 500);
         return () => window.clearTimeout(timer);
-    }, [changed, dish, busy]);
+    }, [pending, dish]);
     const saving = busy || changed;
     const blocked =
         !dish.quantity && (line || dish.note?.trim())
             ? 'Enter a quantity'
-            : saving
-              ? 'Saving…'
-              : undefined;
+            : review
+              ? 'Review changes'
+              : saving
+                ? 'Saving…'
+                : undefined;
     const [compact, setCompact] = useState(true);
     const [noteOpen, setNoteOpen] = useState(false);
     const sheet = useRef<HTMLDivElement>(null);
@@ -505,6 +518,8 @@ function DishDetail({
                         </Label>
                         <textarea
                             id="dish-note"
+                            disabled={adding}
+                            onBlur={save}
                             placeholder="e.g. No onion"
                             rows={4}
                             className={cn(
@@ -520,6 +535,16 @@ function DishDetail({
                     </div>
                 </div>
                 <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
+                    {review && (
+                        <p
+                            role="alert"
+                            className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
+                        >
+                            {error
+                                ? 'Could not confirm the save. Refresh to compare changes.'
+                                : 'This item changed on another device. Review before saving.'}
+                        </p>
+                    )}
                     {!dish.quantity && (
                         <p
                             id="quantity-error"
@@ -534,7 +559,7 @@ function DishDetail({
                             variant="ghost"
                             className={icon}
                             aria-label="Decrease quantity"
-                            disabled={dish.quantity <= 1}
+                            disabled={adding || dish.quantity <= 1}
                             onClick={() =>
                                 setDish({
                                     ...dish,
@@ -546,6 +571,8 @@ function DishDetail({
                         </Button>
                         <Input
                             aria-label="Quantity"
+                            disabled={adding}
+                            onBlur={save}
                             aria-invalid={!dish.quantity}
                             aria-describedby={
                                 !dish.quantity ? 'quantity-error' : undefined
@@ -565,7 +592,7 @@ function DishDetail({
                             variant="ghost"
                             className={icon}
                             aria-label="Increase quantity"
-                            disabled={dish.quantity >= 9999}
+                            disabled={adding || dish.quantity >= 9999}
                             onClick={() =>
                                 setDish({
                                     ...dish,
@@ -582,22 +609,29 @@ function DishDetail({
                             'grow basis-52 max-lg:rounded-full lg:max-w-80',
                         )}
                         disabled={saving || !dish.quantity}
-                        onClick={() =>
-                            line
-                                ? dismiss()
-                                : apply({
-                                      action: 'add',
-                                      product: product!.id,
-                                      ...dish,
-                                  })
+                        onClick={
+                            review ??
+                            (() =>
+                                line
+                                    ? dismiss()
+                                    : apply({
+                                          action: 'add',
+                                          product: product!.id,
+                                          ...dish,
+                                      }))
                         }
                     >
-                        {line
-                            ? saving && dish.quantity
-                                ? 'Saving…'
-                                : 'Done'
-                            : 'Add to unsent'}
-                        {dish.quantity > 0 &&
+                        {review
+                            ? error
+                                ? 'Refresh bill'
+                                : 'Review changes'
+                            : line
+                              ? saving && dish.quantity
+                                  ? 'Saving…'
+                                  : 'Done'
+                              : 'Add to unsent'}
+                        {!review &&
+                            dish.quantity > 0 &&
                             ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
                     </Button>
                 </footer>
@@ -731,6 +765,7 @@ export default function BillOrders({
         product?: Product;
         line?: number;
         dish: Dish;
+        savedNote?: string | null;
     }>();
     const [rejected, setRejected] = useState<Change>();
     const [menu, setMenu] = useState(false);
@@ -765,18 +800,49 @@ export default function BillOrders({
                 AbortSignal.timeout(10000),
             );
             setError(false);
+            if (
+                operation.action === 'view' &&
+                conflict?.action === 'edit' &&
+                next.canOrder
+            ) {
+                const current = next.draft.find(
+                    (item) => item.id === conflict.line,
+                );
+                if (!current) next.issue = 'gone';
+                else if (
+                    current.quantity !== conflict.quantity ||
+                    current.note !== conflict.note
+                ) {
+                    setOrders(next);
+                    requestAnimationFrame(showTicket);
+                    return;
+                }
+            }
             setOrders(next);
             if (next.issue || next.sent || next.alreadySent)
                 requestAnimationFrame(showTicket);
             if (next.issue === 'conflict' && 'line' in operation)
                 setRejected(operation);
-            else if (operation.action !== 'edit' || next.issue || rejected)
+            else if (
+                operation.action !== 'edit' ||
+                next.issue ||
+                rejected ||
+                !next.canOrder
+            )
                 dismiss();
+            else {
+                // Remember the raw input the server normalized without moving the caret.
+                setDetail(
+                    (current) =>
+                        current && { ...current, savedNote: operation.note },
+                );
+            }
             if (!next.canOrder || next.sent || next.alreadySent) setMenu(false);
         } catch {
-            dismiss();
+            if (operation.action === 'edit') setRejected(operation);
+            else if (operation.action !== 'view' || !rejected) dismiss();
             setError(true);
-            setMenu(false);
+            if (operation.action !== 'edit' && !rejected) setMenu(false);
             requestAnimationFrame(showTicket);
         } finally {
             running.current = false;
@@ -905,7 +971,9 @@ export default function BillOrders({
                                     className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
                                 >
                                     <strong>
-                                        {saved.name} changed on another device
+                                        {orders.issue === 'conflict'
+                                            ? `${saved.name} changed on another device`
+                                            : `Review changes to ${saved.name}`}
                                     </strong>
                                     <p>
                                         Saved: {saved.quantity} ·{' '}
@@ -1047,10 +1115,22 @@ export default function BillOrders({
                     </>
                 )}
             </aside>
-            {orders && detail && (!conflict || !detail.dish.quantity) && (
+            {orders && detail && (
                 <DishDetail
                     table={table}
                     dish={detail.dish}
+                    savedNote={detail.savedNote}
+                    error={error}
+                    review={
+                        conflict?.action === 'edit'
+                            ? () => {
+                                  setRejected(conflict);
+                                  setDetail(undefined);
+                                  if (error) void apply({ action: 'view' });
+                                  else requestAnimationFrame(showTicket);
+                              }
+                            : undefined
+                    }
                     setDish={(dish) => setDetail({ ...detail, dish })}
                     product={
                         detail.product ??

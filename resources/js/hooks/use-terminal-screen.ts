@@ -67,8 +67,8 @@ export function useTerminalScreen() {
             const current = ++generation.current;
             const started = Date.now();
             const seating = typeof activity === 'object';
+            let result: Response | undefined;
             try {
-                let result: Response;
                 if (seating) {
                     opening.current = current;
                     const { signal, ...party } = activity;
@@ -119,7 +119,13 @@ export function useTerminalScreen() {
                         current === generation.current &&
                         !activity.signal.aborted
                     ) {
-                        hide();
+                        // Recheck identity without dropping an edit on a lost response.
+                        if (
+                            'order' in activity &&
+                            (!result || result.status >= 500)
+                        )
+                            opening.current = undefined;
+                        else hide();
                         void check();
                     }
                     throw error;
