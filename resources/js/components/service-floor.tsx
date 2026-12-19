@@ -1,4 +1,4 @@
-import { LayoutGrid, List, Minus, Plus } from 'lucide-react';
+import { LayoutGrid, List, Minus, Plus, X } from 'lucide-react';
 import {
     useEffect,
     useLayoutEffect,
@@ -217,13 +217,15 @@ export default function ServiceFloor({
     const origin = useRef<{ button: HTMLButtonElement; top: number } | null>(
         null,
     );
+    const noticeBar = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
         if (selection || !origin.current) return;
         const { button, top } = origin.current;
         origin.current = null;
         if (!button.isConnected) return;
+        const visibleTop = Math.max(top, noticeBar.current?.offsetHeight ?? 0);
         window.scrollBy({
-            top: button.getBoundingClientRect().top - top,
+            top: button.getBoundingClientRect().top - visibleTop,
             behavior: 'instant',
         });
         button.focus({ preventScroll: true });
@@ -384,6 +386,21 @@ export default function ServiceFloor({
         selected !== undefined && groups.has(selected) ? selected : undefined;
     const visible = zone === undefined ? tables : groups.get(zone)!;
 
+    const banner = notice && (
+        <div className="col-span-full flex items-center gap-2 rounded-xl bg-amber-50 py-1 pr-1 pl-3 text-sm text-amber-900">
+            <p role="status" className="flex-1 wrap-anywhere">
+                {notice}
+            </p>
+            <Button
+                variant="ghost"
+                className="size-11 rounded-full"
+                aria-label="Dismiss notice"
+                onClick={() => setNotice('')}
+            >
+                <X />
+            </Button>
+        </div>
+    );
     const back = correction && (
         <Button
             type="button"
@@ -600,14 +617,6 @@ export default function ServiceFloor({
                         Tap an occupied table to order. Hold to edit guests.
                     </p>
                 )}
-                {notice && (
-                    <p
-                        role="status"
-                        className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
-                    >
-                        {notice}
-                    </p>
-                )}
                 {current && !correction && !current.visit && canOpen && (
                     <Dialog
                         open
@@ -632,12 +641,21 @@ export default function ServiceFloor({
                     </Dialog>
                 )}
                 {tables.length === 0 ? (
-                    <p className="grid flex-1 place-content-center rounded-[20px] border border-zinc-200 bg-white p-6 text-center text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-                        No active tables at this branch.
-                    </p>
+                    <>
+                        {banner}
+                        <p className="grid flex-1 place-content-center rounded-[20px] border border-zinc-200 bg-white p-6 text-center text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+                            No active tables at this branch.
+                        </p>
+                    </>
                 ) : (
                     <>
-                        <div className="sticky top-0 z-10 -mx-3 -my-2 flex items-center justify-between gap-2 bg-[#f6f7f8] px-3 py-2 md:static md:gap-3 dark:bg-zinc-950">
+                        <div
+                            ref={notice ? noticeBar : undefined}
+                            className={cn(
+                                'sticky top-0 z-10 -mx-3 -my-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 bg-[#f6f7f8] px-3 py-2 md:gap-3 dark:bg-zinc-950',
+                                !notice && 'md:static',
+                            )}
+                        >
                             <div
                                 ref={fadeHiddenZones}
                                 role="group"
@@ -701,6 +719,7 @@ export default function ServiceFloor({
                                     </Button>
                                 ))}
                             </div>
+                            {banner}
                         </div>
                         {view === 'List' ? (
                             <ul className="grid gap-2">

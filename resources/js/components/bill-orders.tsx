@@ -835,7 +835,7 @@ export default function BillOrders({
             <header className="flex items-center gap-2 px-3 py-1 md:px-5">
                 <Button
                     variant="ghost"
-                    disabled={busy || !!conflict}
+                    disabled={busy || (backToMenu && !!conflict)}
                     className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
                     aria-label={backToMenu ? 'Back to menu' : 'Tables'}
                     onClick={backToMenu ? showMenu : close}

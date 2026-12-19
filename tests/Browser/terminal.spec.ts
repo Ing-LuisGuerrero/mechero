@@ -1207,4 +1207,76 @@ test('a narrow menu identifies the table and returns to its place in either layo
         await expect(target).toBeFocused();
         expect(await page.evaluate(() => window.scrollY)).toBe(position);
     }
+    await target.click();
+    await reviewOrder(page);
+    await page.getByLabel('Table details').click();
+    await page.getByRole('button', { name: 'Update guest count' }).click();
+    await page.getByLabel('Guest count', { exact: true }).fill('6');
+    sql(`UPDATE bills SET visit_ended_at = CURRENT_TIMESTAMP WHERE dining_table_id IN (
+        SELECT id FROM dining_tables WHERE name = 'Outdoor terrace 40')`);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const notice = page.getByText(
+        'This table changed. Check the updated floor.',
+    );
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    const available = page.getByRole('button', {
+        name: `Open bill · ${table}`,
+    });
+    await expect(available).toBeInViewport({ ratio: 1 });
+    await expect(available).toBeFocused();
+    await page.getByRole('button', { name: 'Dismiss notice' }).click();
+    await expect(notice).toBeHidden();
+    await expect(available).toBeInViewport();
+});
+
+test('leaving a failed conflict resolution does not replay the uncertain change', async ({
+    page,
+    context,
+}) => {
+    sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
+        SELECT branch_id, 'Garden', CURRENT_TIMESTAMP, 1 FROM dining_tables WHERE name='Window'
+        AND branch_id IN (SELECT branches.id FROM branches JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
+    await signIn(page, '/service-login', 'terminal@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const click = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true }).click();
+    await click(page, 'Open bill · Garden');
+    await page.getByLabel('Guest count').fill('4');
+    await click(page, 'Open bill');
+    await click(page, 'Open menu · Garden');
+    await click(page, 'Quick add Burger');
+    await reviewOrder(page);
+    await expect(page.getByRole('complementary')).toContainText('1 × Burger');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await click(peer, 'Open menu · Garden');
+    await reviewOrder(peer);
+    await click(peer, 'Increase Burger');
+    await expect(peer.getByRole('complementary')).toContainText('2 × Burger');
+    await click(page, 'Remove Burger');
+    await expect(
+        page.getByRole('button', { name: 'Keep saved' }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Back to menu' }),
+    ).toBeDisabled();
+    let writes = 0;
+    await page.route('**/orders', async (route) => {
+        if (route.request().postDataJSON().action === 'view')
+            return route.continue();
+        writes++;
+        if (writes === 1) await route.fetch();
+        await route.abort();
+    });
+    await click(page, 'Use proposed change');
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Tables', exact: true }),
+    ).toBeEnabled();
+    const attempts = writes;
+    await click(page, 'Tables');
+    await click(page, 'Open menu · Garden');
+    await reviewOrder(page);
+    await expect(page.getByRole('complementary')).toContainText('Unsent · 0');
+    expect(writes).toBe(attempts);
 });
