@@ -798,7 +798,7 @@ export default function BillOrders({
         ? () => void apply(failed.operation, failed.id)
         : undefined;
     const load = useEffectEvent(() => void apply({ action: 'view' }));
-    const catalog = orders?.canOrder && !review && !failed;
+    const catalog = orders?.canOrder && !review && !failed && !conflict;
     const backToMenu = !catalog && orders?.canOrder && !failed;
     function showMenu() {
         setReview(false);
@@ -835,7 +835,7 @@ export default function BillOrders({
             <header className="flex items-center gap-2 px-3 py-1 md:px-5">
                 <Button
                     variant="ghost"
-                    disabled={busy}
+                    disabled={busy || !!conflict}
                     className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
                     aria-label={backToMenu ? 'Back to menu' : 'Tables'}
                     onClick={backToMenu ? showMenu : close}
@@ -844,8 +844,8 @@ export default function BillOrders({
                     {backToMenu ? 'Menu' : 'Tables'}
                 </Button>
                 <div className="ml-auto flex min-w-0 items-baseline gap-x-2">
-                    <h2 className="truncate text-lg font-bold tracking-tight">
-                        {backToMenu ? 'Order · ' : ''}Table {table}
+                    <h2 className="max-h-[3lh] overflow-y-auto text-right text-lg leading-tight font-bold tracking-tight wrap-anywhere">
+                        Table {table}
                     </h2>
                     {catalog && (
                         <span className="shrink-0 text-sm text-muted-foreground">
@@ -883,7 +883,7 @@ export default function BillOrders({
                             note: null,
                         })
                     }
-                    disabled={busy || !!conflict || !!failed}
+                    disabled={busy}
                 />
             )}
             {catalog && (
@@ -936,6 +936,7 @@ export default function BillOrders({
                                         </span>
                                     </summary>
                                     <div className="space-y-1 pb-2">
+                                        <strong>Table {table}</strong>
                                         {children}
                                         {editGuests && (
                                             <Button

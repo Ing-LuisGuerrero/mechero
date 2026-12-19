@@ -824,6 +824,10 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(
         terminal.getByText('Proposed: 12 · No onion or salt'),
     ).toBeVisible();
+    await expect(
+        terminal.getByRole('button', { name: 'Back to menu' }),
+    ).toBeDisabled();
+    await expect(terminal.getByRole('region', { name: 'Menu' })).toBeHidden();
     await click(terminal, 'Use proposed change');
     await expect(terminal.getByText('12 × Burger')).toBeVisible();
     await click(terminal, 'Back to menu');
@@ -1162,4 +1166,45 @@ test('personal Service and a stale terminal see the same party without exposing 
         personal.getByRole('button', { name: 'Open bill · Window' }),
     ).toHaveAttribute('aria-expanded', 'false');
     await context.close();
+});
+
+test('a narrow menu identifies the table and returns to its place in either layout', async ({
+    page,
+}) => {
+    sql(`WITH RECURSIVE nums(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM nums WHERE i<40)
+        INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
+        SELECT branch_id, 'Outdoor terrace ' || i, CURRENT_TIMESTAMP, 1 FROM dining_tables, nums
+        WHERE name='Window' AND branch_id IN (SELECT branches.id FROM branches JOIN teams
+            ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await signIn(page, '/service-login', 'terminal@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const table = 'Outdoor terrace 40';
+    await page.getByRole('button', { name: `Open bill · ${table}` }).click();
+    await page.getByLabel('Guest count').fill('4');
+    await page.getByRole('button', { name: 'Open bill', exact: true }).click();
+    const target = page.getByRole('button', { name: `Open menu · ${table}` });
+    const title = page.getByRole('heading', { name: `Table ${table}` });
+    for (const layout of ['Floor', 'List']) {
+        await page.getByRole('button', { name: layout, exact: true }).click();
+        await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const position = await page.evaluate(() => window.scrollY);
+        expect(position).toBeGreaterThan(568);
+        await target.click();
+        await page.getByLabel('Search menu').waitFor();
+        await expect(title).toBeInViewport({ ratio: 1 });
+        expect(
+            await title.evaluate(
+                (el) =>
+                    el.scrollWidth === el.clientWidth &&
+                    el.scrollHeight === el.clientHeight,
+            ),
+        ).toBe(true);
+        await reviewOrder(page);
+        await page.getByLabel('Table details').click();
+        await expect(page.locator('details')).toContainText(`Table ${table}`);
+        await returnToTables(page);
+        await expect(target).toBeFocused();
+        expect(await page.evaluate(() => window.scrollY)).toBe(position);
+    }
 });

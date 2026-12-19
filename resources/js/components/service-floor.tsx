@@ -1,5 +1,11 @@
 import { LayoutGrid, List, Minus, Plus } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -208,6 +214,20 @@ export default function ServiceFloor({
         id: number;
         bill?: number;
     }>();
+    const origin = useRef<{ button: HTMLButtonElement; top: number } | null>(
+        null,
+    );
+    useLayoutEffect(() => {
+        if (selection || !origin.current) return;
+        const { button, top } = origin.current;
+        origin.current = null;
+        if (!button.isConnected) return;
+        window.scrollBy({
+            top: button.getBoundingClientRect().top - top,
+            behavior: 'instant',
+        });
+        button.focus({ preventScroll: true });
+    }, [selection]);
     const [correction, setCorrection] = useState<Correction>();
     const [guests, setGuests] = useState('');
     const [pending, setPending] = useState(false);
@@ -331,6 +351,13 @@ export default function ServiceFloor({
                     if (event.detail && press.current?.blocked) return;
                     if (table.visit && !table.bill && !table.orderBill)
                         return manage();
+                    if (table.visit) {
+                        const button = event.currentTarget;
+                        origin.current = {
+                            button,
+                            top: button.getBoundingClientRect().top,
+                        };
+                    }
                     setGuests('');
                     setCorrection(undefined);
                     setError('');
