@@ -37,7 +37,7 @@ class EmployeeInvitationController extends Controller
             'offers' => $offers, 'issueRoles' => $issue, 'manageRoles' => $manage,
             'choices' => $choices->map(fn (RoleSnapshot $role) => [
                 'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
-                'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches),
+                'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches, $current_team),
             ]),
         ]);
     }

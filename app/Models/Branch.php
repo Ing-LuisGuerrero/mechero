@@ -55,14 +55,23 @@ class Branch extends Model
     /** @return array<string, string> Inactive stations retain their submitted work. */
     public function ticketStations(): array
     {
-        $stations = [$this->id.':general' => 'General preparation'];
+        $stations = ['general' => 'General preparation'];
         foreach ($this->workAreas as $area) {
             if ($area->effective) {
-                $stations[$this->id.':'.$area->id] = $area->effective['name'];
+                $stations[$area->id] = $area->effective['name'];
             }
         }
 
-        return $stations;
+        $counts = array_count_values(array_map('mb_strtolower', $stations));
+        $labels = [];
+        foreach ($stations as $id => $name) {
+            if ($counts[mb_strtolower($name)] > 1 || preg_match('/ (?:#\d+|\(virtual\))$/i', $name)) {
+                $name .= $id === 'general' ? ' (virtual)' : " #$id";
+            }
+            $labels[$this->id.':'.$id] = $name;
+        }
+
+        return $labels;
     }
 
     /** @return HasMany<ProductAreaAssignment, $this> */

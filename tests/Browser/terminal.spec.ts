@@ -1899,3 +1899,113 @@ test('station readers follow real submissions and discard late tickets after a s
     );
     await Promise.all([admin, bar, general, waiter].map((tab) => tab.close()));
 });
+
+test('the station grid preserves FIFO rows, all dish lines and reading position across arrivals', async ({
+    page,
+}) => {
+    // Control queue sizes independently of the real submissions exercised above.
+    let sizes = [2, 12, 5, 3];
+    const dishes = [
+        'Grilled chicken',
+        'Roasted potatoes',
+        'Tomato soup',
+        'Fish tacos',
+        'Caesar salad',
+        'Mushroom risotto',
+        'Beef sliders',
+        'French fries',
+        'Steak sandwich',
+        'Avocado toast',
+        'Shrimp pasta',
+        'Garlic bread',
+    ];
+    await page.route('**/tickets?*', (route) =>
+        route.fulfill({
+            json: sizes.map((count, i) => ({
+                id: `${i}:kitchen`,
+                table: String(i + 8),
+                order: i + 101,
+                round: 1,
+                station: 'Kitchen',
+                elapsedMs: 125000,
+                lines: Array.from({ length: count }, (_, j) => ({
+                    quantity: 1,
+                    name: dishes[(j + i) % dishes.length],
+                    status: 'Pending',
+                    note: j === 3 ? 'No onions, salsa on the side.' : null,
+                })),
+            })),
+        }),
+    );
+    await page.setViewportSize({ width: 1080, height: 1440 });
+    await signIn(page, '/service-login', 'queue@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Oliva' }).click();
+    const bars = page.getByRole('button', { name: /^Bar #\d+$/ });
+    await expect(bars).toHaveCount(2);
+    expect(new Set(await bars.allTextContents()).size).toBe(2);
+    await expect(page.getByText('General preparation (virtual)')).toBeVisible();
+    await expect(page.getByText(/^General preparation #\d+$/)).toBeVisible();
+    await page.getByRole('button', { name: 'Kitchen' }).click();
+    await page.getByRole('button', { name: 'View tickets' }).click();
+    const cards = page.getByRole('article');
+    const layout = () =>
+        cards.evaluateAll((nodes) =>
+            nodes.map((node) => {
+                const { left, top, bottom } = node.getBoundingClientRect();
+                return {
+                    left,
+                    top,
+                    bottom,
+                    count: node.querySelectorAll('li').length,
+                };
+            }),
+        );
+    await expect(cards).toHaveCount(4);
+    const [a, b, c, d] = await layout();
+    expect([a.top, b.top, c.top]).toEqual([a.top, a.top, a.top]);
+    expect(d.left).toBe(a.left);
+    expect(d.top).toBeGreaterThan(b.bottom);
+    await page.setViewportSize({ width: 800, height: 1440 });
+    const two = await layout();
+    expect(two[0].left).toBe(two[2].left);
+    expect(two[1].left).toBe(two[3].left);
+    expect(two[2].top).toBeGreaterThan(two[1].bottom);
+    expect(two[2].top).toBe(two[3].top);
+    expect(two.map((card) => card.count)).toEqual(sizes);
+
+    sizes = [25];
+    await page.setViewportSize({ width: 1080, height: 860 });
+    await expect(cards.locator('li')).toHaveCount(25);
+    await expect(cards.last().locator('h3')).toContainText(/\d+\/\d+/);
+    const parts = await layout();
+    expect(parts.length).toBeGreaterThan(3);
+    sizes = [25, ...Array(17).fill(3)];
+    await expect(cards).toHaveCount(parts.length + 17);
+    expect((await layout()).slice(0, parts.length)).toEqual(parts);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const first = cards.filter({ hasText: '#101' });
+    await expect(first.locator('li')).toHaveCount(25);
+    await expect(
+        page.getByRole('button', { name: '17 new below' }),
+    ).toBeVisible();
+    await cards
+        .filter({ hasText: '#110' })
+        .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await expect(
+        page.getByRole('button', { name: '8 new above' }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: '7 new below' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: '7 new below' }).click();
+    await expect(cards.filter({ hasText: '#112' })).toBeInViewport({
+        ratio: 1,
+    });
+    sizes = [1, 1, 1];
+    await expect(cards.locator('li')).toHaveCount(3);
+    sizes = [4, 4, 4];
+    await expect(cards.locator('li')).toHaveCount(12);
+    await expect(
+        cards.locator('strong').filter({ hasText: 'Note:' }),
+    ).toHaveCount(3);
+});

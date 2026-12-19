@@ -34,7 +34,7 @@ class ReactivationResponseController extends Controller
                 $roles = $offer->selectableRoles($restaurant, $this->permissions);
                 $props += ['restaurant' => $restaurant->name, 'owner' => User::query()->findOrFail($offer->owner_id)->name,
                     'expires' => $offer->expires_at, 'revision' => $this->revision($offer),
-                    'roles' => array_map(fn (RoleSnapshot $role) => ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches)], $roles ?? [])];
+                    'roles' => array_map(fn (RoleSnapshot $role) => ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches, $restaurant)], $roles ?? [])];
             }
 
             return Inertia::render('settings/reactivation', $props);

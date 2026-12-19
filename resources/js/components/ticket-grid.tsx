@@ -53,7 +53,6 @@ export default function TicketGrid({
     received: number;
 }) {
     const viewport = useRef<HTMLDivElement>(null);
-    const [showEdges, setShowEdges] = useState(false);
     const [parts, setParts] = useState<Record<string, number[]>>({});
     const [edges, setEdges] = useState<{
         above: HTMLElement[];
@@ -84,12 +83,8 @@ export default function TicketGrid({
             setEdges({ above, below });
         }
         function measure() {
-            // Keep both touch targets outside the cards without moving the queue on scroll.
-            setShowEdges(
-                groups.size > 1 &&
-                    box.scrollHeight > box.parentElement!.clientHeight,
-            );
             const next: Record<string, number[]> = {};
+            // The edge controls share the scrollbar side and never change the row height.
             for (const [id, cards] of groups)
                 next[id] = breaks(cards, box.clientHeight - 36);
             if (JSON.stringify(next) !== JSON.stringify(parts)) setParts(next);
@@ -111,10 +106,7 @@ export default function TicketGrid({
         <div className="relative min-h-0 flex-1">
             <div
                 ref={viewport}
-                className={cn(
-                    'absolute inset-x-0 grid [scrollbar-gutter:stable] auto-rows-max grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] content-start items-start gap-4 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6',
-                    showEdges ? 'inset-y-12' : 'inset-y-0',
-                )}
+                className="absolute inset-y-0 right-12 left-0 grid [scrollbar-gutter:stable] auto-rows-max grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] content-start items-start gap-4 overflow-y-auto overscroll-contain py-4 pr-1 pl-3 sm:pl-6"
             >
                 {tickets.flatMap((ticket) => {
                     const fresh = ticket.lines.every(
@@ -122,7 +114,12 @@ export default function TicketGrid({
                     );
                     const elapsed =
                         ticket.elapsedMs + Math.max(0, now - received);
-                    const ends = parts[ticket.id] ?? [ticket.lines.length];
+                    // Measure every line again when a refresh changes the length.
+                    const previous = parts[ticket.id];
+                    const ends =
+                        previous?.at(-1) === ticket.lines.length
+                            ? previous
+                            : [ticket.lines.length];
                     return ends.map((end, index) => (
                         <article
                             key={`${ticket.id}:${index}`}
@@ -142,6 +139,11 @@ export default function TicketGrid({
                                     <h3 className="text-lg font-bold">
                                         Table {ticket.table} · Round{' '}
                                         {ticket.round}
+                                        {ends.length > 1 && (
+                                            <span className="ml-2 inline-block rounded-md bg-foreground px-2 align-middle text-sm leading-6 font-semibold whitespace-nowrap text-background tabular-nums">
+                                                {index + 1}/{ends.length}
+                                            </span>
+                                        )}
                                     </h3>
                                     {fresh && (
                                         <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-900">
@@ -154,8 +156,6 @@ export default function TicketGrid({
                                         #{ticket.order} · {ticket.station}
                                     </span>
                                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                                        {ends.length > 1 &&
-                                            `${index + 1}/${ends.length}`}
                                         <Clock3 className="size-4" />
                                         {wait(elapsed)}
                                     </span>
@@ -202,8 +202,8 @@ export default function TicketGrid({
                         <Button
                             key={direction}
                             className={cn(
-                                'absolute left-1/2 h-11 -translate-x-1/2 rounded-full shadow-md',
-                                up ? 'top-1' : 'bottom-1',
+                                'absolute right-1 h-auto w-11 flex-col gap-0 rounded-xl py-2 text-xs shadow-md has-[>svg]:px-0',
+                                up ? 'top-4' : 'bottom-4 flex-col-reverse',
                             )}
                             aria-label={`${cards.length} new ${direction}`}
                             onClick={() =>
@@ -213,7 +213,12 @@ export default function TicketGrid({
                             }
                         >
                             {up ? <ArrowUp /> : <ArrowDown />}
-                            {cards.length} new
+                            <span className="leading-4">
+                                <strong className="block text-base tabular-nums">
+                                    {cards.length}
+                                </strong>
+                                new
+                            </span>
                         </Button>
                     )
                 );

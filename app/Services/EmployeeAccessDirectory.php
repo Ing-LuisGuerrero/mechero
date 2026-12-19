@@ -57,7 +57,7 @@ class EmployeeAccessDirectory
                         'name' => $employment->user_id === null ? 'Deleted account' : $employment->user->name,
                         'status' => $employment->status->value,
                         'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
-                        'roles' => array_map(fn (RoleSnapshot $role) => $this->roleView($role, $branches), $assignedRoles),
+                        'roles' => array_map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant), $assignedRoles),
                         ...($actor->id === $restaurant->owner_id && $employment->status === EmploymentStatus::Active
                             ? ['serviceSources' => $this->permissions->serviceSources($restaurant, $employment, $assignedRoles, $locations)] : []),
                     ];
@@ -71,7 +71,7 @@ class EmployeeAccessDirectory
     public function catalog(Team $restaurant, User $actor): array
     {
         return DB::transaction(function () use ($restaurant, $actor) {
-            $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
+            $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
             $branches = $restaurant->branchLabels();
 
             return [
@@ -82,7 +82,7 @@ class EmployeeAccessDirectory
                     ], $template->permissions()),
                 ], [RoleTemplate::ServiceAccess, RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator]),
                 'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
-                    ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches))->all()),
+                    ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant))->all()),
             ];
         });
     }
@@ -108,9 +108,9 @@ class EmployeeAccessDirectory
      * @param  array<int, string>  $branches
      * @return RoleView
      */
-    private function roleView(RoleSnapshot $role, array $branches): array
+    private function roleView(RoleSnapshot $role, array $branches, Team $restaurant): array
     {
-        return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => self::grantView($role->grants, $branches)];
+        return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => self::grantView($role->grants, $branches, $restaurant)];
     }
 
     /**
@@ -118,10 +118,13 @@ class EmployeeAccessDirectory
      * @param  array<int, string>  $branches
      * @return array<string, GrantView>
      */
-    public static function grantView(array $definition, array $branches): array
+    public static function grantView(array $definition, array $branches, Team $restaurant): array
     {
         $grants = [];
         foreach ($definition as $permission => $grant) {
+            if (isset($grant['stations'])) {
+                $grant['stations'] = $restaurant->ticketStationLabels($grant['stations']);
+            }
             $grants[$permission] = [
                 'scope' => $grant['scope'],
                 'branches' => array_map(fn (int $id) => ['id' => $id, 'name' => $branches[$id]], $grant['branch_ids']),

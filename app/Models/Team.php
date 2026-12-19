@@ -194,6 +194,18 @@ class Team extends Model
         return Branch::labels($this->branches()->orderBy('id')->get(['id', 'name', 'slug', 'uses_restaurant_name']));
     }
 
+    /**
+     * @param  array<string,string>  $stations
+     * @return array<string,string>
+     */
+    public function ticketStationLabels(array $stations): array
+    {
+        $labels = once(fn () => $this->branches()->with('workAreas')->get()
+            ->mapWithKeys(fn (Branch $branch) => $branch->ticketStations())->all());
+
+        return array_replace($stations, array_intersect_key($labels, $stations));
+    }
+
     /** @return list<array{name: string, slug: string}> */
     public function publicMenuBranches(): array
     {

@@ -33,6 +33,35 @@ it('binds ticket grants to reviewed stations and never expands them to a whole b
     $this->postJson($this->url, compact('ticket'))->assertUnprocessable();
 });
 
+it('distinguishes same-name stations and shows current names without changing grant identities', function () {
+    $branch = $this->branch;
+    $areas = [];
+    foreach (['Bar', 'Bar', 'General preparation'] as $name) {
+        $area = $branch->workAreas()->make();
+        $area->forceFill(['effective' => ['name' => $name, 'active' => true], 'applied_at' => now()])->save();
+        $areas[] = $area;
+    }
+    [$first, $second, $physical] = $areas;
+    $labels = [
+        "$branch->id:general" => 'General preparation (virtual)',
+        "$branch->id:$first->id" => "Bar #$first->id",
+        "$branch->id:$second->id" => "Bar #$second->id",
+        "$branch->id:$physical->id" => "General preparation #$physical->id",
+    ];
+    expect($branch->ticketStations())->toBe($labels);
+    $key = "$branch->id:$second->id";
+    $grant = ['scope' => 'named_branches', 'branches' => [$branch->id], 'stations' => [$key => $labels[$key]]];
+    $ticket = $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => ['tickets:view' => $grant]])
+        ->assertOk()->assertJsonPath('grants.tickets:view.stations', $grant['stations'])->json('ticket');
+    $this->postJson($this->url, compact('ticket'))->assertOk();
+    $second->forceFill(['effective' => ['name' => 'Patio', 'active' => true]])->save();
+    $this->get($this->url)->assertInertia(fn ($page) => $page->where('roles.0.grants.tickets:view.stations', [$key => 'Patio']));
+    $grant['stations'] = [$key => 'Patio'];
+    $this->postJson($this->url.'/review', ['name' => 'New reader', 'template' => 'custom_service', 'grants' => ['tickets:view' => $grant]])
+        ->assertJsonPath('matches.0.grants.tickets:view.stations', [$key => 'Patio']);
+    expect(RoleSnapshot::sole()->grants['tickets:view']['stations'])->toBe([$key => $labels[$key]]);
+});
+
 it('seals independent Service scopes and rechecks every named branch before creating a custom role', function () {
     $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
     $choices = ['template' => 'custom_service', 'name' => 'Floor reader', 'grants' => [

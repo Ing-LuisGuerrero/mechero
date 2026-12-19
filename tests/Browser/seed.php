@@ -267,3 +267,19 @@ $venue->createPendingBranch('patio', 'Patio');
 $venue->members()->attach(User::factory()->create(['name' => str_repeat('Alexandra ', 25).'Reyes']));
 $longRole = new RoleDefinition($venue->id, str_repeat('Floor ', 15).'Supervisor', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id]]]);
 $roles->create($venue, $matrixOwner, $longRole, $longRole->revision(), (string) Str::uuid());
+
+$reader = User::factory()->create(['name' => 'Carlos Díaz', 'email' => 'queue@example.test']);
+$venue = app(CreateTeam::class)->handle($reader, 'Casa Oliva', 'casa-oliva', 'centro');
+$branch = $venue->branches()->sole();
+$venue->renameBranch($branch, 'Centro');
+foreach (['Kitchen', 'Bar', 'Bar', 'General preparation'] as $name) {
+    $area = $branch->workAreas()->make();
+    $area->saveDraft($branch, $name, true);
+    $area->applyInitial($branch);
+}
+$branch->forceFill(['is_active' => true, 'takeaway' => true])->save();
+$definition = new RoleDefinition($venue->id, 'Station reader', RoleTemplate::CustomService, [
+    'tickets:view' => ['scope' => 'named_branches', 'branches' => [$branch->id], 'stations' => $branch->fresh()->ticketStations()],
+]);
+$role = $roles->create($venue, $reader, $definition, $definition->revision(), (string) Str::uuid());
+$roles->assign($venue, $reader, $reader, $role);

@@ -254,6 +254,10 @@ it('returns only explicitly granted submitted destinations even for the owner an
     $this->getJson($url)->assertOk()->assertJsonCount(1)->assertJsonPath('0.lines', [
         ['name' => 'Burger', 'quantity' => 2, 'note' => 'No onions', 'status' => 'Pending'],
     ])->assertJsonMissingPath('0.bill')->assertJsonMissingPath('0.total');
+    $kitchen = $north->workAreas()->sole();
+    $kitchen->forceFill(['effective' => ['name' => 'Grill', 'active' => true]])->save();
+    ($this->send)(($this->add)($this->burger)->json('review'));
+    $this->getJson($url)->assertJsonPath('0.station', "Kitchen #$kitchen->id")->assertJsonPath('1.station', 'Grill');
     $this->postJson($url, ['status' => 'Ready'])->assertStatus(405);
     $this->getJson($url)->assertJsonPath('0.lines.0.status', 'Pending');
     $roles->remove($this->team, $this->team->owner, $this->team->owner, $role);

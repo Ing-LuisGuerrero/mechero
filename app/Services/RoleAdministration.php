@@ -87,7 +87,16 @@ class RoleAdministration
         $this->validateDefinition($restaurant, $definition);
 
         return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
-            ->filter(fn (RoleSnapshot $role) => $role->name === $definition->name || $role->grants === $definition->grants)->values();
+            ->filter(function (RoleSnapshot $role) use ($definition, $restaurant) {
+                // Renaming a station does not change which permissions a role grants.
+                $grants = $role->grants;
+                $tickets = AccessPermission::ViewTickets->value;
+                if (isset($grants[$tickets]['stations'], $definition->grants[$tickets])) {
+                    $grants[$tickets]['stations'] = $restaurant->ticketStationLabels($grants[$tickets]['stations']);
+                }
+
+                return $role->name === $definition->name || $grants === $definition->grants;
+            })->values();
     }
 
     public function create(Team $restaurant, User $owner, RoleDefinition $definition, string $reviewedRevision, string $attempt): RoleSnapshot

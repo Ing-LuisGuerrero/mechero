@@ -76,8 +76,9 @@ final readonly class ServiceWorkspace
      */
     public function tickets(Team $restaurant, User $actor, Branch $branch, array $stations): array
     {
+        $authorized = $this->permissions->ticketStations($restaurant, $actor, $branch);
         if (! $stations || ! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
-            || array_diff($stations, array_keys($this->permissions->ticketStations($restaurant, $actor, $branch)))) {
+            || array_diff($stations, array_keys($authorized))) {
             throw new AuthorizationException;
         }
 
@@ -101,10 +102,15 @@ final readonly class ServiceWorkspace
         $now = $this->clock->now();
         $tickets = [];
         foreach ($lines as $line) {
-            $key = $line->order_number.':'.($line->area_id ?? 'general');
+            $area = $line->area_id ?? 'general';
+            $key = $line->order_number.':'.$area;
+            $station = $authorized[$branch->id.':'.$area];
+            if ($line->area_id !== null && $line->destination !== $station) {
+                $station = $line->destination.' #'.$area;
+            }
             $tickets[$key] ??= [
                 'id' => $key, 'table' => $line->table_name, 'order' => $line->order_number,
-                'round' => $line->number, 'station' => $line->destination,
+                'round' => $line->number, 'station' => $station,
                 'elapsedMs' => (int) CarbonImmutable::parse($line->sent_at, 'UTC')->diffInMilliseconds($now),
                 'lines' => [],
             ];

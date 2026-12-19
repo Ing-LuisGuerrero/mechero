@@ -52,7 +52,7 @@ class RoleAssignmentController extends Controller
 
                 return [
                     'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
-                    'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches),
+                    'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches, $current_team),
                     'assigned' => $assigned->has($role->id), 'removable' => $removable,
                     'floorWithoutEntry' => array_map(fn (int $id) => $branches[$id], $missing),
                     'retainsAccess' => $removable && $this->roles->removalRetainsAccess($current_team, $actor, $employee, $role),

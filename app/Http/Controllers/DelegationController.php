@@ -36,7 +36,7 @@ class DelegationController extends Controller
             }
             $choices[] = [
                 'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
-                'grants' => EmployeeAccessDirectory::grantView($role->grants, $list['branches']),
+                'grants' => EmployeeAccessDirectory::grantView($role->grants, $list['branches'], $current_team),
                 'protected' => $protected,
                 'removalOnly' => ! $protected && $role->namesClosedBranch($closed),
             ];

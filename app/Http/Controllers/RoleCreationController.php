@@ -66,9 +66,9 @@ class RoleCreationController extends Controller
         return response()->json([
             'ticket' => $ticket, 'name' => $definition->name, 'template' => $definition->template,
             'area' => $review['area_entry'],
-            'grants' => EmployeeAccessDirectory::grantView($definition->grants, $review['branches']),
+            'grants' => EmployeeAccessDirectory::grantView($definition->grants, $review['branches'], $current_team),
             'matches' => array_map(fn (array $match) => [
-                ...$match, 'grants' => EmployeeAccessDirectory::grantView($match['grants'], $review['branches']),
+                ...$match, 'grants' => EmployeeAccessDirectory::grantView($match['grants'], $review['branches'], $current_team),
             ], $review['matches']),
         ]);
     }
@@ -98,7 +98,7 @@ class RoleCreationController extends Controller
 
         return response()->json([
             'id' => $role->id, 'name' => $role->name, 'template' => $role->template,
-            'grants' => EmployeeAccessDirectory::grantView($role->grants, $current_team->branchLabels()),
+            'grants' => EmployeeAccessDirectory::grantView($role->grants, $current_team->branchLabels(), $current_team),
         ]);
     }
 }
