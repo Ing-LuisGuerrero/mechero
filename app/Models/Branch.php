@@ -52,6 +52,19 @@ class Branch extends Model
         return $this->hasMany(WorkArea::class)->orderBy('id');
     }
 
+    /** @return array<string, string> Inactive stations retain their submitted work. */
+    public function ticketStations(): array
+    {
+        $stations = [$this->id.':general' => 'General preparation'];
+        foreach ($this->workAreas as $area) {
+            if ($area->effective) {
+                $stations[$this->id.':'.$area->id] = $area->effective['name'];
+            }
+        }
+
+        return $stations;
+    }
+
     /** @return HasMany<ProductAreaAssignment, $this> */
     public function areaAssignments(): HasMany
     {

@@ -25,7 +25,7 @@ class RoleAdministration
     /**
      * Read-only preparation, not a confirmation credential or a reservation.
      *
-     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>}>  $scope
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>}>  $scope
      * @param  list<int>  $branchIds
      * @return array{
      *     restaurant: array{id: int, name: string}, definition: RoleDefinition, revision: string,
@@ -283,6 +283,15 @@ class RoleAdministration
                     if ($retained === null) {
                         continue;
                     }
+                    if ($permission === AccessPermission::ViewTickets->value) {
+                        foreach (array_intersect_key($removed['stations'] ?? [], $retained['stations'] ?? []) as $key => $name) {
+                            if (! in_array((int) $key, $closed ??= $restaurant->closedBranchIds(), true)) {
+                                return true;
+                            }
+                        }
+
+                        continue;
+                    }
                     $removedAll = $removed['scope'] === PermissionScope::AllBranches->value;
                     $retainedAll = $retained['scope'] === PermissionScope::AllBranches->value;
                     if (! AccessPermission::from($permission)->isBranchScoped() || ($removedAll && $retainedAll)) {
@@ -409,6 +418,20 @@ class RoleAdministration
             throw new DomainException('The reviewed role belongs to a different restaurant.');
         }
         $this->validateBranches($restaurant, $definition->grants);
+        $grant = $definition->grants[AccessPermission::ViewTickets->value] ?? null;
+        if ($grant) {
+            $remaining = $grant['stations'] ?? [];
+            foreach ($restaurant->branches()->whereKey($grant['branch_ids'])->with('workAreas')->get() as $branch) {
+                $matches = array_intersect_assoc($remaining, $branch->ticketStations());
+                if (! $matches) {
+                    throw new DomainException('Select a current station in each named branch.');
+                }
+                $remaining = array_diff_key($remaining, $matches);
+            }
+            if ($remaining) {
+                throw new DomainException('The selected stations changed. Reload the roles and review again.');
+            }
+        }
     }
 
     /** @param array<string, array{scope: string, branch_ids: list<int>}> $grants */

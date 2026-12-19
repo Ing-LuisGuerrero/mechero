@@ -15,7 +15,9 @@ export default function Roles({
     roles: Role[];
     closedBranchIds: number[];
     templates: Template[];
-    creationBranches: { id: number; name: string }[] | null;
+    creationBranches:
+        | { id: number; name: string; stations: Record<string, string> }[]
+        | null;
 }) {
     const { currentTeam, dashboard } = usePage().props;
     const closed = new Set(closedBranchIds);

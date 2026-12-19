@@ -1,9 +1,12 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\RoleDefinition;
+use App\Enums\RoleTemplate;
 use App\Models\User;
 use App\Services\EstablishmentChanges;
 use App\Services\PersonalServiceSessions;
+use App\Services\RoleAdministration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -211,6 +214,77 @@ it('checks each dish separately and invalidates a round after any addition, edit
     ($this->order)('edit', $edit)->assertJsonPath('issue', 'gone')->assertJsonCount(1, 'draft');
     ($this->send)($before)->assertJsonPath('issue', 'changed')->assertJsonPath('total', '0');
     $this->assertDatabaseEmpty('order_rounds')->assertDatabaseEmpty('preparation_requests');
+});
+
+it('returns only explicitly granted submitted destinations even for the owner and matching station names', function () {
+    $north = $this->branch;
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    foreach ([$north, $south] as $branch) {
+        $area = $branch->workAreas()->make();
+        $area->forceFill(['effective' => ['name' => 'Kitchen', 'active' => true], 'applied_at' => now()])->save();
+        $branch->areaAssignments()->make()->forceFill(['restaurant_id' => $this->team->id, 'product_id' => $this->burger->id, 'area_id' => $area->id, 'applied_at' => now()])->save();
+    }
+    $stations = array_flip($north->ticketStations());
+    $key = $stations['Kitchen'];
+    $url = $this->url.'/tickets?stations[]='.$key;
+    $this->getJson($url)->assertForbidden();
+    $roles = app(RoleAdministration::class);
+    $definition = new RoleDefinition($this->team->id, 'Kitchen', RoleTemplate::CustomService, [
+        'tickets:view' => ['scope' => 'named_branches', 'branches' => [$north->id], 'stations' => [$key => 'Kitchen']],
+    ]);
+    $role = $roles->create($this->team, $this->team->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($this->team, $this->team->owner, $this->team->owner, $role);
+    $this->getJson($url.'&stations[]='.$north->id.':general')->assertForbidden();
+    $this->getJson($this->url.'/tickets?stations[]='.$south->id.':'.$area->id)->assertForbidden();
+    $this->getJson($url, ['X-Service-Session' => 'old'])->assertConflict();
+    $south->forceFill(['table_service' => true])->save();
+    $other = $south->tables()->create(['name' => '5']);
+    $other->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    $northUrl = $this->url;
+    $northBill = $this->bill;
+    $this->url = "https://localhost/service/{$this->team->slug}/branches/{$south->id}";
+    $this->bill = ($this->seat)($other);
+    ($this->send)(($this->add)($this->burger, 3, 'South only')->json('review'));
+    $this->getJson($this->url.'/tickets?stations[]='.$south->id.':'.$area->id)->assertForbidden();
+    $this->url = $northUrl;
+    $this->bill = $northBill;
+    ($this->add)($this->burger, 2, 'No onions');
+    $this->getJson($url)->assertExactJson([]);
+    ($this->send)(($this->add)(($this->publish)('Secret dish'))->json('review'));
+    $this->getJson($url)->assertOk()->assertJsonCount(1)->assertJsonPath('0.lines', [
+        ['name' => 'Burger', 'quantity' => 2, 'note' => 'No onions', 'status' => 'Pending'],
+    ])->assertJsonMissingPath('0.bill')->assertJsonMissingPath('0.total');
+    $this->postJson($url, ['status' => 'Ready'])->assertStatus(405);
+    $this->getJson($url)->assertJsonPath('0.lines.0.status', 'Pending');
+    $roles->remove($this->team, $this->team->owner, $this->team->owner, $role);
+    $this->getJson($url)->assertForbidden();
+});
+
+it('keeps bill reads, ordering, production and delivery unavailable to a ticket reader', function () {
+    ($this->send)(($this->add)($this->burger)->json('review'));
+    $reader = User::factory()->create();
+    $this->team->memberships()->create(['user_id' => $reader->id]);
+    $entry = ['scope' => 'named_branches', 'branches' => [$this->branch->id]];
+    $definition = new RoleDefinition($this->team->id, 'General reader', RoleTemplate::CustomService, [
+        'service:access' => $entry, 'tickets:view' => $entry + ['stations' => $this->branch->ticketStations()],
+    ]);
+    $roles = app(RoleAdministration::class);
+    $role = $roles->create($this->team, $this->team->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($this->team, $this->team->owner, $reader, $role);
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($reader->email, 'password');
+    $this->withCookie('__Host-mechero_personal_service', $credential);
+    $session = $this->get($this->url)->assertOk()->inertiaProps('session');
+    $this->withHeader('X-Service-Session', $session);
+    $url = $this->url.'/tickets?stations[]='.$this->branch->id.':general';
+    $this->getJson($url)->assertJsonPath('0.lines.0.name', 'Burger');
+    $this->getJson($this->url.'/bills')->assertJsonMissingPath('tables');
+    ($this->order)('view')->assertForbidden();
+    ($this->order)('add', ['quantity' => 1, 'product' => $this->burger->id])->assertForbidden();
+    foreach (['start', 'ready', 'deliver'] as $action) {
+        $this->postJson($url, compact('action'))->assertStatus(405);
+        ($this->order)($action)->assertUnprocessable();
+    }
+    $this->getJson($url)->assertJsonPath('0.lines.0.status', 'Pending');
 });
 
 it('routes legacy and unassigned products to General and applies only published direct handoff', function () {

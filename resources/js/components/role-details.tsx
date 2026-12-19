@@ -23,6 +23,7 @@ export const permissions = {
     'bills:open': 'Open bill',
     'bills:update-guests': 'Update guest count',
     'orders:take': 'Take orders',
+    'tickets:view': 'View tickets',
     'bills:request-payment': 'Record bill request',
     'bills:resume-ordering': 'Resume ordering',
     'employees:view': 'View employees',
@@ -52,6 +53,7 @@ export const roleIcons = {
 };
 
 type Grant = {
+    stations?: Record<string, string>;
     scope: 'restaurant' | 'named_branches' | 'all_branches';
     branches: { id: number; name: string }[];
 };
@@ -76,9 +78,21 @@ function permissionLabel(permission: string) {
 }
 
 export function scopeLabel(
-    { scope, branches }: Grant,
+    { scope, branches, stations }: Grant,
     closed?: ReadonlySet<number>,
 ) {
+    if (stations)
+        return branches
+            .map(
+                ({ id, name }) =>
+                    `${name}${closed?.has(id) ? ' (closed)' : ''}: ${Object.entries(
+                        stations,
+                    )
+                        .filter(([key]) => key.startsWith(`${id}:`))
+                        .map(([, station]) => station)
+                        .join(', ')}`,
+            )
+            .join('; ');
     switch (scope) {
         case 'restaurant':
             return 'Restaurant';
@@ -97,12 +111,14 @@ export function scopeLabel(
 
 export function roleScopes(role: Role, closed: ReadonlySet<number>) {
     const groups = Map.groupBy(Object.entries(role.grants), ([, grant]) =>
-        grant.scope === 'named_branches'
-            ? grant.branches
-                  .map((branch) => branch.id)
-                  .sort((a, b) => a - b)
-                  .join(',')
-            : grant.scope,
+        grant.stations
+            ? 'stations'
+            : grant.scope === 'named_branches'
+              ? grant.branches
+                    .map((branch) => branch.id)
+                    .sort((a, b) => a - b)
+                    .join(',')
+              : grant.scope,
     );
 
     return Array.from(groups, ([key, grants]) => {

@@ -58,13 +58,14 @@ final class TerminalSessions
     /**
      * Automatic order retries must match the screen version without renewing the idle deadline.
      *
+     * @param  list<string>|null  $stations
      * @return array{branch: string, restaurant: string, actor: array<string, mixed>|null, names: list<array{name: string, selection: string}>}
      */
-    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false): array
+    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false, ?array $stations = null): array
     {
-        abort_if(($seating || $order) && ! $activity, 409);
+        abort_if(($seating || $order || $stations !== null) && ! $activity, 409);
 
-        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry) {
+        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry, $stations) {
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
@@ -82,6 +83,9 @@ final class TerminalSessions
                 $absolute = CarbonImmutable::parse($session->absolute_expires_at, 'UTC')->min($device->expiresAt());
                 $deadline = CarbonImmutable::parse($session->idle_expires_at, 'UTC')->min($absolute);
                 if ($valid && $now->lt($deadline)) {
+                    if ($stations !== null) {
+                        return $context + ['names' => [], 'actor' => ['tickets' => $this->workspace->tickets($current, $actor, $branch, $stations)]];
+                    }
                     if ($activity !== null && ! $automaticRetry) {
                         $deadline = $now->addMinutes(2)->min($absolute);
                         $query->update(['idle_expires_at' => $deadline->format('Y-m-d H:i:s.u')]);

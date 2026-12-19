@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Internal read use cases. Callers must also enforce Dashboard session/assurance requirements.
  *
- * @phpstan-type RoleView array{id: int, name: string, template: string, grants: array<string, array{scope: string, branches: list<array{id: int, name: string}>}>}
+ * @phpstan-type GrantView array{scope: string, branches: list<array{id: int, name: string}>, stations?: array<string,string>}
+ * @phpstan-type RoleView array{id: int, name: string, template: string, grants: array<string, GrantView>}
  */
 class EmployeeAccessDirectory
 {
@@ -113,9 +114,9 @@ class EmployeeAccessDirectory
     }
 
     /**
-     * @param  array<string, array{scope: string, branch_ids: list<int>}>  $definition
+     * @param  array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>}>  $definition
      * @param  array<int, string>  $branches
-     * @return array<string, array{scope: string, branches: list<array{id: int, name: string}>}>
+     * @return array<string, GrantView>
      */
     public static function grantView(array $definition, array $branches): array
     {
@@ -124,6 +125,7 @@ class EmployeeAccessDirectory
             $grants[$permission] = [
                 'scope' => $grant['scope'],
                 'branches' => array_map(fn (int $id) => ['id' => $id, 'name' => $branches[$id]], $grant['branch_ids']),
+                ...(isset($grant['stations']) ? ['stations' => $grant['stations']] : []),
             ];
         }
 

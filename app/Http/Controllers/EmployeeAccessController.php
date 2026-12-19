@@ -54,8 +54,9 @@ class EmployeeAccessController extends Controller
         $choices = null;
         if ($current_team->owner_id === $actor->id && $current_team->withdrawn_at === null) {
             $choices = [];
-            foreach (array_diff_key($current_team->branchLabels(), array_flip($closed)) as $id => $name) {
-                $choices[] = compact('id', 'name');
+            $labels = $current_team->branchLabels();
+            foreach ($current_team->branches()->whereNull('closed_at')->with('workAreas')->get() as $branch) {
+                $choices[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'stations' => $branch->ticketStations()];
             }
         }
 

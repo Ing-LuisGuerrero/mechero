@@ -6,6 +6,7 @@ use App\Exceptions\ServiceSignInRequired;
 use App\Http\OrderRequest;
 use App\Http\PersonalServiceCookies;
 use App\Http\SeatingInput;
+use App\Http\TicketSelection;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
@@ -34,6 +35,7 @@ class PersonalServiceController extends Controller
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
                 fn (User $actor, Team $current, Branch $destination) => match (true) {
+                    $request->routeIs('service.tickets') => $workspace->tickets($current, $actor, $destination, TicketSelection::from($request)),
                     $order !== null => $orders->handle($current, $actor, $destination, $order),
                     $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating),
                     default => $workspace->sections($current, $actor, $destination),

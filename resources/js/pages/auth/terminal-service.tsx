@@ -29,6 +29,8 @@ export default function TerminalService() {
                 branch={screen.branch}
                 employee={actor.name}
                 sections={actor.sections}
+                preparation={actor.preparation}
+                terminalScreen={actor.screen}
                 tables={actor.tables}
                 canOpen={actor.canOpen}
                 saveSeating={saveSeating}

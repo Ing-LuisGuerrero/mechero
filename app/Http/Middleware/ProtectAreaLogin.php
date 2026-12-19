@@ -41,7 +41,7 @@ class ProtectAreaLogin extends PreventRequestForgery
         if ($request->routeIs('service-login.*', 'role-creation.*', 'terminals.*', 'owner-note') || ($request->routeIs('terminal.*') && ! $request->routeIs('terminal.show', 'terminal.service'))) {
             $request->headers->set('Accept', 'application/json');
         }
-        if ($request->routeIs('service-login.session', 'service-login.activity', 'service-login.sign-out', 'service.floor')) {
+        if ($request->routeIs('service-login.session', 'service-login.activity', 'service-login.sign-out', 'service.floor', 'service.tickets')) {
             // Activity can race a form redirect or account logout. Read Laravel's
             // CSRF state without saving a stale account session or aging flash.
             $session = app(StartSession::class)->getSession($request);

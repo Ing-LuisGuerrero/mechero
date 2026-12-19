@@ -14,7 +14,11 @@ import { Input } from '@/components/ui/input';
 import { review, store } from '@/routes/role-creation';
 
 const customService: Template = { template: 'custom_service', permissions: [] };
-type Choice = { scope: string; branches: number[] };
+type Choice = {
+    scope: string;
+    branches: number[];
+    stations?: Record<string, string>;
+};
 
 type Review = Omit<Role, 'id'> & {
     ticket: string;
@@ -26,7 +30,7 @@ export default function RoleCreation({
     branches,
     templates,
 }: {
-    branches: { id: number; name: string }[];
+    branches: { id: number; name: string; stations: Record<string, string> }[];
     templates: Template[];
 }) {
     const { currentTeam, dashboard } = usePage().props;
@@ -45,6 +49,7 @@ export default function RoleCreation({
     const [result, setResult] = useState<{ role: Role; created: boolean }>();
     const scoped = selected?.permissions.some((p) => p.branch_scoped);
     const custom = selected === customService;
+    const stations = choices['tickets:view']?.stations ?? {};
     const fields = custom
         ? serviceRoleGrants
         : scoped
@@ -67,6 +72,23 @@ export default function RoleCreation({
         setChoices(next);
         setSuggestion('');
         setError('');
+    }
+
+    function toggleStation(id: string, label: string, checked: boolean) {
+        const next = { ...stations };
+        if (checked) next[id] = label;
+        else delete next[id];
+        const ids = branches
+            .filter((branch) =>
+                Object.keys(branch.stations).some((key) => key in next),
+            )
+            .map((branch) => branch.id);
+        choose(
+            'tickets:view',
+            ids.length
+                ? { scope: 'named_branches', branches: ids, stations: next }
+                : undefined,
+        );
     }
 
     async function submit(ticket?: string) {
@@ -243,6 +265,49 @@ export default function RoleCreation({
                                     Use Mesero defaults
                                 </Button>
                             </div>
+                        )}
+                        {custom && (
+                            <fieldset className="space-y-2">
+                                <legend className="font-medium">
+                                    View tickets
+                                </legend>
+                                <p className="text-muted-foreground">
+                                    Read only. Select stations by branch. Access
+                                    Service is separate.
+                                </p>
+                                {branches.map((branch) => (
+                                    <fieldset
+                                        className="rounded-lg border px-3 py-2"
+                                        key={branch.id}
+                                    >
+                                        <legend>{branch.name}</legend>
+                                        <div className="flex flex-wrap gap-x-5">
+                                            {Object.entries(
+                                                branch.stations,
+                                            ).map(([id, label]) => (
+                                                <label
+                                                    key={id}
+                                                    className="flex min-h-10 items-center gap-2"
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={id in stations}
+                                                        onChange={(e) =>
+                                                            toggleStation(
+                                                                id,
+                                                                label,
+                                                                e.target
+                                                                    .checked,
+                                                            )
+                                                        }
+                                                    />
+                                                    {label}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    </fieldset>
+                                ))}
+                            </fieldset>
                         )}
                         {fields.map((field) => {
                             const { scope, branches: ids } = choices[field] ?? {

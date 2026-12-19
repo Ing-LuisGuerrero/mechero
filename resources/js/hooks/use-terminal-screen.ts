@@ -11,7 +11,10 @@ type Screen = {
     branch: string;
     names: { name: string; selection: string }[];
     actor:
-        | (Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'> & {
+        | (Pick<
+              WorkspaceProps,
+              'sections' | 'tables' | 'canOpen' | 'preparation'
+          > & {
               name: string;
               screen: string;
               remaining: number;

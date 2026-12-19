@@ -38,6 +38,7 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::post('pairing/complete', 'pairing')->name('complete');
         Route::inertia('service', 'auth/terminal-service')->name('service');
         Route::get('screen', TerminalSessionController::class)->name('screen');
+        Route::get('tickets', TerminalSessionController::class)->name('tickets');
         Route::post('unlock', TerminalSessionController::class)->name('unlock');
         Route::post('activity', TerminalSessionController::class)->name('activity');
         Route::post('bills', TerminalSessionController::class)->name('bills');
@@ -73,6 +74,8 @@ Route::withoutMiddleware(SetTeamUrlDefaults::class)->controller(PersonalServiceC
     Route::get('service/restaurants/{restaurant}/branches', 'show')->name('service.branches');
     Route::get('service/{restaurant}/branches/{branch}', 'show')->whereNumber('branch')->name('service.branch');
     Route::get('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.floor')
+        ->withoutMiddleware([HandleInertiaRequests::class, StartSession::class, ShareErrorsFromSession::class]);
+    Route::get('service/{restaurant}/branches/{branch}/tickets', 'bills')->whereNumber('branch')->name('service.tickets')
         ->withoutMiddleware([HandleInertiaRequests::class, StartSession::class, ShareErrorsFromSession::class]);
     Route::post('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.bills');
     Route::post('service/{restaurant}/branches/{branch}/orders', 'bills')->whereNumber('branch')->name('service.orders');

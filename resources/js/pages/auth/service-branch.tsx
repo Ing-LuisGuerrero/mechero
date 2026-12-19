@@ -19,9 +19,12 @@ export default function ServiceBranch({
 }) {
     const { url } = usePage();
     const [floor, setFloor] =
-        useState<Pick<WorkspaceProps, 'sections' | 'tables' | 'canOpen'>>(
-            workspace,
-        );
+        useState<
+            Pick<
+                WorkspaceProps,
+                'sections' | 'tables' | 'canOpen' | 'preparation'
+            >
+        >(workspace);
     const generation = useRef(0);
     const refreshFloor = useCallback(async () => {
         if (document.hidden) return;
@@ -51,13 +54,12 @@ export default function ServiceBranch({
         }
     }, [session]);
     useEffect(() => {
-        if (!workspace.tables) return;
         const timer = window.setInterval(refreshFloor, 15000);
         return () => {
             generation.current++;
             window.clearInterval(timer);
         };
-    }, [refreshFloor, workspace.tables]);
+    }, [refreshFloor]);
     async function post(path: string, data: object, signal: AbortSignal) {
         const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1];
         const response = await fetch(`${window.location.pathname}/${path}`, {
@@ -96,6 +98,7 @@ export default function ServiceBranch({
                 branch={workspace.branch}
                 employee={workspace.employee}
                 {...floor}
+                personalSession={session}
                 saveSeating={saveSeating}
                 orderRequest={async (data, signal) => {
                     const orders = await post('orders', data, signal);
@@ -145,7 +148,7 @@ export default function ServiceBranch({
                     area="service"
                     session={session}
                     revision={revision}
-                    refreshFloor={workspace.tables ? refreshFloor : undefined}
+                    refreshFloor={refreshFloor}
                 />
             </ServiceWorkspace>
         </>

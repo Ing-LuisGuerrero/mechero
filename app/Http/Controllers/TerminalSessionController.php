@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\OrderRequest;
 use App\Http\SeatingInput;
 use App\Http\TerminalCookies;
+use App\Http\TicketSelection;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Services\TerminalSessions;
@@ -29,7 +30,8 @@ final class TerminalSessionController extends Controller
             return response()->noContent($accepted ? 204 : 422);
         }
 
-        $screen = $request->isMethod('post') ? $request->validate(['screen' => 'required|uuid'])['screen'] : null;
+        $tickets = $request->routeIs('terminal.tickets') ? TicketSelection::from($request) : null;
+        $screen = $request->isMethod('post') || $tickets ? $request->validate(['screen' => 'required|uuid'])['screen'] : null;
         if ($request->routeIs('terminal.lock')) {
             $sessions->lock($restaurant, $proof, $screen);
 
@@ -41,6 +43,13 @@ final class TerminalSessionController extends Controller
         $order = $request->routeIs('terminal.orders') ? OrderRequest::from($request) : null;
         $automaticRetry = $order !== null && $request->boolean('automatic_retry');
 
-        return response()->json($sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry));
+        $result = $sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry, $tickets);
+        if ($tickets) {
+            abort_if($result['actor'] === null, 409);
+
+            return response()->json($result['actor']['tickets']);
+        }
+
+        return response()->json($result);
     }
 }

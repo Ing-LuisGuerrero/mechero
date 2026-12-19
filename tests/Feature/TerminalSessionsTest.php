@@ -53,6 +53,27 @@ beforeEach(function () {
     };
 });
 
+it('binds ticket polling to an unlocked screen without renewing it or granting Service entry', function () {
+    $stations = $this->branch->ticketStations();
+    $definition = new RoleDefinition($this->team->id, 'General', RoleTemplate::CustomService, [
+        'tickets:view' => ['scope' => 'named_branches', 'branches' => [$this->branch->id], 'stations' => $stations],
+    ]);
+    $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($this->team, $this->owner, $this->user, $role);
+    ($this->unlock)();
+    $actor = ($this->screen)()['actor'];
+    expect($actor['sections'])->toBe(['Preparación'])->and($actor)->not->toHaveKey('tables');
+    $poll = fn () => $this->sessions->screen($this->team, 'first', $actor['screen'], stations: array_keys($stations));
+    $this->time = $this->time->addSeconds(119);
+    expect($poll()['actor'])->toBe(['tickets' => []]);
+    $this->time = $this->time->addSecond();
+    expect($poll()['actor'])->toBeNull();
+    ($this->unlock)();
+    expect($poll)->toThrow(HttpException::class);
+    $this->roles->remove($this->team, $this->owner, $this->user, $this->role);
+    expect(($this->screen)()['actor'])->toBeNull()->and(array_column(($this->screen)()['names'], 'name'))->not->toContain('Luis');
+});
+
 it('corrects only the assigned open visit with a current branch grant and employee session', function () {
     $this->branch->forceFill(['table_service' => true])->save();
     $table = $this->branch->tables()->create(['name' => '5']);

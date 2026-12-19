@@ -21,6 +21,9 @@ export default function ReactivationRoles({ roles }: { roles: Role[] }) {
                 grants[permission] = {
                     scope: 'named_branches',
                     branches: [...branches.values()],
+                    ...(existing.stations && {
+                        stations: { ...existing.stations, ...grant.stations },
+                    }),
                 };
             }
         }

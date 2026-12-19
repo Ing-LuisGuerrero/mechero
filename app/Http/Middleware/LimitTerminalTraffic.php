@@ -18,7 +18,7 @@ final class LimitTerminalTraffic
     public function handle(Request $request, Closure $next): Response
     {
         $operation = match ($request->route()->getName()) {
-            'terminal.screen', 'terminal.activity', 'terminal.bills', 'terminal.orders' => 'screen',
+            'terminal.screen', 'terminal.activity', 'terminal.bills', 'terminal.orders', 'terminal.tickets' => 'screen',
             'terminal.unlock' => 'unlock',
             'terminal.enter', 'terminal.pairing', 'terminal.start', 'terminal.complete', 'terminals.pair', 'terminals.confirm' => 'pairing',
             default => null,

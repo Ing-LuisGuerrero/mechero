@@ -28,6 +28,7 @@ export type ServiceSources = {
     id: number;
     name: string;
     sources: Record<Capability, Source[]>;
+    stations: { name: string; sources: number[] }[];
 }[];
 type Change = Role & { assigned: boolean };
 type Cell = {
@@ -38,7 +39,7 @@ type Cell = {
     after: Source[];
 };
 
-function result({ before, after }: Cell) {
+function result({ before, after }: Pick<Cell, 'before' | 'after'>) {
     if (before.length === after.length)
         return after.length ? 'Has access' : 'No access';
     if (!after.length) return 'Loses access';
@@ -110,6 +111,17 @@ export function ServiceSummary({
                     </span>
                 </div>
             ))}
+            <div className="flex justify-between">
+                <span>View tickets</span>
+                <span className="text-muted-foreground">
+                    {
+                        branches
+                            .flatMap((branch) => branch.stations)
+                            .filter((station) => station.sources.length).length
+                    }{' '}
+                    stations
+                </span>
+            </div>
             {closed.size > 0 && (
                 <p className="text-xs text-muted-foreground">
                     Counts exclude closed branches.
@@ -373,19 +385,30 @@ function MatrixBody({
     const [filtered, filter] = useState(false);
     const known = new Map(roles.map((role) => [role.id, role]));
     if (change) known.set(change.id, change);
+    function access(sources: Source[]) {
+        const grants = sources.filter(
+            (source) => source === 'owner' || known.has(source),
+        );
+        const unchanged = grants.filter((source) => source !== change?.id);
+        return {
+            before: change?.assigned ? grants : unchanged,
+            after: change?.assigned ? unchanged : grants,
+        };
+    }
+    const stations = branches.flatMap((branch) =>
+        branch.stations.map((station) => ({
+            label: `${branch.name} · ${station.name}`,
+            ...access(station.sources),
+            entry: access(branch.sources['service:access']).after.length,
+        })),
+    );
     const columns = branches.map(({ id, name, sources }) =>
         capabilities.map((permission) => {
-            const ids = sources[permission];
-            const grants = ids.filter(
-                (source) => source === 'owner' || known.has(source),
-            );
-            const unchanged = grants.filter((source) => source !== change?.id);
             return {
                 id,
                 name,
                 permission,
-                before: change?.assigned ? grants : unchanged,
-                after: change?.assigned ? unchanged : grants,
+                ...access(sources[permission]),
             };
         }),
     );
@@ -412,7 +435,7 @@ function MatrixBody({
     const scroller = useRef<HTMLDivElement>(null);
     const [first, setFirst] = useState(0);
     const [width, setWidth] = useState(0);
-    const pin = 84;
+    const pin = width >= 480 ? 120 : 84;
     const count = Math.min(
         visible.length,
         Math.max(2, Math.floor((width - pin) / 104)),
@@ -473,7 +496,11 @@ function MatrixBody({
                         priority && tone(priority),
                     )}
                 >
-                    <div>{impact(changed, branches.length, employee.name)}</div>
+                    <div>
+                        {!changed.length && change.grants['tickets:view']
+                            ? 'Branch-wide permissions stay the same.'
+                            : impact(changed, branches.length, employee.name)}
+                    </div>
                     {priority && (
                         <Button
                             variant="outline"
@@ -489,7 +516,49 @@ function MatrixBody({
                 </div>
             )}
             {change ? warning : <EntryWarning branches={branches} />}
+            {stations.length > 0 && (
+                <details
+                    open={!!change?.grants['tickets:view']}
+                    className="rounded-xl border px-3"
+                >
+                    <summary className="cursor-pointer py-3 font-semibold">
+                        View tickets by station
+                    </summary>
+                    {stations.map((station, index) => (
+                        <div
+                            key={index}
+                            className="grid gap-1 border-t py-2 sm:grid-cols-2"
+                        >
+                            <span>{station.label}</span>
+                            <div>
+                                <strong>{result(station)}</strong>
+                                {station.after.length > 0 &&
+                                    !station.entry &&
+                                    ' · No Service entry'}
+                                {Array.from(
+                                    new Set([
+                                        ...station.before,
+                                        ...station.after,
+                                    ]),
+                                ).map((id) => (
+                                    <p
+                                        key={id}
+                                        className="text-muted-foreground"
+                                    >
+                                        {sourceName(id, known)}
+                                        {id === change?.id &&
+                                            (change.assigned
+                                                ? ' (removed)'
+                                                : ' (added)')}
+                                    </p>
+                                ))}
+                            </div>
+                        </div>
+                    ))}
+                </details>
+            )}
             {change &&
+                !change.grants['tickets:view'] &&
                 !capabilities.some(
                     (permission) => change.grants[permission],
                 ) && <PermissionList role={change} closed={closed} />}

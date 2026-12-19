@@ -18,6 +18,21 @@ beforeEach(function () {
     $this->withCredentials()->dashboardAs($this->owner, $this->restaurant);
 });
 
+it('binds ticket grants to reviewed stations and never expands them to a whole branch', function () {
+    $area = $this->branch->workAreas()->make();
+    $area->forceFill(['effective' => ['name' => 'Bar', 'active' => true], 'applied_at' => now()])->save();
+    $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
+    $grant = ['scope' => 'named_branches', 'branches' => [$this->branch->id], 'stations' => $this->branch->ticketStations()];
+    $review = fn ($choice) => $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => ['tickets:view' => $choice]]);
+    $review(['stations' => []] + $grant)->assertUnprocessable();
+    $review(['branches' => [$south->id]] + $grant)->assertUnprocessable();
+    $review(['scope' => 'all_branches', 'branches' => []] + $grant)->assertUnprocessable();
+    $review(['stations' => [$south->id.':general' => 'General preparation']] + $grant)->assertUnprocessable();
+    $ticket = $review($grant)->assertOk()->assertJsonPath('area.service', false)->json('ticket');
+    $area->forceFill(['effective' => ['name' => 'Drinks', 'active' => true]])->save();
+    $this->postJson($this->url, compact('ticket'))->assertUnprocessable();
+});
+
 it('seals independent Service scopes and rechecks every named branch before creating a custom role', function () {
     $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
     $choices = ['template' => 'custom_service', 'name' => 'Floor reader', 'grants' => [

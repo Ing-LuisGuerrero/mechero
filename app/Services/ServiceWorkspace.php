@@ -70,18 +70,69 @@ final readonly class ServiceWorkspace
         return $branch->table_service && $this->permissions->has($restaurant, $actor, AccessPermission::ViewFloor, $branch);
     }
 
-    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool} */
+    /**
+     * @param  list<string>  $stations
+     * @return list<array<string,mixed>>
+     */
+    public function tickets(Team $restaurant, User $actor, Branch $branch, array $stations): array
+    {
+        if (! $stations || ! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
+            || array_diff($stations, array_keys($this->permissions->ticketStations($restaurant, $actor, $branch)))) {
+            throw new AuthorizationException;
+        }
+
+        $areas = array_map(fn (string $key) => explode(':', $key)[1], $stations);
+        $lines = DB::table('preparation_requests as requests')
+            ->join('order_lines as lines', 'lines.id', '=', 'requests.line_id')
+            ->join('order_rounds as rounds', 'rounds.id', '=', 'lines.round_id')
+            ->join('bills', 'bills.id', '=', 'rounds.bill_id')
+            ->join('dining_tables as tables', 'tables.id', '=', 'bills.dining_table_id')
+            ->where('requests.branch_id', $branch->id)->where('rounds.branch_id', $branch->id)
+            ->where('tables.branch_id', $branch->id)->whereNull('bills.visit_ended_at')
+            ->where(function ($query) use ($areas) {
+                $query->whereIn('area_id', array_diff($areas, ['general']));
+                if (in_array('general', $areas, true)) {
+                    $query->orWhereNull('area_id');
+                }
+            })
+            ->orderBy('sent_at')->orderBy('rounds.id')->orderBy('lines.id')
+            ->get(['order_number', 'number', 'sent_at', 'area_id', 'destination', 'tables.name as table_name',
+                'lines.name', 'quantity', 'note', 'lines.status']);
+        $now = $this->clock->now();
+        $tickets = [];
+        foreach ($lines as $line) {
+            $key = $line->order_number.':'.($line->area_id ?? 'general');
+            $tickets[$key] ??= [
+                'id' => $key, 'table' => $line->table_name, 'order' => $line->order_number,
+                'round' => $line->number, 'station' => $line->destination,
+                'elapsedMs' => (int) CarbonImmutable::parse($line->sent_at, 'UTC')->diffInMilliseconds($now),
+                'lines' => [],
+            ];
+            $tickets[$key]['lines'][] = ['name' => $line->name, 'quantity' => $line->quantity, 'note' => $line->note, 'status' => $line->status];
+        }
+
+        return array_values($tickets);
+    }
+
+    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool, preparation?: array<string,mixed>} */
     public function sections(Team $restaurant, User $actor, Branch $branch): array
     {
+        $stations = $this->permissions->ticketStations($restaurant, $actor, $branch);
+        $result = ['sections' => []];
+        if ($stations) {
+            $result['sections'][] = 'Preparación';
+            $result['preparation'] = ['stations' => $stations, 'branchId' => $branch->id, 'employeeId' => $actor->id];
+        }
         if (! $this->canViewFloor($restaurant, $actor, $branch)) {
-            return ['sections' => []];
+            return $result;
         }
 
         $canOpen = $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch);
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
         $canUpdate = $this->permissions->has($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
         $ordering = $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
-        $result = ['sections' => ['Mesas'], 'canOpen' => $canOpen];
+        array_unshift($result['sections'], 'Mesas');
+        $result['canOpen'] = $canOpen;
 
         $visits = DB::table('bills')->whereNull('visit_ended_at')
             ->whereIn('dining_table_id', $branch->tables()->select('id'))

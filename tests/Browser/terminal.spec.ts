@@ -1692,3 +1692,210 @@ test('leaving a failed conflict resolution does not replay the uncertain change'
     await expect(page.getByRole('complementary')).toContainText('Unsent · 0');
     expect(writes).toBe(attempts);
 });
+
+test('station readers follow real submissions and discard late tickets after a switch', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    test.setTimeout(90000);
+    const device = () => browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    const admin = await device();
+    await openService(page, admin);
+    sql(`DELETE FROM role_assignments WHERE role_snapshot_id IN (SELECT id FROM role_snapshots WHERE name='Floor reader' AND restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre'));
+        UPDATE bills SET visit_ended_at=CURRENT_TIMESTAMP WHERE dining_table_id IN (SELECT dining_tables.id FROM dining_tables JOIN branches ON branches.id=dining_tables.branch_id JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre');`);
+    const click = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true }).click();
+    async function grant(employee: string, stations: string[]) {
+        await admin.goto('/casa-cobre/roles');
+        await click(admin, 'New role');
+        await admin.getByLabel('Custom Service role').check();
+        for (const station of stations)
+            await admin.getByLabel(station, { exact: true }).check();
+        const name = `${employee} tickets`;
+        await admin.getByLabel('Role name').fill(name);
+        await click(admin, 'Review role');
+        await expect(admin.getByText(/Service: No/)).toBeVisible();
+        await click(admin, 'Create role');
+        await expect(admin.getByRole('status')).toContainText('Role created');
+        await admin
+            .getByRole('link', { name: 'Employees', exact: true })
+            .click();
+        await admin
+            .getByRole('button', { name: `${employee}, employee #` })
+            .click();
+        await admin
+            .getByRole('link', { name: `Manage roles for ${employee}` })
+            .click();
+        const role = admin.getByRole('article').filter({ hasText: name });
+        await role.getByText('Review assignment').click();
+        await expect(
+            admin.getByText('Gains access', { exact: true }),
+        ).toHaveCount(stations.length);
+        await click(admin, 'Assign role');
+        await expect(role.getByText('Review removal')).toBeVisible();
+    }
+    await grant('Ana López', ['Bar']);
+    await grant('Alma Vidal', ['General preparation']);
+    await grant('Carlos Díaz', ['Kitchen', 'Bar']);
+    const personal = async (email: string) => {
+        const tab = await device();
+        await signIn(tab, '/service-login', email + '@example.test');
+        await tab.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+        return tab;
+    };
+    const waiter = await personal('terminal');
+    const general = await personal('alma-vidal');
+    const bar = await personal('ana-lopez');
+    await unlock(page, 'Carlos Díaz', '689204');
+    await expect(page.getByText('Choose stations')).toBeVisible();
+    await click(page, 'Kitchen');
+    await click(page, 'Bar');
+    await click(page, 'View tickets');
+    for (const tab of [page, general, bar]) {
+        await expect(tab.getByText('No tickets waiting')).toBeVisible();
+        await expect(tab.getByRole('button', { name: 'Mesas' })).toHaveCount(0);
+    }
+    await click(waiter, 'Open bill · Window');
+    await waiter.getByLabel('Guest count').fill('4');
+    await click(waiter, 'Open bill');
+    await click(waiter, 'Open menu · Window');
+    const add = (dish: string) => click(waiter, `Quick add ${dish}`);
+    for (const dish of [
+        'Burger',
+        'Burger',
+        'Lemonade',
+        'Citrus salad',
+        'Water',
+    ])
+        await add(dish);
+    await reviewOrder(waiter);
+    await expect(page.getByText('No tickets waiting')).toBeVisible();
+    const send = () =>
+        waiter.getByRole('button', { name: /Send to preparation/ }).click();
+    await send();
+    const cards = page.getByRole('article');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.first().getByText('1 × Burger')).toHaveCount(2);
+    await expect(cards.last()).toContainText('1 × Lemonade');
+    await expect(bar.getByRole('article')).toContainText('1 × Lemonade');
+    await expect(general.getByRole('article')).toContainText(
+        '1 × Citrus salad',
+    );
+    await expect(bar.locator('body')).not.toContainText(
+        /Burger|Citrus|Water|MXN|Kitchen/,
+    );
+    await expect(general.locator('body')).not.toContainText(
+        /Burger|Lemonade|Water|MXN/,
+    );
+    await expect(page.locator('body')).not.toContainText(/Citrus|Water|MXN/);
+    const order = (await cards.first().innerText()).match(/#\d+/)![0];
+    for (const card of [
+        cards.last(),
+        general.getByRole('article'),
+        bar.getByRole('article'),
+    ]) {
+        await expect(card).toContainText(order);
+        await expect(card).toContainText('Table Window · Round 1');
+    }
+    await expect(cards.first()).toHaveClass(/border-orange-500/);
+    await expect(cards.first()).not.toHaveClass(/border-orange-500/, {
+        timeout: 13000,
+    });
+    await expect(cards.getByText('New')).toHaveCount(2);
+    await page.reload();
+    await expect(cards).toHaveCount(2);
+    await expect(cards.first()).not.toHaveClass(/border-orange-500/);
+    await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((key) =>
+            key.startsWith('mechero-stations:'),
+        )!;
+        const kitchen = localStorage.getItem(key)!.split(',')[0];
+        localStorage.setItem(
+            `mechero-stations:${kitchen.split(':')[0]}:device`,
+            kitchen,
+        );
+    });
+    await page.reload();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Burger');
+    await click(page, 'Stations');
+    await click(page, 'Bar');
+    await click(page, 'View tickets');
+    await expect(cards).toHaveCount(2);
+    await click(waiter, 'Back to menu');
+    sql(
+        `UPDATE work_areas SET effective=json_set(effective,'$.active',json('false')) WHERE json_extract(effective,'$.name')='Bar' AND branch_id IN (SELECT id FROM branches WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre'))`,
+    );
+    await add('Lemonade');
+    for (let i = 0; i < 12; i++) await add('Burger');
+    await reviewOrder(waiter);
+    await send();
+    await expect(general.getByRole('article').last()).toContainText('Lemonade');
+    await expect(bar.getByRole('article')).toHaveCount(1);
+    await expect(bar.getByRole('article')).toContainText('Round 1');
+    await page.setViewportSize({ width: 360, height: 640 });
+    await expect(
+        cards.filter({ hasText: 'Round 2' }).locator('li'),
+    ).toHaveCount(12);
+    await expect(cards.filter({ hasText: 'Round 2' }).first()).toContainText(
+        /1\/[2-9]/,
+    );
+    await expect(
+        page.getByRole('button', { name: '1 new below' }),
+    ).toBeVisible();
+    await click(page, '1 new below');
+    await expect(page.getByRole('button', { name: /new above/ })).toBeVisible();
+    await expect(cards.filter({ hasText: 'Round 2' }).first()).toBeInViewport({
+        ratio: 1,
+    });
+    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 360);
+    sql(
+        `UPDATE order_lines SET status='Ready' WHERE name='Lemonade' AND id IN (SELECT line_id FROM preparation_requests WHERE destination='Bar')`,
+    );
+    await expect(cards.filter({ hasText: 'Lemonade' })).toContainText('Ready');
+    await expect(cards.filter({ hasText: 'Lemonade' })).not.toContainText(
+        'New',
+    );
+    await expect(cards.first()).toContainText('New');
+    const held = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>(),
+        delivered = Promise.withResolvers<void>();
+    await page.route(
+        '**/tickets?*',
+        async (route) => {
+            const response = await route.fetch();
+            held.resolve();
+            await release.promise;
+            await route.fulfill({ response });
+            delivered.resolve();
+        },
+        { times: 1 },
+    );
+    await held.promise;
+    await click(page, 'Switch employee');
+    await unlock(page, 'Ana López', '385107');
+    await expect(cards).toHaveCount(1);
+    release.resolve();
+    await delivered.promise;
+    await expect(cards).toContainText('Lemonade');
+    await expect(page.getByText(/Burger/)).toHaveCount(0);
+    sql(
+        `DELETE FROM role_assignments WHERE role_snapshot_id IN (SELECT id FROM role_snapshots WHERE name='Ana López tickets')`,
+    );
+    for (const tab of [page, bar])
+        await expect(tab.getByText('Sin funciones asignadas')).toBeVisible({
+            timeout: 10000,
+        });
+    sql(
+        `UPDATE branches SET is_active=0 WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`,
+    );
+    await expect(general.getByRole('article')).toHaveCount(0);
+    await expect(
+        general.getByRole('region', { name: 'Preparation' }),
+    ).toHaveCount(0);
+    sql(
+        `UPDATE branches SET is_active=1 WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`,
+    );
+    await Promise.all([admin, bar, general, waiter].map((tab) => tab.close()));
+});

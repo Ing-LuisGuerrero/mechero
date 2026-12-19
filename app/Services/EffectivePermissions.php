@@ -37,7 +37,7 @@ class EffectivePermissions
      *
      * @param  iterable<RoleSnapshot>  $roles
      * @param  Collection<int, Branch>  $branches
-     * @return list<array{id: int, name: string, sources: array<string, list<int|string>>}>
+     * @return list<array{id: int, name: string, sources: array<string, list<int|string>>, stations: list<array{name:string, sources:list<int>}>}>
      */
     public function serviceSources(Team $restaurant, Membership $employment, iterable $roles, Collection $branches): array
     {
@@ -46,6 +46,7 @@ class EffectivePermissions
         }
 
         $labels = Branch::labels($branches);
+        $branches->loadMissing('workAreas');
         $matrix = [];
         foreach ($branches->whereNull('closed_at') as $branch) {
             $sources = [];
@@ -61,10 +62,33 @@ class EffectivePermissions
                 }
                 $sources[$permission->value] = $ids;
             }
-            $matrix[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'sources' => $sources];
+            $stations = [];
+            foreach ($branch->ticketStations() as $key => $name) {
+                $ids = [];
+                foreach ($roles as $role) {
+                    if (isset($role->grants[AccessPermission::ViewTickets->value]['stations'][$key])) {
+                        $ids[] = $role->id;
+                    }
+                }
+                $stations[] = ['name' => $name, 'sources' => $ids];
+            }
+            $matrix[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'sources' => $sources, 'stations' => $stations];
         }
 
         return $matrix;
+    }
+
+    /** @return array<string,string> */
+    public function ticketStations(Team $restaurant, User $actor, Branch $branch): array
+    {
+        $authorized = [];
+        foreach ($this->roles($restaurant, $actor) as $role) {
+            if ($this->grants($role, AccessPermission::ViewTickets, $branch)) {
+                $authorized += $role->grants[AccessPermission::ViewTickets->value]['stations'] ?? [];
+            }
+        }
+
+        return $authorized ? array_intersect_key($branch->ticketStations(), $authorized) : [];
     }
 
     /**

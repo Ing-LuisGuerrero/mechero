@@ -31,8 +31,8 @@ class RoleCreationController extends Controller
             'scope' => $custom ? ['missing'] : ['required', Rule::enum(PermissionScope::class)],
             'branches' => $custom ? ['missing'] : ['present', 'list'],
             'branches.*' => $branch,
-            'grants' => $custom ? ['required', Rule::array(array_column(AccessPermission::SERVICE_ROLE_GRANTS, 'value'))] : ['missing'],
-            'grants.*' => ['array:scope,branches'],
+            'grants' => $custom ? ['required', Rule::array(array_column([...AccessPermission::SERVICE_ROLE_GRANTS, AccessPermission::ViewTickets], 'value'))] : ['missing'],
+            'grants.*' => ['array:scope,branches,stations'],
             'grants.*.scope' => ['required', Rule::enum(PermissionScope::class)],
             'grants.*.branches' => ['present', 'list'],
             'grants.service:access.branches.*' => $branch,
@@ -41,6 +41,9 @@ class RoleCreationController extends Controller
             'grants.bills:open.branches.*' => $branch,
             'grants.bills:update-guests.branches.*' => $branch,
             'grants.orders:take.branches.*' => $branch,
+            'grants.tickets:view.branches.*' => $branch,
+            'grants.tickets:view.stations' => ['sometimes', 'array'],
+            'grants.tickets:view.stations.*' => ['required', 'string'],
             'name' => ['sometimes', 'required', 'string'],
         ]);
         $scope = $data['grants'] ?? PermissionScope::from($data['scope']);

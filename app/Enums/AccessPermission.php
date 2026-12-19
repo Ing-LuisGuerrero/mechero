@@ -11,6 +11,7 @@ enum AccessPermission: string
     case OpenBill = 'bills:open';
     case UpdateGuestCount = 'bills:update-guests';
     case TakeOrders = 'orders:take';
+    case ViewTickets = 'tickets:view';
     case RequestPayment = 'bills:request-payment';
     case ResumeOrdering = 'bills:resume-ordering';
     case ViewRoles = 'roles:view';
@@ -33,7 +34,7 @@ enum AccessPermission: string
 
     public function isBranchScoped(): bool
     {
-        return in_array($this, [...self::SERVICE, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
+        return in_array($this, [...self::SERVICE, self::ViewTickets, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
     }
 
     public function isPersonnelAdministration(): bool

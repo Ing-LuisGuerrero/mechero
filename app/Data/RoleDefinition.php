@@ -11,11 +11,11 @@ readonly class RoleDefinition
 {
     public string $name;
 
-    /** @var array<string, array{scope: string, branch_ids: list<int>}> */
+    /** @var array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>}> */
     public array $grants;
 
     /**
-     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>}>  $scope
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>}>  $scope
      * @param  list<int>  $branchIds
      */
     public function __construct(
@@ -39,8 +39,21 @@ readonly class RoleDefinition
             foreach (AccessPermission::SERVICE_ROLE_GRANTS as $permission) {
                 $choice = $scope[$permission->value] ?? null;
                 if ($choice !== null) {
+                    if (array_key_exists('stations', $choice)) {
+                        throw new InvalidArgumentException('Only View tickets accepts station selections.');
+                    }
                     $grants[$permission->value] = self::branchGrant(PermissionScope::from($choice['scope']), $choice['branches']);
                 }
+            }
+            $tickets = $scope[AccessPermission::ViewTickets->value] ?? null;
+            if ($tickets !== null) {
+                $stations = $tickets['stations'] ?? [];
+                if (! $stations || $tickets['scope'] !== PermissionScope::NamedBranches->value) {
+                    throw new InvalidArgumentException('Select specific stations for View tickets.');
+                }
+                ksort($stations);
+                $grant = self::branchGrant(PermissionScope::NamedBranches, $tickets['branches']);
+                $grants[AccessPermission::ViewTickets->value] = $grant + ['stations' => $stations];
             }
             if (count($scope) !== count($grants)) {
                 throw new InvalidArgumentException('Unsupported Service permission.');
