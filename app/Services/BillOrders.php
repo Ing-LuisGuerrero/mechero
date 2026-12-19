@@ -34,29 +34,89 @@ final readonly class BillOrders
                 throw new AuthorizationException;
             }
             $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
-            $canOrder = $restaurant->memberships()->whereKey($bill->waiter_id)->where('user_id', $actor->id)->exists()
-                && $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
-            if (! $canOrder && (! $details || $input->action !== OrderAction::View)) {
+            $assigned = $restaurant->memberships()->whereKey($bill->waiter_id)->where('user_id', $actor->id)->exists();
+            $take = $assigned && $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
+            $request = $assigned && $details && $this->permissions->has($restaurant, $actor, AccessPermission::RequestPayment, $branch);
+            $resume = $assigned && $details && $this->permissions->has($restaurant, $actor, AccessPermission::ResumeOrdering, $branch);
+            $allowed = match ($input->action) {
+                OrderAction::View => $details || ($take && ! $bill->awaiting_payment),
+                OrderAction::RequestPayment => $request,
+                OrderAction::ResumeOrdering => $resume,
+                OrderAction::Discard => $request && $take,
+                default => $take,
+            };
+            if (! $allowed) {
                 throw new AuthorizationException;
             }
 
             $draft = DB::table('order_lines')->where('bill_id', $input->bill)->whereNull('round_id')->orderBy('id')->get();
-            if ($input->action === OrderAction::Send || $input->action === OrderAction::Add) {
+            if (! $bill->awaiting_payment && ($input->action === OrderAction::Send || $input->action === OrderAction::Add)) {
                 $ids = $input->action === OrderAction::Send ? $draft->pluck('product_id') : [$input->product];
                 $restaurant->products()->whereIn('id', $ids)->orderBy('id')->sharedLock()->get(['id']);
             }
-            $offers = $canOrder ? $restaurant->publishedOffers() : collect();
-            $result = match ($input->action) {
-                OrderAction::View => [],
-                OrderAction::Send => $this->send($branch, $bill, $input, $draft, $offers),
+            $offers = $take && (! $bill->awaiting_payment || $input->action === OrderAction::ResumeOrdering) ? $restaurant->publishedOffers() : collect();
+            $result = match (true) {
+                $input->action === OrderAction::View => [],
+                in_array($input->action, [OrderAction::RequestPayment, OrderAction::ResumeOrdering, OrderAction::Discard], true) => $this->checkout($restaurant, $bill, $input, $this->snapshot($input->bill, true, $offers)),
+                (bool) $bill->awaiting_payment => ['issue' => 'bill-changed'],
+                $input->action === OrderAction::Send => $this->send($branch, $bill, $input, $draft, $offers),
                 default => $this->applyOnce($restaurant, $bill->waiter_id, $input, $draft->firstWhere('id', $input->line), $offers->get($input->product)),
             };
+            $ticket = $this->snapshot($input->bill, $details, $offers);
+            $canOrder = $take && ! $bill->awaiting_payment;
+            if ($bill->awaiting_payment ? $resume : $request) {
+                $ticket['checkoutReview'] = $this->checkoutReview($bill, $ticket);
+            }
 
-            return $result + $this->snapshot($input->bill, $details, $offers) + [
+            return $result + $ticket + [
+                'awaitingPayment' => (bool) $bill->awaiting_payment,
                 'canOrder' => $canOrder, 'currency' => $restaurant->currency,
-                'menu' => $offers->map(fn ($offer, $id) => ['id' => $id] + $offer)->sortBy('name')->values(),
+                'menu' => $canOrder ? $offers->map(fn ($offer, $id) => ['id' => $id] + $offer)->sortBy('name')->values() : [],
             ];
         }, 5);
+    }
+
+    /** @param array<string, mixed> $ticket */
+    private function checkoutReview(stdClass $bill, array $ticket): ?string
+    {
+        if ($ticket['rounds']->isEmpty() || ! BigDecimal::of($ticket['total'])->isPositive()) {
+            return null;
+        }
+
+        // A request/resume cycle can return to the same total and draft.
+        return hash('sha256', json_encode([$bill->id, $bill->waiter_id, $bill->checkout_version,
+            (bool) $bill->awaiting_payment, $ticket['total'], $ticket['rounds']->pluck('number'), $ticket['review']], JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  array<string, mixed>  $ticket
+     * @return array<string, string>
+     */
+    private function checkout(Team $restaurant, stdClass $bill, OrderInput $input, array $ticket): array
+    {
+        $discard = $input->action === OrderAction::Discard;
+        if ((bool) $bill->awaiting_payment !== ($input->action === OrderAction::ResumeOrdering)
+            || $discard !== $ticket['draft']->isNotEmpty() || $input->review !== $this->checkoutReview($bill, $ticket)) {
+            return ['issue' => 'bill-changed'];
+        }
+
+        if ($discard) {
+            DB::table('order_lines')->where('bill_id', $bill->id)->whereNull('round_id')
+                ->whereIn('id', $ticket['draft']->pluck('id'))->delete();
+        }
+        $bill->awaiting_payment = $input->action === OrderAction::RequestPayment;
+        $bill->checkout_version++;
+        DB::table('bills')->where('id', $bill->id)->update([
+            'awaiting_payment' => $bill->awaiting_payment, 'checkout_version' => $bill->checkout_version,
+        ]);
+        DB::table('bill_checkout_events')->insert([
+            'bill_id' => $bill->id, 'version' => $bill->checkout_version, 'action' => $input->action->value,
+            'changed_by' => $bill->waiter_id, 'changed_at' => $this->clock->now()->format('Y-m-d H:i:s.u'),
+            'currency' => $restaurant->currency, 'total' => $ticket['total'],
+            'discarded_lines' => $discard ? $ticket['draft']->toJson(JSON_THROW_ON_ERROR) : null,
+        ]);
+
+        return [];
     }
 
     /**

@@ -26,6 +26,7 @@ export type FloorTable = {
     zone: string | null;
     visit?: {
         inactive: boolean;
+        awaitingPayment?: boolean;
         guests: number;
         elapsed: number;
         editableId?: number;
@@ -146,6 +147,8 @@ function TableSurface({
                         'flex min-h-[5.25rem] flex-col items-center justify-center gap-0.5 border border-emerald-700/30 bg-[#ebfaf4] px-1 py-3 text-center text-[11px] shadow-xs md:min-h-[clamp(7rem,10vw,9rem)] md:text-xs dark:bg-emerald-950',
                         visit &&
                             'border-blue-700/30 bg-blue-50 dark:bg-blue-950',
+                        visit?.awaitingPayment &&
+                            'border-amber-700/30 bg-amber-50 dark:bg-amber-950',
                         capacity === 2 ? 'rounded-full' : 'rounded-[22px]',
                     )}
                 >
@@ -155,12 +158,18 @@ function TableSurface({
                     <span
                         className={cn(
                             'font-semibold',
-                            visit
-                                ? 'text-blue-800 dark:text-blue-300'
-                                : 'text-emerald-800 dark:text-emerald-300',
+                            visit?.awaitingPayment
+                                ? 'text-amber-900 dark:text-amber-300'
+                                : visit
+                                  ? 'text-blue-800 dark:text-blue-300'
+                                  : 'text-emerald-800 dark:text-emerald-300',
                         )}
                     >
-                        {visit ? 'Occupied' : 'Available'}
+                        {visit?.awaitingPayment
+                            ? 'Awaiting payment'
+                            : visit
+                              ? 'Occupied'
+                              : 'Available'}
                     </span>
                     {visit ? (
                         <Party visit={visit} />
@@ -742,15 +751,19 @@ export default function ServiceFloor({
                                         <span
                                             className={cn(
                                                 'row-span-2 flex items-center gap-1.5 justify-self-end rounded-full px-2.5 py-1.5 text-xs font-semibold md:row-auto md:text-sm',
-                                                table.visit
-                                                    ? 'bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                                                    : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+                                                table.visit?.awaitingPayment
+                                                    ? 'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-300'
+                                                    : table.visit
+                                                      ? 'bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                                      : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
                                             )}
                                         >
                                             <span className="size-2 rounded-full bg-current" />
-                                            {table.visit
-                                                ? 'Occupied'
-                                                : 'Available'}
+                                            {table.visit?.awaitingPayment
+                                                ? 'Awaiting payment'
+                                                : table.visit
+                                                  ? 'Occupied'
+                                                  : 'Available'}
                                         </span>
                                         {table.visit?.inactive && (
                                             <InactiveNotice />
@@ -817,7 +830,7 @@ export default function ServiceFloor({
             )}
             {current?.visit && selection?.bill && (
                 <BillOrders
-                    key={`${current.bill?.id}:${current.orderBill}`}
+                    key={`${current.bill?.id}:${current.orderBill}:${current.visit.awaitingPayment}`}
                     bill={selection.bill}
                     inactive={current.visit.inactive}
                     guests={current.visit.guests}

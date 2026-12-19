@@ -132,6 +132,17 @@ it('charges a reviewed round once when two terminals send it concurrently', func
     expect(json_decode($result, true))->toBe([1, '240.00']);
     $this->assertDatabaseHas('bills', ['id' => $bill, 'guest_count' => 4])->assertDatabaseCount('guest_count_changes', 1);
     $this->assertDatabaseCount('order_rounds', 1)->assertDatabaseCount('preparation_requests', 1)->assertDatabaseHas('branch_order_numbers', ['last_number' => 1]);
+
+    foreach ([OrderAction::RequestPayment, OrderAction::Discard] as $action) {
+        $review = $submit(new OrderInput($bill, OrderAction::View))['checkoutReview'];
+        $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+        $worker->setInput(json_encode([$this->schema, $action->value, [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
+        $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $bill, $product) {
+            $submit(new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 1, operation: (string) Str::uuid()));
+        });
+        expect($result)->toBe('bill-changed');
+    }
+    $this->assertDatabaseEmpty('bill_checkout_events')->assertDatabaseCount('order_lines', 3);
 });
 
 it('returns the winning visit when two terminals open the same table concurrently', function () {

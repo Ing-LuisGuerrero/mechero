@@ -52,17 +52,22 @@ type Change = { line: number; version: number } & (
 type Operation =
     | Change
     | { action: 'view' }
-    | { action: 'send'; review: string }
+    | {
+          action: 'send' | 'discard' | 'request-payment' | 'resume-ordering';
+          review: string;
+      }
     | ({ action: 'add'; product: number } & Dish);
 export type Orders = {
     canOrder: boolean;
+    awaitingPayment: boolean;
+    checkoutReview?: string | null;
     currency: string | null;
     menu: Product[];
     draft: Line[];
     review: string;
     total?: string;
     rounds?: { number: number; order: number; lines: Line[] }[];
-    issue?: 'unavailable' | 'changed' | 'gone' | 'conflict';
+    issue?: 'unavailable' | 'changed' | 'gone' | 'conflict' | 'bill-changed';
     alreadySent?: number;
     sent?: number;
     warnings?: string[];
@@ -687,6 +692,76 @@ function DraftItem({
     );
 }
 
+function CheckoutActions({
+    orders,
+    review,
+    busy,
+    checkout,
+    apply,
+    onReview,
+}: {
+    orders: Orders;
+    review: string;
+    busy: boolean;
+    checkout: boolean;
+    apply: (operation: Operation) => void;
+    onReview: (active: boolean) => void;
+}) {
+    if (orders.awaitingPayment)
+        return (
+            <Button
+                className={primary}
+                disabled={busy}
+                onClick={() => apply({ action: 'resume-ordering', review })}
+            >
+                Resume ordering
+            </Button>
+        );
+    if (!checkout)
+        return (
+            <Button
+                variant={orders.draft.length ? 'outline' : 'default'}
+                className={orders.draft.length ? 'h-12 rounded-2xl' : primary}
+                disabled={busy}
+                onClick={() => onReview(true)}
+            >
+                <ReceiptText /> Request payment
+            </Button>
+        );
+    return (
+        <>
+            {!orders.draft.length ? (
+                <Button
+                    className={primary}
+                    disabled={busy}
+                    onClick={() => apply({ action: 'request-payment', review })}
+                >
+                    Confirm payment request
+                </Button>
+            ) : (
+                orders.canOrder && (
+                    <Button
+                        variant="outline"
+                        className="h-12 rounded-2xl text-red-800 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200"
+                        disabled={busy}
+                        onClick={() => apply({ action: 'discard', review })}
+                    >
+                        <Trash2 /> Discard unsent items
+                    </Button>
+                )
+            )}
+            <Button
+                variant="ghost"
+                className="h-11 rounded-2xl"
+                disabled={busy}
+                onClick={() => onReview(false)}
+            >
+                Back to order
+            </Button>
+        </>
+    );
+}
+
 export default function BillOrders({
     inactive,
     guests,
@@ -721,6 +796,7 @@ export default function BillOrders({
     }>();
     const [rejected, setRejected] = useState<Change>();
     const [review, setReview] = useState(false);
+    const [checkout, setCheckout] = useState(false);
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<AbortController | null>(null);
     // An autosave can return after the waiter has continued typing.
@@ -749,7 +825,7 @@ export default function BillOrders({
         if (running.current) return;
         const controller = new AbortController();
         running.current = controller;
-        if (operation.action !== 'view' && operation.action !== 'send')
+        if (operation.action !== 'view' && !('review' in operation))
             id ??= randomUuid();
         const payload = { bill, ...operation, operation: id };
         setBusy(true);
@@ -764,7 +840,21 @@ export default function BillOrders({
             );
             if (controller.signal.aborted) return;
             setOrders(next);
-            if (next.issue || next.sent || next.alreadySent)
+            if (
+                !next.checkoutReview ||
+                next.awaitingPayment ||
+                next.issue ||
+                next.alreadySent
+            )
+                setCheckout(false);
+            if (operation.action === 'resume-ordering' && !next.issue)
+                setReview(false);
+            if (
+                next.issue ||
+                next.sent ||
+                next.alreadySent ||
+                operation.action === 'discard'
+            )
                 requestAnimationFrame(showTicket);
             if (next.issue === 'conflict' && 'line' in operation)
                 setRejected(operation);
@@ -801,6 +891,7 @@ export default function BillOrders({
     const catalog = orders?.canOrder && !review && !failed && !conflict;
     const backToMenu = !catalog && orders?.canOrder && !failed;
     function showMenu() {
+        setCheckout(false);
         setReview(false);
     }
     useEffect(() => {
@@ -816,17 +907,20 @@ export default function BillOrders({
         window.addEventListener('online', resume);
         return () => window.removeEventListener('online', resume);
     }, [failed]);
-    const notice = orders?.alreadySent
-        ? `Round ${orders.alreadySent} was already sent.`
-        : orders?.sent
-          ? `Round ${orders.sent} sent.`
-          : orders?.issue === 'changed'
-            ? 'The round changed on another device. Review the updated items and send again.'
-            : orders?.issue === 'gone'
-              ? 'This item was removed or sent on another device.'
-              : orders?.issue === 'unavailable'
-                ? 'An item is unavailable. Nothing was submitted.'
-                : '';
+    const notice =
+        orders?.issue === 'bill-changed'
+            ? 'This bill changed. Review the current total and items before continuing.'
+            : orders?.alreadySent
+              ? `Round ${orders.alreadySent} was already sent.`
+              : orders?.sent
+                ? `Round ${orders.sent} sent.`
+                : orders?.issue === 'changed'
+                  ? 'The round changed on another device. Review the updated items and send again.'
+                  : orders?.issue === 'gone'
+                    ? 'This item was removed or sent on another device.'
+                    : orders?.issue === 'unavailable'
+                      ? 'An item is unavailable. Nothing was submitted.'
+                      : '';
     return (
         <section
             data-workspace
@@ -853,7 +947,7 @@ export default function BillOrders({
                         </span>
                     )}
                 </div>
-                {!catalog && !failed && !conflict && (
+                {!catalog && !failed && !conflict && !checkout && (
                     <Button
                         variant="ghost"
                         className={icon}
@@ -938,17 +1032,19 @@ export default function BillOrders({
                                     <div className="space-y-1 pb-2">
                                         <strong>Table {table}</strong>
                                         {children}
-                                        {editGuests && (
-                                            <Button
-                                                variant="ghost"
-                                                className="-ml-3 h-11 text-orange-700 dark:text-orange-400"
-                                                disabled={busy}
-                                                onClick={editGuests}
-                                            >
-                                                <Pencil />
-                                                Update guest count
-                                            </Button>
-                                        )}
+                                        {editGuests &&
+                                            !orders.awaitingPayment &&
+                                            !checkout && (
+                                                <Button
+                                                    variant="ghost"
+                                                    className="-ml-3 h-11 text-orange-700 dark:text-orange-400"
+                                                    disabled={busy}
+                                                    onClick={editGuests}
+                                                >
+                                                    <Pencil />
+                                                    Update guest count
+                                                </Button>
+                                            )}
                                     </div>
                                 </details>
                                 {notice && (
@@ -963,6 +1059,27 @@ export default function BillOrders({
                                 )}
                                 {reconnecting && (
                                     <p role="status">Reconnecting…</p>
+                                )}
+                                {(orders.awaitingPayment || checkout) && (
+                                    <div
+                                        role="status"
+                                        className="space-y-1 rounded-2xl bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+                                    >
+                                        <h3 className="text-base font-bold">
+                                            {orders.awaitingPayment
+                                                ? 'Awaiting payment'
+                                                : orders.draft.length
+                                                  ? 'You have unsent items'
+                                                  : 'Review the confirmed total'}
+                                        </h3>
+                                        <p>
+                                            {orders.awaitingPayment
+                                                ? 'Ordering is paused. The table stays occupied.'
+                                                : orders.draft.length
+                                                  ? 'Send or discard these items before requesting payment.'
+                                                  : 'Requesting payment pauses orders and guest changes. The table stays occupied.'}
+                                        </p>
+                                    </div>
                                 )}
                                 {conflict && saved ? (
                                     <fieldset
@@ -1007,7 +1124,7 @@ export default function BillOrders({
                                 ) : (
                                     <>
                                         {(orders.draft.length > 0 ||
-                                            orders.canOrder) && (
+                                            (orders.canOrder && !checkout)) && (
                                             <fieldset
                                                 disabled={busy}
                                                 className="min-w-0 space-y-3"
@@ -1030,7 +1147,8 @@ export default function BillOrders({
                                                             orders.canOrder
                                                         }
                                                         edit={
-                                                            orders.canOrder
+                                                            orders.canOrder &&
+                                                            !checkout
                                                                 ? () =>
                                                                       edit(item)
                                                                 : undefined
@@ -1078,27 +1196,42 @@ export default function BillOrders({
                                         </span>
                                     </strong>
                                 )}
-                                {orders.canOrder && !conflict && (
-                                    <Button
-                                        className={primary}
-                                        disabled={
-                                            busy ||
-                                            !orders.draft.length ||
-                                            orders.draft.some(
-                                                (item) => !item.available,
-                                            )
-                                        }
-                                        onClick={() =>
-                                            void apply({
-                                                action: 'send',
-                                                review: orders.review,
-                                            })
-                                        }
-                                    >
-                                        Send to preparation
-                                        {orders.draft.length > 0 &&
-                                            ` · ${subtotal(orders.draft)}`}
-                                    </Button>
+                                {orders.canOrder &&
+                                    !conflict &&
+                                    orders.draft.length > 0 && (
+                                        <Button
+                                            className={primary}
+                                            disabled={
+                                                busy ||
+                                                orders.draft.some(
+                                                    (item) => !item.available,
+                                                )
+                                            }
+                                            onClick={() =>
+                                                void apply({
+                                                    action: 'send',
+                                                    review: orders.review,
+                                                })
+                                            }
+                                        >
+                                            Send to preparation ·{' '}
+                                            {subtotal(orders.draft)}
+                                        </Button>
+                                    )}
+                                {orders.checkoutReview && !conflict && (
+                                    <CheckoutActions
+                                        orders={orders}
+                                        review={orders.checkoutReview}
+                                        busy={busy}
+                                        checkout={checkout}
+                                        apply={apply}
+                                        onReview={(active) => {
+                                            setCheckout(active);
+                                            showTicket();
+                                            if (active)
+                                                void apply({ action: 'view' });
+                                        }}
+                                    />
                                 )}
                             </footer>
                         </>

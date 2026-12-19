@@ -37,6 +37,10 @@ try {
             $result = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders'];
             exit(json_encode([$result['alreadySent'], $result['total']], JSON_THROW_ON_ERROR));
         }
+        if ($action === 'request-payment' || $action === 'discard') {
+            $order = new OrderInput($args[3], OrderAction::from($action), review: $args[5]);
+            exit($sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders']['issue']);
+        }
         if ($action === 'seat') {
             $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, new Seating($args[3], 2))['actor'];
             $table = $actor['tables'][0];

@@ -97,7 +97,20 @@ export default function ServiceBranch({
                 employee={workspace.employee}
                 {...floor}
                 saveSeating={saveSeating}
-                orderRequest={(data, signal) => post('orders', data, signal)}
+                orderRequest={async (data, signal) => {
+                    const orders = await post('orders', data, signal);
+                    const table = floor.tables?.find(
+                        (row) => row.bill?.id === data.bill,
+                    );
+                    if (
+                        !signal.aborted &&
+                        table &&
+                        !!table.visit?.awaitingPayment !==
+                            orders.awaitingPayment
+                    )
+                        void refreshFloor();
+                    return orders;
+                }}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">

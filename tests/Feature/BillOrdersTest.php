@@ -35,6 +35,80 @@ beforeEach(function () {
     $this->send = fn ($review) => ($this->order)('send', compact('review'))->assertOk();
 });
 
+it('requires a positive submitted total and a fresh review of every unsent line', function () {
+    ($this->order)('request-payment')->assertUnprocessable();
+    ($this->order)('view')->assertJsonPath('checkoutReview', null);
+    $free = ($this->publish)('Sample', '0');
+    $zero = ($this->send)(($this->add)($free)->json('review'))->assertJsonPath('checkoutReview', null);
+    ($this->order)('request-payment', ['review' => $zero->json('review')])->assertJsonPath('issue', 'bill-changed');
+
+    $first = ($this->send)(($this->add)($this->burger)->json('review'))->json('checkoutReview');
+    $cake = ($this->publish)('Cake', '95');
+    $draft = ($this->add)($cake);
+    ($this->order)('request-payment', ['review' => $first])->assertJsonPath('issue', 'bill-changed');
+    ($this->order)('request-payment', ['review' => $draft->json('checkoutReview')])->assertJsonPath('issue', 'bill-changed');
+    $sent = ($this->send)($draft->json('review'));
+    ($this->order)('request-payment', ['review' => $first])->assertJsonPath('issue', 'bill-changed')->assertJsonPath('total', '215.00');
+    $draft = ($this->add)($cake, 2);
+    $edit = ['line' => $draft->json('draft.0.id'), 'version' => 1, 'quantity' => 2, 'note' => 'Separate plates'];
+    $updated = ($this->order)('edit', $edit);
+    ($this->order)('discard', ['review' => $draft->json('checkoutReview')])->assertJsonPath('issue', 'bill-changed')->assertJsonPath('draft.0.note', 'Separate plates');
+    $this->assertDatabaseEmpty('bill_checkout_events');
+    $discarded = ($this->order)('discard', ['review' => $updated->json('checkoutReview')])
+        ->assertJsonCount(0, 'draft')->assertJsonPath('rounds', $sent->json('rounds'))->assertJsonPath('awaitingPayment', false);
+    expect($discarded->json('checkoutReview'))->not->toBe($sent->json('checkoutReview'));
+    $event = DB::table('bill_checkout_events')->sole();
+    expect($event->action)->toBe('discard')->and(json_decode($event->discarded_lines, true)[0]['note'])->toBe('Separate plates');
+});
+
+it('pauses all open-only work on an inactive occupied table and rejects late confirmations across cycles', function () {
+    $review = ($this->add)($this->burger, 2)->json('review');
+    $sent = ($this->send)($review);
+    $this->table->forceFill(['is_active' => false])->save();
+    $request = ['review' => $sent->json('checkoutReview')];
+    $paused = ($this->order)('request-payment', $request)->assertJsonPath('awaitingPayment', true)
+        ->assertJsonPath('canOrder', false)->assertJsonPath('menu', [])->assertJsonPath('rounds', $sent->json('rounds'));
+    $this->getJson($this->url.'/bills')->assertJsonPath('tables.0.visit.awaitingPayment', true)->assertJsonPath('tables.0.visit.inactive', true)
+        ->assertJsonMissingPath('tables.0.visit.editableId')->assertJsonMissingPath('tables.0.orderBill');
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 5])->assertJsonPath('updated', false);
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 3])->assertJsonPath('opened', false);
+    ($this->add)($this->burger)->assertJsonPath('issue', 'bill-changed');
+    ($this->send)($review)->assertJsonPath('issue', 'bill-changed')->assertJsonMissingPath('alreadySent');
+    foreach (['edit', 'remove'] as $action) {
+        ($this->order)($action, ['line' => $sent->json('rounds.0.lines.0.id'), 'version' => 1, 'note' => null, 'quantity' => 5])->assertJsonPath('issue', 'bill-changed');
+    }
+    $resume = ['review' => $paused->json('checkoutReview')];
+    $open = ($this->order)('resume-ordering', $resume)->assertJsonPath('canOrder', true)->assertJsonPath('rounds', $sent->json('rounds'));
+    ($this->order)('request-payment', $request)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('awaitingPayment', false);
+    ($this->order)('request-payment', ['review' => $open->json('checkoutReview')])->assertJsonPath('awaitingPayment', true);
+    ($this->order)('resume-ordering', $resume)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('awaitingPayment', true);
+    $waiter = $this->team->memberships()->sole()->id;
+    $this->assertDatabaseCount('bills', 1)->assertDatabaseHas('bills', ['id' => $this->bill, 'waiter_id' => $waiter, 'guest_count' => 2, 'visit_ended_at' => null])
+        ->assertDatabaseEmpty('guest_count_changes')->assertDatabaseCount('order_lines', 1)->assertDatabaseCount('preparation_requests', 1);
+    $events = DB::table('bill_checkout_events')->orderBy('version')->get();
+    expect($events->pluck('action')->all())->toBe(['request-payment', 'resume-ordering', 'request-payment'])
+        ->and($events->pluck('changed_by')->unique()->all())->toBe([$waiter])->and($events->pluck('changed_at')->filter())->toHaveCount(3)
+        ->and($events->pluck('total')->unique()->all())->toBe(['240.00']);
+});
+
+it('binds a resume review to the current visit and active assigned employee', function () {
+    $pause = function () {
+        $sent = ($this->send)(($this->add)($this->burger)->json('review'));
+
+        return ($this->order)('request-payment', ['review' => $sent->json('checkoutReview')])->assertJsonPath('awaitingPayment', true)->json('checkoutReview');
+    };
+    $old = $pause();
+    $ended = $this->bill;
+    DB::table('bills')->where('id', $ended)->update(['visit_ended_at' => now()]);
+    $this->bill = ($this->seat)($this->table);
+    $current = $pause();
+    ($this->order)('resume-ordering', ['bill' => $ended, 'review' => $old])->assertForbidden();
+    ($this->order)('resume-ordering', ['review' => $old])->assertJsonPath('issue', 'bill-changed')->assertJsonPath('awaitingPayment', true);
+    $this->team->memberships()->update(['status' => 'inactive']);
+    ($this->order)('resume-ordering', ['review' => $current])->assertForbidden();
+    $this->assertDatabaseCount('bill_checkout_events', 2)->assertDatabaseHas('bills', ['id' => $this->bill, 'awaiting_payment' => true]);
+});
+
 it('replays each item write once without restoring deleted lines or overwriting newer edits', function () {
     $add = ['product' => $this->burger->id, 'quantity' => 2, 'operation' => (string) Str::uuid()];
     ($this->order)('add', ['operation' => null] + $add)->assertUnprocessable();
@@ -192,8 +266,13 @@ it('numbers rounds per visit and orders per branch without accepting another bra
     ($this->order)('add', $add)->assertForbidden();
     $review = $this->postJson($url.'/orders', $add)->assertOk()->json('review');
     ($this->order)('send', compact('bill', 'review'))->assertForbidden();
-    $this->postJson($url.'/orders', ['action' => 'send', 'bill' => $bill, 'review' => $review])
+    $sent = $this->postJson($url.'/orders', ['action' => 'send', 'bill' => $bill, 'review' => $review])
         ->assertJsonPath('rounds.0.order', 1)->assertJsonPath('rounds.0.lines.0.destination', 'Grill');
+    foreach (['request-payment', 'resume-ordering'] as $action) {
+        $review = $sent->json('checkoutReview');
+        ($this->order)($action, compact('bill', 'review'))->assertForbidden();
+        $sent = $this->postJson($url.'/orders', compact('action', 'bill', 'review'))->assertOk()->assertJsonMissingPath('issue');
+    }
     ($this->send)(($this->add)($this->burger)->json('review'))->assertJsonPath('rounds.0.order', 1)
         ->assertJsonPath('rounds.0.lines.0.destination', 'General preparation');
     $next = $this->branch->tables()->create(['name' => '8']);
@@ -212,6 +291,10 @@ it('keeps visits separate and rejects the owner after reassignment or visit end'
     $visit = DB::table('bills')->where('id', $this->bill);
     $original = $visit->value('waiter_id');
     $visit->update(['waiter_id' => $waiter->id]);
+    ($this->order)('view')->assertJsonMissingPath('checkoutReview');
+    foreach (['request-payment', 'resume-ordering', 'discard'] as $action) {
+        ($this->order)($action, ['review' => $first->json('review')])->assertForbidden();
+    }
     ($this->order)('remove', ['line' => $first->json('draft.0.id'), 'version' => 1])->assertForbidden();
     ($this->order)('send', ['review' => $first->json('review')])->assertForbidden();
     $visit->update(['waiter_id' => $original, 'visit_ended_at' => now()]);

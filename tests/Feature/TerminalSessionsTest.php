@@ -183,6 +183,9 @@ it('checks opening and bill visibility separately at the current branch in both 
     $taking = $grant('orders:take', $this->branch->id);
     $this->postJson($orders, ['screen' => (string) Str::uuid()] + $add)->assertConflict();
     $draft = $this->postJson($orders, $screen + $add)->assertOk()->assertJsonCount(1, 'actor.orders.draft')->json('actor.orders');
+    foreach (['request-payment', 'discard', 'resume-ordering'] as $action) {
+        $this->postJson($orders, $screen + ['action' => $action, 'bill' => $add['bill'], 'review' => $draft['review']])->assertForbidden();
+    }
     $this->time = $this->time->addSeconds(2);
     $this->postJson($orders, $screen + $add + ['automatic_retry' => true])->assertOk()
         ->assertJsonPath('actor.remaining', 118000)->assertJsonCount(1, 'actor.orders.draft');

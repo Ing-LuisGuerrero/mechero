@@ -20,7 +20,7 @@ final class OrderRequest
             'version' => 'required_if:action,edit,remove|integer:strict|min:1',
             'quantity' => 'required_if:action,add,edit|integer:strict|between:1,9999',
             'note' => 'present_if:action,edit|nullable|string|max:1000',
-            'review' => 'required_if:action,send|string|size:64',
+            'review' => 'required_if:action,send,discard,request-payment,resume-ordering|string|size:64',
         ]);
         $data['action'] = OrderAction::from($data['action']);
 

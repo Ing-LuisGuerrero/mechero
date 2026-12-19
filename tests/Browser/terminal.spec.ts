@@ -1168,6 +1168,143 @@ test('personal Service and a stale terminal see the same party without exposing 
     await context.close();
 });
 
+test('the assigned owner reviews unsent dishes and resumes the same bill across Service and a terminal', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    test.setTimeout(60000);
+    sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
+        SELECT branch_id, 'Booth', CURRENT_TIMESTAMP, 1 FROM dining_tables WHERE name='Window'
+        AND branch_id IN (SELECT branches.id FROM branches JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
+    const personal = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+        viewport: { width: 375, height: 812 },
+    });
+    await openService(page, personal);
+    await unlock(page, 'Inés Luna', '731905');
+    await signIn(personal, '/service-login', 'terminal@example.test');
+    await personal.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    const click = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true }).click();
+    await click(personal, 'Open bill · Booth');
+    await personal.getByLabel('Guest count').fill('2');
+    await click(personal, 'Open bill');
+    await click(personal, 'Open menu · Booth');
+    for (const product of ['Burger', 'Burger', 'Citrus salad', 'Espresso'])
+        await click(personal, `Quick add ${product}`);
+    await reviewOrder(personal);
+    await click(personal, 'Send to preparation · 380.00');
+    await expect(personal.getByText('MXN 380.00')).toBeVisible();
+    const dessert = async () => {
+        await click(personal, 'Back to menu');
+        await click(personal, 'Quick add Chocolate cake');
+        await reviewOrder(personal);
+        await click(personal, 'Request payment');
+        await expect(personal.getByText('1 × Chocolate cake')).toBeVisible();
+        await expect(
+            personal.getByRole('button', { name: 'Discard unsent items' }),
+        ).toBeEnabled();
+    };
+    await dessert();
+    await click(personal, 'Back to order');
+    await expect(
+        personal.getByRole('button', { name: 'Edit Chocolate cake' }),
+    ).toBeVisible();
+    await page.reload();
+    await click(page, 'Open menu · Booth');
+    await reviewOrder(page);
+    await expect(page.getByText('1 × Chocolate cake')).toBeVisible();
+    await click(personal, 'Request payment');
+    await expect(
+        personal.getByRole('button', { name: 'Discard unsent items' }),
+    ).toBeEnabled();
+    await click(page, 'Increase Chocolate cake');
+    await expect(page.getByText('2 × Chocolate cake')).toBeVisible();
+    await click(personal, 'Discard unsent items');
+    await expect(personal.getByText(/This bill changed/)).toBeVisible();
+    await expect(personal.getByText('2 × Chocolate cake')).toBeVisible();
+    await click(personal, 'Decrease Chocolate cake');
+    await click(personal, 'Request payment');
+    await click(personal, 'Discard unsent items');
+    await expect(
+        personal.getByRole('button', { name: 'Confirm payment request' }),
+    ).toBeEnabled();
+    await expect(personal.getByText('MXN 380.00')).toBeVisible();
+    await click(personal, 'Confirm payment request');
+    await expect(
+        personal.getByRole('heading', { name: 'Awaiting payment' }),
+    ).toBeVisible();
+    await click(page, 'Send to preparation · 190.00');
+    await expect(
+        page.getByRole('heading', { name: 'Awaiting payment' }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Awaiting payment')).toBeVisible();
+    await click(page, 'List');
+    await expect(page.getByText('Awaiting payment')).toBeVisible();
+    await click(page, 'View bill details · Booth');
+    await expect(page.getByText('MXN 380.00')).toBeVisible();
+    await expect(
+        page.getByText('Pending', { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Update guest count' }),
+    ).toHaveCount(0);
+    await click(page, 'Resume ordering');
+    await expect(page.getByLabel('Search menu')).toBeVisible();
+    await personal.reload();
+    await click(personal, 'Open menu · Booth');
+    await reviewOrder(personal);
+    await dessert();
+    await click(personal, 'Send to preparation · 95.00');
+    await expect(personal.getByText('MXN 475.00')).toBeVisible();
+    await click(personal, 'Confirm payment request');
+    await expect(
+        personal.getByRole('heading', { name: 'Awaiting payment' }),
+    ).toBeVisible();
+    await page.reload();
+    await click(page, 'View bill details · Booth');
+    await click(page, 'Resume ordering');
+    await click(page, 'Quick add Water');
+    await reviewOrder(page);
+    await click(page, 'Send to preparation · 10.00');
+    await expect(page.getByText('MXN 485.00')).toBeVisible();
+    await click(page, 'Request payment');
+    await expect(
+        page.getByRole('button', { name: 'Confirm payment request' }),
+    ).toBeEnabled();
+    const committed = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<void>();
+    await page.route(
+        '**/terminal/orders',
+        async (route) => {
+            const response = await route.fetch();
+            committed.resolve();
+            await deliver.promise;
+            await route.fulfill({ response });
+        },
+        { times: 1 },
+    );
+    await click(page, 'Confirm payment request');
+    await committed.promise;
+    await click(page, 'Switch employee');
+    await unlock(page, 'Ana López', '385107');
+    await expect(page.getByText('Awaiting payment')).toBeVisible();
+    deliver.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+    await expect(page.getByRole('complementary')).toHaveCount(0);
+    await expect(
+        page.getByRole('button', { name: 'Resume ordering' }),
+    ).toHaveCount(0);
+    await personal.reload();
+    await click(personal, 'View bill details · Booth');
+    await expect(personal.getByText('MXN 485.00')).toBeVisible();
+    await expect(personal.getByText('Ready', { exact: true })).toBeVisible();
+    await personal.close();
+});
+
 test('a narrow menu identifies the table and returns to its place in either layout', async ({
     page,
 }) => {

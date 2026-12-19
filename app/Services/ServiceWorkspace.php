@@ -47,8 +47,8 @@ final readonly class ServiceWorkspace
 
     private function updateGuestCount(Branch $branch, int $member, Seating $seating): bool
     {
-        // Open bills are the visits that have not ended. Table deactivation does not end a visit.
         $updated = DB::table('bills')->where('id', $seating->visit)->whereNull('visit_ended_at')
+            ->where('awaiting_payment', false)
             ->whereIn('dining_table_id', $branch->tables()->whereKey($seating->table)->select('id'))
             ->where('waiter_id', $member)->where('guest_count', $seating->previous)
             ->update(['guest_count' => $seating->guests]);
@@ -87,7 +87,7 @@ final readonly class ServiceWorkspace
             ->whereIn('dining_table_id', $branch->tables()->select('id'))
             ->join('team_members', 'team_members.id', '=', 'bills.waiter_id')
             ->leftJoin('users', 'users.id', '=', 'team_members.user_id')
-            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'team_members.user_id', 'users.name as waiter'])->keyBy('dining_table_id');
+            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'awaiting_payment', 'team_members.user_id', 'users.name as waiter'])->keyBy('dining_table_id');
         $now = $this->clock->now();
         $zones = $branch->zones()->whereNotNull('applied_at')->get(['id', 'name'])->keyBy('id');
         $floor = $branch->tables()->whereNotNull('applied_at')
@@ -108,10 +108,13 @@ final readonly class ServiceWorkspace
                     'inactive' => ! $table->is_active, 'guests' => $visit->guest_count,
                     'elapsed' => (int) $opened->diffInSeconds($now),
                 ];
-                if ($canUpdate && $visit->user_id === $actor->id) {
+                if ($visit->awaiting_payment) {
+                    $row['visit']['awaitingPayment'] = true;
+                }
+                if (! $visit->awaiting_payment && $canUpdate && $visit->user_id === $actor->id) {
                     $row['visit']['editableId'] = $visit->id;
                 }
-                if ($ordering && $visit->user_id === $actor->id) {
+                if (! $visit->awaiting_payment && $ordering && $visit->user_id === $actor->id) {
                     $row['orderBill'] = $visit->id;
                 }
                 if ($details) {

@@ -53,6 +53,8 @@ it('rejects empty, unsupported or invalid custom Service grants', function (arra
     $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])->assertUnprocessable()->assertJsonMissingPath('ticket');
 })->with([
     [[]], [['dashboard:access' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['bills:request-payment' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['bills:resume-ordering' => ['scope' => 'all_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'restaurant', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],

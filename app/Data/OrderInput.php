@@ -17,7 +17,7 @@ final readonly class OrderInput
             || ($action === OrderAction::Add && $product < 1)
             || (in_array($action, [OrderAction::Edit, OrderAction::Remove], true) && ($line < 1 || $version < 1))
             || (in_array($action, [OrderAction::Add, OrderAction::Edit], true) && ($quantity < 1 || $quantity > 9999))
-            || ($action === OrderAction::Send && ! $review)) {
+            || (in_array($action, [OrderAction::Send, OrderAction::Discard, OrderAction::RequestPayment, OrderAction::ResumeOrdering], true) && ! $review)) {
             throw new InvalidArgumentException('Incomplete order operation.');
         }
     }
