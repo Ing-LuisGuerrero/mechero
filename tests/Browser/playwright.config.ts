@@ -16,6 +16,7 @@ export default defineConfig({
     use: {
         baseURL,
         ignoreHTTPSErrors: true,
+        trace: 'retain-on-failure',
         launchOptions: { executablePath: process.env.CHROMIUM_PATH },
     },
     webServer: [
