@@ -693,17 +693,44 @@ function DraftItem({
     );
 }
 
+// Start each replacement set of actions disabled, even when a floor update
+// remounts the ticket. A repeated tap must not activate the new control.
+function TicketFooter({
+    children,
+    guarded,
+    busy,
+}: {
+    children: ReactNode;
+    guarded: boolean;
+    busy: boolean;
+}) {
+    const [settling, setSettling] = useState(guarded);
+    useEffect(() => {
+        if (!settling) return;
+        const timer = window.setTimeout(() => setSettling(false), 500);
+        return () => window.clearTimeout(timer);
+    }, [settling]);
+    return (
+        <footer className="border-t pt-2">
+            <fieldset
+                className="grid min-w-0 gap-1.5"
+                disabled={busy || settling}
+            >
+                {children}
+            </fieldset>
+        </footer>
+    );
+}
+
 function CheckoutActions({
     orders,
     review,
-    busy,
     checkout,
     apply,
     onReview,
 }: {
     orders: Orders;
     review: string;
-    busy: boolean;
     checkout: boolean;
     apply: (operation: Operation) => void;
     onReview: (active: boolean) => void;
@@ -712,7 +739,6 @@ function CheckoutActions({
         return (
             <Button
                 className={primary}
-                disabled={busy}
                 onClick={() => apply({ action: 'resume-ordering', review })}
             >
                 Resume ordering
@@ -723,7 +749,6 @@ function CheckoutActions({
             <Button
                 variant={orders.draft.length ? 'outline' : 'default'}
                 className={orders.draft.length ? 'h-12 rounded-2xl' : primary}
-                disabled={busy}
                 onClick={() => onReview(true)}
             >
                 <ReceiptText /> Request payment
@@ -734,7 +759,6 @@ function CheckoutActions({
             {!orders.draft.length ? (
                 <Button
                     className={primary}
-                    disabled={busy}
                     onClick={() => apply({ action: 'request-payment', review })}
                 >
                     Confirm payment request
@@ -744,7 +768,6 @@ function CheckoutActions({
                     <Button
                         variant="outline"
                         className="h-12 rounded-2xl text-red-800 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200"
-                        disabled={busy}
                         onClick={() => apply({ action: 'discard', review })}
                     >
                         <Trash2 /> Discard unsent items
@@ -754,7 +777,6 @@ function CheckoutActions({
             <Button
                 variant="ghost"
                 className="h-11 rounded-2xl"
-                disabled={busy}
                 onClick={() => onReview(false)}
             >
                 Back to order
@@ -799,7 +821,6 @@ export default function BillOrders({
     const [rejected, setRejected] = useState<Change>();
     const [review, setReview] = useState(false);
     const [checkout, setCheckout] = useState(false);
-    const [settling, setSettling] = useState(false);
     const reviewChanges =
         orders?.issue === 'bill-changed' && !orders.awaitingPayment;
     const items = useRef<HTMLDivElement>(null);
@@ -849,18 +870,11 @@ export default function BillOrders({
             if (controller.signal.aborted) return;
             const checking = intent.action === 'review-checkout';
             const next: Orders =
-                checking && response.checkoutReview !== orders?.checkoutReview
+                (checking || (reviewChanges && operation.action === 'view')) &&
+                response.checkoutReview !== orders?.checkoutReview
                     ? { ...response, issue: 'bill-changed' }
                     : response;
             setOrders(next);
-            // A tap aimed at the previous ticket must not trigger a replacement action.
-            if (
-                checking ||
-                (checkout &&
-                    (operation.action === 'discard' ||
-                        operation.action === 'send'))
-            )
-                setSettling(true);
             if (
                 !next.checkoutReview ||
                 next.awaitingPayment ||
@@ -923,11 +937,6 @@ export default function BillOrders({
             running.current = null;
         };
     }, [bill]);
-    useEffect(() => {
-        if (!settling) return;
-        const timer = window.setTimeout(() => setSettling(false), 500);
-        return () => window.clearTimeout(timer);
-    }, [settling]);
     useEffect(() => {
         if (!failed || navigator.onLine) return;
         const resume = () => void apply(failed.operation, failed.id, true);
@@ -1219,7 +1228,11 @@ export default function BillOrders({
                                     </>
                                 )}
                             </div>
-                            <footer className="grid gap-1.5 border-t pt-2">
+                            <TicketFooter
+                                key={`${orders.checkoutReview}:${checkout}:${reviewChanges}`}
+                                guarded={!!orders.checkoutReview}
+                                busy={busy}
+                            >
                                 {orders.total !== undefined && (
                                     <strong className="flex flex-wrap justify-between gap-1 text-base">
                                         <span>Confirmed total</span>
@@ -1231,7 +1244,6 @@ export default function BillOrders({
                                 {reviewChanges && (
                                     <Button
                                         className={primary}
-                                        disabled={busy || settling}
                                         onClick={() =>
                                             void apply({ action: 'view' })
                                         }
@@ -1245,13 +1257,9 @@ export default function BillOrders({
                                     orders.draft.length > 0 && (
                                         <Button
                                             className={primary}
-                                            disabled={
-                                                busy ||
-                                                settling ||
-                                                orders.draft.some(
-                                                    (item) => !item.available,
-                                                )
-                                            }
+                                            disabled={orders.draft.some(
+                                                (item) => !item.available,
+                                            )}
                                             onClick={() =>
                                                 void apply({
                                                     action: 'send',
@@ -1269,7 +1277,6 @@ export default function BillOrders({
                                         <CheckoutActions
                                             orders={orders}
                                             review={orders.checkoutReview}
-                                            busy={busy || settling}
                                             checkout={checkout}
                                             apply={apply}
                                             onReview={(active) => {
@@ -1282,7 +1289,7 @@ export default function BillOrders({
                                             }}
                                         />
                                     )}
-                            </footer>
+                            </TicketFooter>
                         </>
                     )}
                 </aside>

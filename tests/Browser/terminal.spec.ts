@@ -1169,7 +1169,6 @@ test('personal Service and a stale terminal see the same party without exposing 
 });
 
 test('the assigned owner reviews unsent dishes and resumes the same bill across Service and a terminal', async ({
-    page,
     browser,
     baseURL,
 }) => {
@@ -1177,6 +1176,11 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
         SELECT branch_id, 'Booth', CURRENT_TIMESTAMP, 1 FROM dining_tables WHERE name='Window'
         AND branch_id IN (SELECT branches.id FROM branches JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
+    const page = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+        hasTouch: true,
+    });
     const personal = await browser.newPage({
         baseURL,
         ignoreHTTPSErrors: true,
@@ -1229,48 +1233,58 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     ).toBeEnabled();
     await click(page, 'Increase Chocolate cake');
     await expect(page.getByText('2 × Chocolate cake')).toBeVisible();
-    const doubleTapDiscard = async () => {
-        const discard = personal.getByRole('button', {
-            name: 'Discard unsent items',
-        });
-        await expect(discard).toBeEnabled();
-        const box = (await discard.boundingBox())!;
+    const doubleTap = async (tab: Page, name: string, replacement: string) => {
+        const button = tab.getByRole('button', { name, exact: true });
+        await expect(button).toBeEnabled();
+        const box = (await button.boundingBox())!;
         const tap = () =>
-            personal.touchscreen.tap(
-                box.x + box.width / 2,
-                box.y + box.height / 2,
-            );
-        const response = personal.waitForResponse(
-            (r) =>
-                r.url().endsWith('/orders') &&
-                r.request().postDataJSON().action === 'discard',
-        );
+            tab.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
         await tap();
-        await response;
-        await expect(discard).toBeHidden();
-        // The second tap lands after the next action has replaced Discard.
-        await personal.waitForTimeout(160);
+        const next = tab.getByRole('button', {
+            name: replacement,
+            exact: true,
+        });
+        await expect(next).toBeVisible();
+        await expect(next).toBeDisabled();
+        // Land on the replacement action, even when the ticket remounts.
+        await tab.waitForTimeout(160);
         await tap();
+        await expect(next).toBeEnabled();
     };
-    await doubleTapDiscard();
+    await doubleTap(personal, 'Discard unsent items', 'Review changes');
     await expect(personal.getByText(/This bill changed/)).toBeVisible();
     await expect(personal.getByText('2 × Chocolate cake')).toBeVisible();
     await expect(
         personal.getByRole('button', { name: /Send to preparation/ }),
     ).toHaveCount(0);
+    await personal.setViewportSize({ width: 568, height: 320 });
+    await click(page, 'Increase Chocolate cake');
+    await expect(page.getByText('3 × Chocolate cake')).toBeVisible();
     await click(personal, 'Review changes');
+    await expect(personal.getByText('3 × Chocolate cake')).toBeVisible();
+    await expect(
+        personal.getByRole('button', { name: /Send to preparation/ }),
+    ).toHaveCount(0);
+    await doubleTap(personal, 'Review changes', 'Send to preparation · 285.00');
+    await expect(personal.getByText('MXN 380.00')).toBeVisible();
+    await personal.setViewportSize({ width: 375, height: 812 });
+    await click(personal, 'Decrease Chocolate cake');
+    await expect(personal.getByText('2 × Chocolate cake')).toBeVisible();
     await click(personal, 'Decrease Chocolate cake');
     await click(personal, 'Request payment');
-    await doubleTapDiscard();
-    await expect(
-        personal.getByRole('button', { name: 'Confirm payment request' }),
-    ).toBeEnabled();
+    await doubleTap(
+        personal,
+        'Discard unsent items',
+        'Confirm payment request',
+    );
     await expect(personal.getByText('MXN 380.00')).toBeVisible();
-    await click(personal, 'Confirm payment request');
+    await personal.setViewportSize({ width: 568, height: 320 });
+    await doubleTap(personal, 'Confirm payment request', 'Resume ordering');
+    await personal.setViewportSize({ width: 375, height: 812 });
     await expect(
         personal.getByRole('heading', { name: 'Awaiting payment' }),
     ).toBeVisible();
-    await click(page, 'Send to preparation · 190.00');
+    await click(page, 'Send to preparation · 285.00');
     await expect(
         page.getByRole('heading', { name: 'Awaiting payment' }),
     ).toBeVisible();
@@ -1415,6 +1429,14 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await expect(
         personal.getByRole('button', { name: 'Edit Chocolate cake' }),
     ).toBeVisible();
+    await click(page, 'Send to preparation · 95.00');
+    await expect(page.getByText('MXN 700.00')).toBeVisible();
+    await page.setViewportSize({ width: 568, height: 320 });
+    await click(page, 'Request payment');
+    await doubleTap(page, 'Confirm payment request', 'Resume ordering');
+    await page.reload();
+    await expect(page.getByText('Awaiting payment')).toBeVisible();
+    await page.close();
     await personal.close();
 });
 
