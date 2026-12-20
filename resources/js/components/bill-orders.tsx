@@ -57,6 +57,7 @@ type Operation =
           review: string;
       }
     | ({ action: 'add'; product: number } & Dish);
+type TicketOperation = Operation | { action: 'review-checkout' };
 export type Orders = {
     canOrder: boolean;
     awaitingPayment: boolean;
@@ -782,9 +783,10 @@ export default function BillOrders({
     children: ReactNode;
 }) {
     const [orders, setOrders] = useState<Orders>();
-    const [busy, setBusy] = useState(false);
+    const [pending, setPending] = useState<TicketOperation['action']>();
+    const busy = pending !== undefined;
     const [failed, setFailed] = useState<{
-        operation: Operation;
+        operation: TicketOperation;
         id?: string;
     }>();
     const [reconnecting, setReconnecting] = useState(false);
@@ -822,20 +824,22 @@ export default function BillOrders({
         setRejected(undefined);
     }
     async function apply(
-        operation: Operation,
+        intent: TicketOperation,
         id?: string,
         resumedOnline = false,
     ) {
         if (running.current) return;
         const controller = new AbortController();
         running.current = controller;
+        const operation: Operation =
+            intent.action === 'review-checkout' ? { action: 'view' } : intent;
         if (operation.action !== 'view' && !('review' in operation))
             id ??= randomUuid();
         const payload = { bill, ...operation, operation: id };
-        setBusy(true);
+        setPending(intent.action);
         setFailed(undefined);
         try {
-            const next = await requestWithRetries(
+            const response = await requestWithRetries(
                 request,
                 payload,
                 controller.signal,
@@ -843,11 +847,18 @@ export default function BillOrders({
                 resumedOnline,
             );
             if (controller.signal.aborted) return;
+            const checking = intent.action === 'review-checkout';
+            const next: Orders =
+                checking && response.checkoutReview !== orders?.checkoutReview
+                    ? { ...response, issue: 'bill-changed' }
+                    : response;
             setOrders(next);
-            // A second tap must not activate the control replacing Send or Discard.
+            // A tap aimed at the previous ticket must not trigger a replacement action.
             if (
-                checkout &&
-                (operation.action === 'discard' || operation.action === 'send')
+                checking ||
+                (checkout &&
+                    (operation.action === 'discard' ||
+                        operation.action === 'send'))
             )
                 setSettling(true);
             if (
@@ -857,6 +868,7 @@ export default function BillOrders({
                 next.alreadySent
             )
                 setCheckout(false);
+            else if (checking) setCheckout(true);
             if (operation.action === 'resume-ordering' && !next.issue)
                 setReview(false);
             if (
@@ -884,12 +896,12 @@ export default function BillOrders({
             }
         } catch {
             if (controller.signal.aborted) return;
-            setFailed({ operation, id });
+            setFailed({ operation: intent, id });
             if (!detail) requestAnimationFrame(showTicket);
         } finally {
             if (running.current === controller) {
                 running.current = null;
-                setBusy(false);
+                setPending(undefined);
                 setReconnecting(false);
             }
         }
@@ -1016,11 +1028,14 @@ export default function BillOrders({
                 >
                     {failed ? (
                         <div role="alert" className="grid gap-3">
-                            {failed.operation.action === 'view'
+                            {failed.operation.action === 'view' ||
+                            failed.operation.action === 'review-checkout'
                                 ? 'Could not load the bill.'
                                 : 'Could not confirm the change. You can safely retry.'}
                             <Button onClick={retry}>Retry</Button>
                         </div>
+                    ) : pending === 'review-checkout' ? (
+                        <p role="status">Checking total and unsent items…</p>
                     ) : !orders ? (
                         <p role="status">Loading items…</p>
                     ) : (
@@ -1258,12 +1273,12 @@ export default function BillOrders({
                                             checkout={checkout}
                                             apply={apply}
                                             onReview={(active) => {
-                                                setCheckout(active);
                                                 showTicket();
                                                 if (active)
                                                     void apply({
-                                                        action: 'view',
+                                                        action: 'review-checkout',
                                                     });
+                                                else setCheckout(false);
                                             }}
                                         />
                                     )}

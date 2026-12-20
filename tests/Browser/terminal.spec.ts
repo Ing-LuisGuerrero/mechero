@@ -1359,6 +1359,62 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await click(personal, 'Add to unsent · 120.00');
     await reviewOrder(personal);
     await expect(personal.getByText('No onion', { exact: true })).toBeVisible();
+
+    await click(page, 'Switch employee');
+    await unlock(page, 'Inés Luna', '731905');
+    await click(page, 'Open menu · Booth');
+    await reviewOrder(page);
+    const reviewAfterChange = async () => {
+        const release = Promise.withResolvers<void>();
+        await personal.route(
+            '**/orders',
+            async (route) => {
+                const response = await route.fetch();
+                await release.promise;
+                await route.fulfill({ response });
+            },
+            { times: 1 },
+        );
+        await click(personal, 'Request payment');
+        const ticket = personal.getByRole('complementary');
+        try {
+            await expect(
+                ticket.getByText('Checking total and unsent items…'),
+            ).toBeVisible();
+            await expect(ticket.getByRole('button')).toHaveCount(0);
+        } finally {
+            release.resolve();
+        }
+        await expect(ticket.getByText(/This bill changed/)).toBeVisible();
+        await expect(ticket.getByText('MXN 605.00')).toBeVisible();
+        await expect(
+            ticket.getByRole('button', {
+                name: /Discard unsent items|Confirm payment request|Send to preparation/,
+            }),
+        ).toHaveCount(0);
+        // Confirm and Discard used to swap under this exact touch point.
+        await personal.touchscreen.tap(187, 730);
+        await expect(
+            ticket.getByRole('button', { name: 'Review changes' }),
+        ).toBeEnabled();
+        await click(personal, 'Review changes');
+        await expect(
+            ticket.getByRole('button', { name: 'Request payment' }),
+        ).toBeEnabled();
+    };
+    await click(page, 'Send to preparation · 120.00');
+    await expect(page.getByText('MXN 605.00')).toBeVisible();
+    await reviewAfterChange();
+    await click(page, 'Back to menu');
+    await click(page, 'Quick add Chocolate cake');
+    await reviewOrder(page);
+    await expect(
+        page.getByRole('button', { name: 'Edit Chocolate cake' }),
+    ).toBeVisible();
+    await reviewAfterChange();
+    await expect(
+        personal.getByRole('button', { name: 'Edit Chocolate cake' }),
+    ).toBeVisible();
     await personal.close();
 });
 
