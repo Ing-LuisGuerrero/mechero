@@ -7,6 +7,36 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@media (height < 31rem) {
+    #order-ticket {
+        overflow-y: auto;
+    }
+
+    #order-ticket > div {
+        flex-shrink: 0;
+        overflow: visible;
+    }
+
+    @media (width >= 33rem) {
+        #order-ticket {
+            flex-direction: row;
+            gap: 1rem;
+        }
+
+        #order-ticket > div {
+            min-width: 0;
+            flex: 1;
+            overflow-y: auto;
+        }
+
+        #order-ticket > footer {
+            width: 15rem;
+            align-content: start;
+            overflow-y: auto;
+        }
+    }
+}
+
 @media (width < 64rem) {
     .dish-sheet[data-state='open'] {
         --compact: calc(332px + var(--feedback, 0px));

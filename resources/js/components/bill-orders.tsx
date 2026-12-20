@@ -797,6 +797,9 @@ export default function BillOrders({
     const [rejected, setRejected] = useState<Change>();
     const [review, setReview] = useState(false);
     const [checkout, setCheckout] = useState(false);
+    const [settling, setSettling] = useState(false);
+    const reviewChanges =
+        orders?.issue === 'bill-changed' && !orders.awaitingPayment;
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<AbortController | null>(null);
     // An autosave can return after the waiter has continued typing.
@@ -811,6 +814,7 @@ export default function BillOrders({
     }
     function showTicket() {
         setReview(true);
+        items.current?.parentElement?.scrollTo({ top: 0 });
         items.current?.scrollTo({ top: 0 });
     }
     function dismiss() {
@@ -840,6 +844,12 @@ export default function BillOrders({
             );
             if (controller.signal.aborted) return;
             setOrders(next);
+            // A second tap must not activate the control replacing Send or Discard.
+            if (
+                checkout &&
+                (operation.action === 'discard' || operation.action === 'send')
+            )
+                setSettling(true);
             if (
                 !next.checkoutReview ||
                 next.awaitingPayment ||
@@ -901,6 +911,11 @@ export default function BillOrders({
             running.current = null;
         };
     }, [bill]);
+    useEffect(() => {
+        if (!settling) return;
+        const timer = window.setTimeout(() => setSettling(false), 500);
+        return () => window.clearTimeout(timer);
+    }, [settling]);
     useEffect(() => {
         if (!failed || navigator.onLine) return;
         const resume = () => void apply(failed.operation, failed.id, true);
@@ -1034,6 +1049,7 @@ export default function BillOrders({
                                         {children}
                                         {editGuests &&
                                             !orders.awaitingPayment &&
+                                            !reviewChanges &&
                                             !checkout && (
                                                 <Button
                                                     variant="ghost"
@@ -1148,7 +1164,8 @@ export default function BillOrders({
                                                         }
                                                         edit={
                                                             orders.canOrder &&
-                                                            !checkout
+                                                            !checkout &&
+                                                            !reviewChanges
                                                                 ? () =>
                                                                       edit(item)
                                                                 : undefined
@@ -1196,13 +1213,26 @@ export default function BillOrders({
                                         </span>
                                     </strong>
                                 )}
+                                {reviewChanges && (
+                                    <Button
+                                        className={primary}
+                                        disabled={busy || settling}
+                                        onClick={() =>
+                                            void apply({ action: 'view' })
+                                        }
+                                    >
+                                        Review changes
+                                    </Button>
+                                )}
                                 {orders.canOrder &&
+                                    !reviewChanges &&
                                     !conflict &&
                                     orders.draft.length > 0 && (
                                         <Button
                                             className={primary}
                                             disabled={
                                                 busy ||
+                                                settling ||
                                                 orders.draft.some(
                                                     (item) => !item.available,
                                                 )
@@ -1218,21 +1248,25 @@ export default function BillOrders({
                                             {subtotal(orders.draft)}
                                         </Button>
                                     )}
-                                {orders.checkoutReview && !conflict && (
-                                    <CheckoutActions
-                                        orders={orders}
-                                        review={orders.checkoutReview}
-                                        busy={busy}
-                                        checkout={checkout}
-                                        apply={apply}
-                                        onReview={(active) => {
-                                            setCheckout(active);
-                                            showTicket();
-                                            if (active)
-                                                void apply({ action: 'view' });
-                                        }}
-                                    />
-                                )}
+                                {orders.checkoutReview &&
+                                    !conflict &&
+                                    !reviewChanges && (
+                                        <CheckoutActions
+                                            orders={orders}
+                                            review={orders.checkoutReview}
+                                            busy={busy || settling}
+                                            checkout={checkout}
+                                            apply={apply}
+                                            onReview={(active) => {
+                                                setCheckout(active);
+                                                showTicket();
+                                                if (active)
+                                                    void apply({
+                                                        action: 'view',
+                                                    });
+                                            }}
+                                        />
+                                    )}
                             </footer>
                         </>
                     )}

@@ -107,8 +107,31 @@ export default function ServiceBranch({
                         table &&
                         !!table.visit?.awaitingPayment !==
                             orders.awaitingPayment
-                    )
+                    ) {
+                        // Apply the ticket identity before accepting new input. A late
+                        // floor refresh for this transition must not remount the menu.
+                        setFloor((latest) => ({
+                            ...latest,
+                            tables: latest.tables?.map((row) =>
+                                row.bill?.id === data.bill && row.visit
+                                    ? {
+                                          ...row,
+                                          orderBill: orders.canOrder
+                                              ? data.bill
+                                              : undefined,
+                                          visit: {
+                                              ...row.visit,
+                                              awaitingPayment:
+                                                  orders.awaitingPayment ||
+                                                  undefined,
+                                              editableId: undefined,
+                                          },
+                                      }
+                                    : row,
+                            ),
+                        }));
                         void refreshFloor();
+                    }
                     return orders;
                 }}
             >

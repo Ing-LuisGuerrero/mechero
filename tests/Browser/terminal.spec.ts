@@ -1181,6 +1181,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         baseURL,
         ignoreHTTPSErrors: true,
         viewport: { width: 375, height: 812 },
+        hasTouch: true,
     });
     await openService(page, personal);
     await unlock(page, 'Inés Luna', '731905');
@@ -1208,6 +1209,12 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         ).toBeEnabled();
     };
     await dessert();
+    await personal.setViewportSize({ width: 568, height: 320 });
+    const cake = personal.getByText('1 × Chocolate cake');
+    await cake.scrollIntoViewIfNeeded();
+    await expect(cake).toBeInViewport({ ratio: 1 });
+    await expect(personal.getByText('MXN 380.00')).toBeInViewport({ ratio: 1 });
+    await personal.setViewportSize({ width: 375, height: 812 });
     await click(personal, 'Back to order');
     await expect(
         personal.getByRole('button', { name: 'Edit Chocolate cake' }),
@@ -1222,12 +1229,39 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     ).toBeEnabled();
     await click(page, 'Increase Chocolate cake');
     await expect(page.getByText('2 × Chocolate cake')).toBeVisible();
-    await click(personal, 'Discard unsent items');
+    const doubleTapDiscard = async () => {
+        const discard = personal.getByRole('button', {
+            name: 'Discard unsent items',
+        });
+        await expect(discard).toBeEnabled();
+        const box = (await discard.boundingBox())!;
+        const tap = () =>
+            personal.touchscreen.tap(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+            );
+        const response = personal.waitForResponse(
+            (r) =>
+                r.url().endsWith('/orders') &&
+                r.request().postDataJSON().action === 'discard',
+        );
+        await tap();
+        await response;
+        await expect(discard).toBeHidden();
+        // The second tap lands after the next action has replaced Discard.
+        await personal.waitForTimeout(160);
+        await tap();
+    };
+    await doubleTapDiscard();
     await expect(personal.getByText(/This bill changed/)).toBeVisible();
     await expect(personal.getByText('2 × Chocolate cake')).toBeVisible();
+    await expect(
+        personal.getByRole('button', { name: /Send to preparation/ }),
+    ).toHaveCount(0);
+    await click(personal, 'Review changes');
     await click(personal, 'Decrease Chocolate cake');
     await click(personal, 'Request payment');
-    await click(personal, 'Discard unsent items');
+    await doubleTapDiscard();
     await expect(
         personal.getByRole('button', { name: 'Confirm payment request' }),
     ).toBeEnabled();
@@ -1302,6 +1336,29 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await click(personal, 'View bill details · Booth');
     await expect(personal.getByText('MXN 485.00')).toBeVisible();
     await expect(personal.getByText('Ready', { exact: true })).toBeVisible();
+    const floor = Promise.withResolvers<void>();
+    await personal.route('**/bills', async (route) => {
+        const response = await route.fetch();
+        // A guest count change makes the late floor render observable.
+        const json = await response.json();
+        json.tables.find(
+            (table: { name: string }) => table.name === 'Booth',
+        ).visit.guests = 3;
+        await floor.promise;
+        await route.fulfill({ response, json });
+    });
+    await click(personal, 'Resume ordering');
+    await personal.getByRole('button', { name: /Food Burger/ }).click();
+    await click(personal, 'Add note');
+    const note = personal.getByLabel('Note (optional)');
+    await note.fill('No onion');
+    floor.resolve();
+    await expect(personal.getByText('3 guests', { exact: true })).toBeVisible();
+    await personal.unrouteAll({ behavior: 'wait' });
+    await expect(note).toHaveValue('No onion');
+    await click(personal, 'Add to unsent · 120.00');
+    await reviewOrder(personal);
+    await expect(personal.getByText('No onion', { exact: true })).toBeVisible();
     await personal.close();
 });
 
