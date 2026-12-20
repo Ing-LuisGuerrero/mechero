@@ -17,6 +17,7 @@ import {
     useState,
     type ReactNode,
 } from 'react';
+import HoldButton from '@/components/hold-button';
 import ServiceDrawer from '@/components/service-drawer';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -695,14 +696,16 @@ function DraftItem({
 
 // Start each replacement set of actions disabled, even when a floor update
 // remounts the ticket. A repeated tap must not activate the new control.
-function TicketFooter({
+function GuardedActions({
     children,
     guarded,
-    busy,
+    busy = false,
+    className,
 }: {
     children: ReactNode;
     guarded: boolean;
-    busy: boolean;
+    busy?: boolean;
+    className: string;
 }) {
     const [settling, setSettling] = useState(guarded);
     useEffect(() => {
@@ -711,14 +714,9 @@ function TicketFooter({
         return () => window.clearTimeout(timer);
     }, [settling]);
     return (
-        <footer className="border-t pt-2">
-            <fieldset
-                className="grid min-w-0 gap-1.5"
-                disabled={busy || settling}
-            >
-                {children}
-            </fieldset>
-        </footer>
+        <fieldset className={className} disabled={busy || settling}>
+            {children}
+        </fieldset>
     );
 }
 
@@ -757,21 +755,24 @@ function CheckoutActions({
     return (
         <>
             {!orders.draft.length ? (
-                <Button
+                <HoldButton
                     className={primary}
-                    onClick={() => apply({ action: 'request-payment', review })}
+                    onConfirm={() =>
+                        apply({ action: 'request-payment', review })
+                    }
                 >
                     Confirm payment request
-                </Button>
+                </HoldButton>
             ) : (
                 orders.canOrder && (
-                    <Button
+                    <HoldButton
                         variant="outline"
+                        duration={1200}
                         className="h-12 rounded-2xl text-red-800 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200"
-                        onClick={() => apply({ action: 'discard', review })}
+                        onConfirm={() => apply({ action: 'discard', review })}
                     >
                         <Trash2 /> Discard unsent items
-                    </Button>
+                    </HoldButton>
                 )
             )}
             <Button
@@ -996,38 +997,43 @@ export default function BillOrders({
                 )}
             </header>
             {orders?.canOrder && (
-                <Catalog
-                    orders={orders}
-                    hidden={!catalog}
-                    pick={(product) =>
-                        setDetail({
-                            product,
-                            dish: { quantity: 1, note: null },
-                        })
-                    }
-                    quick={(p) =>
-                        void apply({
-                            action: 'add',
-                            product: p.id,
-                            quantity: 1,
-                            note: null,
-                        })
-                    }
-                    disabled={busy}
-                />
-            )}
-            {catalog && (
-                <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-                    <Button
-                        className={cn(primary, 'w-full rounded-full')}
-                        onClick={showTicket}
-                    >
-                        <ReceiptText />
-                        Review order{' '}
-                        {orders.draft.length > 0 &&
-                            `· ${subtotal(orders.draft)}`}
-                    </Button>
-                </div>
+                <GuardedActions
+                    className="contents"
+                    guarded={!!orders.checkoutReview}
+                >
+                    <Catalog
+                        orders={orders}
+                        hidden={!catalog}
+                        pick={(product) =>
+                            setDetail({
+                                product,
+                                dish: { quantity: 1, note: null },
+                            })
+                        }
+                        quick={(p) =>
+                            void apply({
+                                action: 'add',
+                                product: p.id,
+                                quantity: 1,
+                                note: null,
+                            })
+                        }
+                        disabled={busy}
+                    />
+                    {catalog && (
+                        <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+                            <Button
+                                className={cn(primary, 'w-full rounded-full')}
+                                onClick={showTicket}
+                            >
+                                <ReceiptText />
+                                Review order{' '}
+                                {orders.draft.length > 0 &&
+                                    `· ${subtotal(orders.draft)}`}
+                            </Button>
+                        </div>
+                    )}
+                </GuardedActions>
             )}
             {!catalog && (
                 <aside
@@ -1228,68 +1234,71 @@ export default function BillOrders({
                                     </>
                                 )}
                             </div>
-                            <TicketFooter
-                                key={`${orders.checkoutReview}:${checkout}:${reviewChanges}`}
-                                guarded={!!orders.checkoutReview}
-                                busy={busy}
-                            >
-                                {orders.total !== undefined && (
-                                    <strong className="flex flex-wrap justify-between gap-1 text-base">
-                                        <span>Confirmed total</span>
-                                        <span>
-                                            {orders.currency} {orders.total}
-                                        </span>
-                                    </strong>
-                                )}
-                                {reviewChanges && (
-                                    <Button
-                                        className={primary}
-                                        onClick={() =>
-                                            void apply({ action: 'view' })
-                                        }
-                                    >
-                                        Review changes
-                                    </Button>
-                                )}
-                                {orders.canOrder &&
-                                    !reviewChanges &&
-                                    !conflict &&
-                                    orders.draft.length > 0 && (
+                            <footer className="border-t pt-2">
+                                <GuardedActions
+                                    className="grid min-w-0 gap-1.5"
+                                    key={`${orders.checkoutReview}:${checkout}:${reviewChanges}`}
+                                    guarded={!!orders.checkoutReview}
+                                    busy={busy}
+                                >
+                                    {orders.total !== undefined && (
+                                        <strong className="flex flex-wrap justify-between gap-1 text-base">
+                                            <span>Confirmed total</span>
+                                            <span>
+                                                {orders.currency} {orders.total}
+                                            </span>
+                                        </strong>
+                                    )}
+                                    {reviewChanges && (
                                         <Button
                                             className={primary}
-                                            disabled={orders.draft.some(
-                                                (item) => !item.available,
-                                            )}
                                             onClick={() =>
-                                                void apply({
-                                                    action: 'send',
-                                                    review: orders.review,
-                                                })
+                                                void apply({ action: 'view' })
                                             }
                                         >
-                                            Send to preparation ·{' '}
-                                            {subtotal(orders.draft)}
+                                            Review changes
                                         </Button>
                                     )}
-                                {orders.checkoutReview &&
-                                    !conflict &&
-                                    !reviewChanges && (
-                                        <CheckoutActions
-                                            orders={orders}
-                                            review={orders.checkoutReview}
-                                            checkout={checkout}
-                                            apply={apply}
-                                            onReview={(active) => {
-                                                showTicket();
-                                                if (active)
+                                    {orders.canOrder &&
+                                        !reviewChanges &&
+                                        !conflict &&
+                                        orders.draft.length > 0 && (
+                                            <HoldButton
+                                                className={primary}
+                                                disabled={orders.draft.some(
+                                                    (item) => !item.available,
+                                                )}
+                                                onConfirm={() =>
                                                     void apply({
-                                                        action: 'review-checkout',
-                                                    });
-                                                else setCheckout(false);
-                                            }}
-                                        />
-                                    )}
-                            </TicketFooter>
+                                                        action: 'send',
+                                                        review: orders.review,
+                                                    })
+                                                }
+                                            >
+                                                Send to preparation ·{' '}
+                                                {subtotal(orders.draft)}
+                                            </HoldButton>
+                                        )}
+                                    {orders.checkoutReview &&
+                                        !conflict &&
+                                        !reviewChanges && (
+                                            <CheckoutActions
+                                                orders={orders}
+                                                review={orders.checkoutReview}
+                                                checkout={checkout}
+                                                apply={apply}
+                                                onReview={(active) => {
+                                                    showTicket();
+                                                    if (active)
+                                                        void apply({
+                                                            action: 'review-checkout',
+                                                        });
+                                                    else setCheckout(false);
+                                                }}
+                                            />
+                                        )}
+                                </GuardedActions>
+                            </footer>
                         </>
                     )}
                 </aside>
