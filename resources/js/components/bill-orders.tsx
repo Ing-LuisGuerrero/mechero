@@ -1264,6 +1264,7 @@ export default function BillOrders({
                                         !conflict &&
                                         orders.draft.length > 0 && (
                                             <HoldButton
+                                                key={orders.review}
                                                 className={primary}
                                                 disabled={orders.draft.some(
                                                     (item) => !item.available,

@@ -1,14 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogTitle,
-    DialogTrigger,
-} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 export default function HoldButton({
@@ -28,9 +19,13 @@ export default function HoldButton({
 }) {
     const fill = useRef<HTMLSpanElement>(null);
     const hold = useRef<Animation | null>(null);
+    const label = useId();
+    const hint = useId();
+    const [armed, setArmed] = useState(false);
     function cancel() {
         hold.current?.cancel();
         hold.current = null;
+        setArmed(false);
     }
     useEffect(() => {
         window.addEventListener('blur', cancel);
@@ -43,104 +38,88 @@ export default function HoldButton({
     }, []);
 
     return (
-        <Dialog>
-            <DialogTrigger asChild>
-                <Button
-                    type="button"
-                    variant={variant}
-                    className={cn(
-                        className,
-                        'relative isolate h-auto min-h-12 touch-manipulation flex-col gap-0 overflow-hidden py-1 whitespace-normal select-none [-webkit-touch-callout:none]',
-                    )}
-                    disabled={disabled}
-                    aria-description="Hold until the bar fills, or activate with the keyboard to confirm."
-                    onContextMenu={(event) => event.preventDefault()}
-                    onPointerDown={(event) => {
-                        const button = event.currentTarget;
-                        if (
-                            !event.isPrimary ||
-                            event.button !== 0 ||
-                            button.matches(':disabled')
-                        )
-                            return;
-                        button.setPointerCapture(event.pointerId);
-                        const animation = fill.current!.animate(
-                            [
-                                { transform: 'scaleX(0)' },
-                                { transform: 'scaleX(1)' },
-                            ],
-                            { duration, fill: 'forwards' },
-                        );
-                        hold.current = animation;
-                        animation.onfinish = () => {
-                            if (hold.current !== animation) return;
-                            cancel();
-                            if (
-                                button.isConnected &&
-                                !button.matches(':disabled') &&
-                                !document.hidden
-                            )
-                                onConfirm();
-                        };
-                    }}
-                    onPointerMove={(event) => {
-                        if (!hold.current) return;
-                        const { left, right, top, bottom } =
-                            event.currentTarget.getBoundingClientRect();
-                        if (
-                            event.clientX < left ||
-                            event.clientX > right ||
-                            event.clientY < top ||
-                            event.clientY > bottom
-                        )
-                            cancel();
-                    }}
-                    onPointerUp={cancel}
-                    onLostPointerCapture={cancel}
-                    onPointerCancel={cancel}
-                    onBlur={cancel}
-                    onKeyDown={(event) => {
-                        if (event.key === 'Escape') cancel();
-                    }}
-                    onClick={(event) => {
-                        // Keyboard and assistive activation have no pointer hold.
-                        if (event.detail !== 0) event.preventDefault();
-                    }}
-                >
-                    <span
-                        ref={fill}
-                        aria-hidden
-                        className={cn(
-                            'pointer-events-none absolute inset-0 -z-10 origin-left [transform:scaleX(0)]',
-                            variant === 'outline'
-                                ? 'bg-red-500/20'
-                                : 'bg-black/25',
-                        )}
-                    />
-                    <span className="flex items-center gap-2">{children}</span>
-                    <span aria-hidden className="text-xs font-medium">
-                        Hold for {duration / 1000} s
-                    </span>
-                </Button>
-            </DialogTrigger>
-            <DialogContent>
-                <DialogTitle className="flex items-center gap-2 pr-6">
-                    {children}
-                </DialogTitle>
-                <DialogDescription>
-                    Confirm this action or cancel to return to the ticket.
-                </DialogDescription>
-                <DialogFooter>
-                    <DialogClose asChild>
-                        <Button variant="outline">Cancel</Button>
-                    </DialogClose>
-                    <DialogClose asChild>
-                        <Button disabled={disabled} onClick={onConfirm}>
-                            Confirm
-                        </Button>
-                    </DialogClose>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+        <Button
+            type="button"
+            variant={variant}
+            className={cn(
+                className,
+                'relative isolate h-auto min-h-12 touch-manipulation flex-col gap-0 overflow-hidden py-1 whitespace-normal select-none [-webkit-touch-callout:none]',
+            )}
+            disabled={disabled}
+            aria-labelledby={label}
+            aria-describedby={hint}
+            onContextMenu={(event) => event.preventDefault()}
+            onPointerDown={(event) => {
+                const button = event.currentTarget;
+                if (
+                    !event.isPrimary ||
+                    event.button !== 0 ||
+                    button.matches(':disabled')
+                )
+                    return;
+                cancel();
+                button.setPointerCapture(event.pointerId);
+                const animation = fill.current!.animate(
+                    [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
+                    { duration, fill: 'forwards' },
+                );
+                hold.current = animation;
+                animation.onfinish = () => {
+                    if (hold.current !== animation) return;
+                    cancel();
+                    if (
+                        button.isConnected &&
+                        !button.matches(':disabled') &&
+                        !document.hidden
+                    )
+                        onConfirm();
+                };
+            }}
+            onPointerMove={(event) => {
+                if (!hold.current) return;
+                const { left, right, top, bottom } =
+                    event.currentTarget.getBoundingClientRect();
+                if (
+                    event.clientX < left ||
+                    event.clientX > right ||
+                    event.clientY < top ||
+                    event.clientY > bottom
+                )
+                    cancel();
+            }}
+            onPointerUp={cancel}
+            onLostPointerCapture={cancel}
+            onPointerCancel={cancel}
+            onBlur={cancel}
+            onKeyDown={(event) => {
+                if (event.key === 'Escape') cancel();
+                if (
+                    event.repeat &&
+                    (event.key === 'Enter' || event.key === ' ')
+                )
+                    event.preventDefault();
+            }}
+            onClick={(event) => {
+                // Keyboard and assistive activation confirm in place.
+                if (event.detail !== 0 || hold.current) return;
+                setArmed(!armed);
+                if (armed) onConfirm();
+            }}
+        >
+            <span
+                ref={fill}
+                aria-hidden
+                className={cn(
+                    'pointer-events-none absolute inset-0 -z-10 origin-left [transform:scaleX(0)]',
+                    variant === 'outline' ? 'bg-red-500/20' : 'bg-black/25',
+                )}
+            />
+            <span id={label} className="flex items-center gap-2">
+                {children}
+            </span>
+            <span id={hint} aria-live="polite" className="text-xs font-medium">
+                {armed ? 'Press again to confirm' : 'Hold to confirm'}
+            </span>
+        </Button>
     );
 }

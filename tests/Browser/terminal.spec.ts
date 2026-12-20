@@ -1216,15 +1216,18 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await personal.mouse.up();
     await expect(personal.getByRole('dialog')).toHaveCount(0);
     await expect(personal.getByText('Unsent · 4')).toBeVisible();
-    await send.press('Enter');
-    const dialog = personal.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    await expect(send).toHaveAccessibleDescription('Hold to confirm');
+    await send.focus();
+    await personal.keyboard.down('Enter');
+    await personal.keyboard.down('Enter');
+    await personal.keyboard.up('Enter');
+    await expect(send).toHaveAccessibleDescription('Press again to confirm');
+    await expect(personal.getByRole('dialog')).toHaveCount(0);
     await personal.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
+    await expect(send).toHaveAccessibleDescription('Hold to confirm');
     await send.press('Space');
-    await dialog
-        .getByRole('button', { name: 'Confirm', exact: true })
-        .press('Enter');
+    await expect(send).toHaveAccessibleDescription('Press again to confirm');
+    await send.press('Enter');
     await expect(personal.getByText('MXN 380.00')).toBeVisible();
     const dessert = async () => {
         await click(personal, 'Back to menu');
