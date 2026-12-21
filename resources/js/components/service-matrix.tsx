@@ -10,6 +10,7 @@ import {
     PermissionList,
     permissions,
     servicePermissions as capabilities,
+    serviceRoleGrants,
     scopeLabel,
     type Role,
 } from '@/components/role-details';
@@ -133,6 +134,9 @@ function CellDetail({
     children: ReactNode;
 }) {
     const { before, after, permission } = cell;
+    const configurable = serviceRoleGrants.some(
+        (grant) => grant === permission,
+    );
     const ids = new Set([...before, ...after]);
     const excluded = [...roles.values()].filter((role) => !ids.has(role.id));
     const remaining = after.filter((id) => id !== change?.id);
@@ -144,8 +148,14 @@ function CellDetail({
         'bills:open': 'open a bill',
         'bills:update-guests': 'update guest counts',
         'orders:take': 'take orders',
+        'bills:request-payment': 'request payment',
+        'bills:resume-ordering': 'resume ordering',
     }[permission];
     function explanation() {
+        if (!configurable)
+            return after.length
+                ? 'Protected owner grant · All current and future branches. Applies only to tables assigned to the owner.'
+                : 'Only the active owner can do this on their assigned tables. Roles cannot grant access.';
         if (!ids.size) return 'No assigned role grants this permission here.';
         if (!change || before.length === after.length)
             return `Access comes from ${names}.`;
@@ -175,8 +185,16 @@ function CellDetail({
                 </div>
                 <p className="mt-1">{explanation()}</p>
             </div>
-            <div className="relative min-h-11">
-                <details key={`${cell.id}:${permission}`}>
+            <div
+                className={cn(
+                    'relative',
+                    configurable || children ? 'min-h-11' : 'pb-3',
+                )}
+            >
+                <details
+                    hidden={!configurable}
+                    key={`${cell.id}:${permission}`}
+                >
                     <summary className="w-fit cursor-pointer py-3 font-medium text-primary">
                         Role details
                     </summary>
@@ -311,6 +329,8 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:open': 'permission to open bills',
             'bills:update-guests': 'permission to update guest counts',
             'orders:take': 'permission to take orders',
+            'bills:request-payment': 'permission to request payment',
+            'bills:resume-ordering': 'permission to resume ordering',
         }[cell.permission];
         const retained = cell.before.length && cell.after.length;
         const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
@@ -541,7 +561,7 @@ function MatrixBody({
                             <th
                                 scope="col"
                                 style={{ width: pin }}
-                                className="sticky left-0 z-10 bg-muted p-2 text-left"
+                                className="sticky left-0 z-10 bg-muted py-2 pr-1 pl-2 text-left tracking-tight"
                             >
                                 Permission
                             </th>

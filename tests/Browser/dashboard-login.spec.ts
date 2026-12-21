@@ -642,6 +642,11 @@ test('removing an ordinary entry role preserves the protected owner grant in the
     await page.goto('/casa-flora/employees');
     await submitPassword(page, 'matrix-owner@example.test');
     const profile = await openEmployee(page, 'Flora Reyes');
+    for (const action of ['Request payment', 'Resume ordering']) {
+        await expect(
+            profile.getByText(action, { exact: true }).locator('..'),
+        ).toContainText('6 of 6 branches');
+    }
     await profile.getByRole('link', { name: /Manage roles/ }).click();
     const entry = page.getByRole('article').filter({ hasText: /Entry #\d+/ });
     await entry.getByRole('button', { name: 'Assign role' }).click();
@@ -674,6 +679,16 @@ test('removing an ordinary entry role preserves the protected owner grant in the
         .click();
     await matrix.getByText('Role details').click();
     await expect(matrix.getByRole('listitem')).toHaveText([protectedGrant]);
+    for (const action of ['Request payment', 'Resume ordering']) {
+        await matrix
+            .getByRole('button', { name: `North, ${action}: Has access` })
+            .click();
+        await expect(
+            matrix.getByText(
+                /Protected owner grant · All current and future branches/,
+            ),
+        ).toBeVisible();
+    }
 });
 
 test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
@@ -691,6 +706,9 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     await profile.getByText('View permissions').click();
     await expect(cell('Patio, Access Service: Has access')).toBeVisible();
     await expect(cell('Patio, View floor: No access')).toBeVisible();
+    await cell('North, Request payment: No access').click();
+    await expect(matrix.getByText(/Roles cannot grant access/)).toBeVisible();
+    await expect(cell('North, Resume ordering: No access')).toBeVisible();
     await cell('North, View floor: Has access').click();
     await matrix.getByText('Role details').click();
     const readers = matrix.getByRole('listitem');
@@ -786,6 +804,9 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await button('Use Mesero defaults').click();
     await expect(page.getByLabel('Role name')).toHaveValue('Mesero');
     await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(6);
+    await expect(
+        page.getByRole('checkbox', { name: /Request payment|Resume ordering/ }),
+    ).toHaveCount(0);
     await page.getByLabel('Update guest count').uncheck();
     await page.getByLabel('Take orders').uncheck();
     await page.getByLabel('View bill details').uncheck();

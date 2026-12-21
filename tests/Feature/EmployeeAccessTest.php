@@ -68,11 +68,11 @@ it('traces protected and assigned Service grants independently as branches and r
         ->where('employees.0.serviceSources.0.sources.floor:view', ['owner', $floor->id])
         ->where('employees.1.serviceSources.0.sources.floor:view', [$floor->id])
         ->where('employees.1.serviceSources.2.name', 'West')
-        ->where('employees.1.serviceSources.2.sources', ['service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [], 'orders:take' => []]));
+        ->where('employees.1.serviceSources.2.sources', ['service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [], 'orders:take' => [], 'bills:request-payment' => [], 'bills:resume-ordering' => []]));
     $this->roles->remove($team, $this->owner, $this->owner, $floor);
     $this->get($url)->assertInertia(fn ($page) => $page
         ->where('employees.0.serviceSources.0.sources.floor:view', ['owner'])
-        ->where('employees.0.serviceSources.2.sources', ['service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'], 'orders:take' => ['owner']]));
+        ->where('employees.0.serviceSources.2.sources', ['service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'], 'orders:take' => ['owner'], 'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner']]));
 });
 
 it('checks proposed floor gaps against all remaining roles and protected grants at each open branch', function () {

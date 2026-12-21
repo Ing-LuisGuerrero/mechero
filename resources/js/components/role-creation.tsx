@@ -4,7 +4,7 @@ import { useState } from 'react';
 import {
     PermissionList,
     permissions,
-    servicePermissions,
+    serviceRoleGrants,
     templateNames,
     type Template,
     type Role,
@@ -46,7 +46,7 @@ export default function RoleCreation({
     const scoped = selected?.permissions.some((p) => p.branch_scoped);
     const custom = selected === customService;
     const fields = custom
-        ? servicePermissions
+        ? serviceRoleGrants
         : scoped
           ? (['shared'] as const)
           : [];
@@ -227,15 +227,13 @@ export default function RoleCreation({
                                     onClick={() => {
                                         setChoices(
                                             Object.fromEntries(
-                                                servicePermissions.map(
-                                                    (key) => [
-                                                        key,
-                                                        choices[key] ?? {
-                                                            scope: '',
-                                                            branches: [],
-                                                        },
-                                                    ],
-                                                ),
+                                                serviceRoleGrants.map((key) => [
+                                                    key,
+                                                    choices[key] ?? {
+                                                        scope: '',
+                                                        branches: [],
+                                                    },
+                                                ]),
                                             ),
                                         );
                                         setName(name || 'Mesero');

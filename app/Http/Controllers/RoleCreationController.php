@@ -31,7 +31,7 @@ class RoleCreationController extends Controller
             'scope' => $custom ? ['missing'] : ['required', Rule::enum(PermissionScope::class)],
             'branches' => $custom ? ['missing'] : ['present', 'list'],
             'branches.*' => $branch,
-            'grants' => $custom ? ['required', Rule::array(array_column(AccessPermission::SERVICE, 'value'))] : ['missing'],
+            'grants' => $custom ? ['required', Rule::array(array_column(AccessPermission::SERVICE_ROLE_GRANTS, 'value'))] : ['missing'],
             'grants.*' => ['array:scope,branches'],
             'grants.*.scope' => ['required', Rule::enum(PermissionScope::class)],
             'grants.*.branches' => ['present', 'list'],

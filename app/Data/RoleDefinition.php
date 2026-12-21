@@ -36,7 +36,7 @@ readonly class RoleDefinition
                 throw new InvalidArgumentException('Select at least one Service permission.');
             }
             $grants = [];
-            foreach (AccessPermission::SERVICE as $permission) {
+            foreach (AccessPermission::SERVICE_ROLE_GRANTS as $permission) {
                 $choice = $scope[$permission->value] ?? null;
                 if ($choice !== null) {
                     $grants[$permission->value] = self::branchGrant(PermissionScope::from($choice['scope']), $choice['branches']);

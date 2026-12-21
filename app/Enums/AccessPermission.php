@@ -24,14 +24,16 @@ enum AccessPermission: string
     case AuthorizeTerminals = 'terminals:authorize';
     case RevokeTerminals = 'terminals:revoke';
 
-    public const SERVICE = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill, self::UpdateGuestCount, self::TakeOrders];
+    public const SERVICE_ROLE_GRANTS = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill, self::UpdateGuestCount, self::TakeOrders];
 
     // Direct owner execution only. These actions are not binary role grants.
     public const PROTECTED_CHECKOUT = [self::RequestPayment, self::ResumeOrdering];
 
+    public const SERVICE = [...self::SERVICE_ROLE_GRANTS, ...self::PROTECTED_CHECKOUT];
+
     public function isBranchScoped(): bool
     {
-        return in_array($this, [...self::SERVICE, ...self::PROTECTED_CHECKOUT, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
+        return in_array($this, [...self::SERVICE, self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals], true);
     }
 
     public function isPersonnelAdministration(): bool
@@ -43,7 +45,7 @@ enum AccessPermission: string
     {
         // An explicit catalog, not an allow-all fallback for future permissions.
         return in_array($this, [
-            self::AccessDashboard, ...self::SERVICE, ...self::PROTECTED_CHECKOUT,
+            self::AccessDashboard, ...self::SERVICE,
             self::ViewRoles, self::ViewEmployees, self::InviteEmployees,
             self::ViewInvitations, self::AdministerInvitations, self::AssignRoles, self::RemoveRoles,
             self::ViewTerminals, self::AuthorizeTerminals, self::RevokeTerminals,
