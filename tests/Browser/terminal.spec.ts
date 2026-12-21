@@ -1834,13 +1834,14 @@ test('station readers follow real submissions and discard late tickets after a s
     await expect(general.getByRole('article').last()).toContainText('Lemonade');
     await expect(bar.getByRole('article')).toHaveCount(1);
     await expect(bar.getByRole('article')).toContainText('Round 1');
-    await page.setViewportSize({ width: 360, height: 640 });
+    await page.setViewportSize({ width: 360, height: 530 });
     await expect(
         cards.filter({ hasText: 'Round 2' }).locator('li'),
     ).toHaveCount(12);
-    await expect(cards.filter({ hasText: 'Round 2' }).first()).toContainText(
-        /1\/[2-9]/,
-    );
+    const stack = cards.filter({ hasText: 'Round 2' });
+    await expect(
+        stack.getByRole('button', { name: /^Sheet 1 of/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await expect(
         page.getByRole('button', { name: '1 new below' }),
     ).toBeVisible();
@@ -1849,6 +1850,9 @@ test('station readers follow real submissions and discard late tickets after a s
     await expect(cards.filter({ hasText: 'Round 2' }).first()).toBeInViewport({
         ratio: 1,
     });
+    await stack.getByRole('button', { name: /^Sheet 2 of/ }).click();
+    await expect(stack.getByText('New')).toBeVisible();
+    await expect(stack.getByRole('listitem').first()).toContainText('Burger');
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 360);
     sql(
         `UPDATE order_lines SET status='Ready' WHERE name='Lemonade' AND id IN (SELECT line_id FROM preparation_requests WHERE destination='Bar')`,
@@ -1904,7 +1908,7 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
     page,
 }) => {
     // Control queue sizes independently of the real submissions exercised above.
-    let sizes = [2, 12, 5, 3];
+    let sizes = [2, 4, 5, 3];
     const dishes = [
         'Grilled chicken',
         'Roasted potatoes',
@@ -1937,7 +1941,7 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
             })),
         }),
     );
-    await page.setViewportSize({ width: 1080, height: 1440 });
+    await page.setViewportSize({ width: 1366, height: 1440 });
     await signIn(page, '/service-login', 'queue@example.test');
     await page.getByRole('link', { name: 'Centro at Casa Oliva' }).click();
     const bars = page.getByRole('button', { name: /^Bar #\d+$/ });
@@ -1973,20 +1977,43 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
     expect(two[2].top).toBe(two[3].top);
     expect(two.map((card) => card.count)).toEqual(sizes);
 
-    sizes = [25];
-    await page.setViewportSize({ width: 1080, height: 860 });
-    await expect(cards.locator('li')).toHaveCount(25);
-    await expect(cards.last().locator('h3')).toContainText(/\d+\/\d+/);
-    const parts = await layout();
-    expect(parts.length).toBeGreaterThan(3);
-    sizes = [25, ...Array(17).fill(3)];
-    await expect(cards).toHaveCount(parts.length + 17);
-    expect((await layout()).slice(0, parts.length)).toEqual(parts);
-    await page.setViewportSize({ width: 390, height: 844 });
+    sizes = [18, 2, 5];
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await expect(cards).toHaveCount(3);
     const first = cards.filter({ hasText: '#101' });
-    await expect(first.locator('li')).toHaveCount(25);
+    const sheets = first.getByRole('button', { name: /^Sheet / });
+    await expect(sheets.first()).toBeVisible();
+    const before = await layout();
+    expect(before[1].left - before[0].left).toBeGreaterThan(
+        1.9 * (before[2].left - before[1].left),
+    );
+    const names = [];
+    for (const sheet of await sheets.all()) {
+        await sheet.click();
+        await expect(sheet).toHaveAttribute('aria-pressed', 'true');
+        names.push(
+            ...(await first
+                .getByRole('listitem')
+                .locator('p:first-child')
+                .allTextContents()),
+        );
+        expect(await layout()).toEqual(before);
+    }
+    expect(names).toEqual(
+        Array.from(
+            { length: 18 },
+            (_, j) => `1 × ${dishes[j % dishes.length]}`,
+        ),
+    );
+    sizes = [18, 2, 5, ...Array(15).fill(3)];
+    await expect(cards).toHaveCount(18);
+    expect((await layout()).slice(0, 3)).toEqual(before);
+    await expect(sheets.last()).toHaveAttribute('aria-pressed', 'true');
+    await expect(cards.getByText('New')).toHaveCount(18);
+    await page.setViewportSize({ width: 390, height: 760 });
+    await expect(first.locator('li')).toHaveCount(18);
     await expect(
-        page.getByRole('button', { name: '17 new below' }),
+        page.getByRole('button', { name: '16 new below' }),
     ).toBeVisible();
     await cards
         .filter({ hasText: '#110' })

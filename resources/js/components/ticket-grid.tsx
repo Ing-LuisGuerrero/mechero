@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Clock3 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { layoutTickets, type Stack } from '@/components/ticket-layout';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -23,26 +24,213 @@ function wait(ms: number) {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-// Measure real lines, including wrapped notes, across all current parts.
-function breaks(cards: HTMLElement[], height: number) {
-    const header = cards[0]
-        .querySelector('header')!
-        .getBoundingClientRect().height;
-    const ends: number[] = [];
-    let used = 0,
-        count = 0;
-    for (const card of cards) {
-        for (const line of card.querySelectorAll('li')) {
-            const size = line.getBoundingClientRect().height;
-            if (used && used + size + header > height) {
-                ends.push(count);
-                used = 0;
-            }
-            used += size;
-            count++;
-        }
-    }
-    return [...ends, count];
+function DishLine({
+    line,
+    inactive,
+}: {
+    line: Ticket['lines'][number];
+    inactive: boolean;
+}) {
+    const ready = line.status === 'Ready';
+    return (
+        <li
+            className={cn(
+                'grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 border-t border-stone-200 px-2 py-2 @sm/dishes:px-4 @sm/dishes:py-2.5',
+                inactive && 'invisible absolute inset-x-0 top-0',
+            )}
+        >
+            <p
+                className={cn(
+                    'flex items-center gap-2 text-base leading-6 font-semibold @sm/dishes:text-lg',
+                    ready && 'text-stone-600',
+                )}
+            >
+                <b
+                    className={cn(
+                        'min-w-8 shrink-0 rounded-lg px-1 text-center text-base leading-7',
+                        ready
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-stone-100',
+                    )}
+                >
+                    {line.quantity}
+                    <span className="sr-only"> × </span>
+                </b>
+                {line.name}
+            </p>
+            <span
+                className={cn(
+                    'text-xs font-medium @sm/dishes:text-sm',
+                    ready ? 'text-emerald-700' : 'text-stone-600',
+                )}
+            >
+                {ready ? (
+                    '✓ '
+                ) : (
+                    <span className="mr-1 inline-block size-2 rounded-full bg-orange-500" />
+                )}
+                {line.status}
+            </span>
+            {line.note && (
+                <p className="col-span-full rounded-md border-l-3 border-amber-500 bg-[#fff1d9] px-2 py-1 text-sm font-medium whitespace-pre-wrap text-amber-900 @sm/dishes:ml-10">
+                    <strong className="sr-only">Note: </strong>
+                    {line.note}
+                </p>
+            )}
+        </li>
+    );
+}
+
+function TicketCard({
+    ticket,
+    stack,
+    elapsed,
+}: {
+    ticket: Ticket;
+    stack?: Stack;
+    elapsed: number;
+}) {
+    const [anchor, setAnchor] = useState(0);
+    const { lines } = ticket;
+    const fresh = lines.every((line) => line.status === 'Pending');
+    const bar = /\b(bar|barra)\b/i.test(ticket.station);
+    const sheets = stack?.sheets ?? [
+        { start: 0, split: lines.length, end: lines.length },
+    ];
+    const current = Math.max(
+        0,
+        sheets.findIndex((sheet) => sheet.end > anchor),
+    );
+    const { start, split, end } = sheets[current];
+    const notes = lines.filter(
+        (line, i) => line.note && (i < start || i >= end),
+    ).length;
+
+    return (
+        <article
+            data-ticket={ticket.id}
+            data-new={fresh || undefined}
+            className={cn(
+                '@container/card min-w-0 rounded-2xl border-2 bg-white text-stone-900 shadow-sm',
+                stack?.wide && '@min-[1164px]/board:col-span-2',
+                fresh && elapsed < 10000
+                    ? 'border-orange-500'
+                    : 'border-stone-200',
+                fresh &&
+                    'motion-safe:transition-colors motion-safe:duration-700',
+            )}
+        >
+            <header
+                className={cn(
+                    'flex flex-wrap items-center justify-between gap-1 rounded-t-[14px] border-t-4 px-3 py-2 @sm/card:px-4 @sm/card:py-3',
+                    bar
+                        ? 'border-teal-700 bg-[#ddf4ee]'
+                        : 'border-orange-700 bg-[#fff0da]',
+                )}
+            >
+                <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <h3 className="text-lg leading-tight font-bold @sm/card:text-[23px]">
+                            Table {ticket.table}
+                            <span className="text-sm font-medium text-stone-700">
+                                {' '}
+                                · Round {ticket.round}
+                            </span>
+                        </h3>
+                        {fresh && (
+                            <span className="rounded-md border border-orange-300 bg-orange-100 px-2 text-xs leading-5 font-semibold text-orange-900">
+                                New
+                            </span>
+                        )}
+                    </div>
+                    <p className="text-sm font-medium text-stone-700">
+                        <span
+                            className={cn(
+                                'mr-2 inline-block size-2 rounded-full',
+                                bar ? 'bg-teal-700' : 'bg-orange-700',
+                            )}
+                        />
+                        {ticket.station} · #{ticket.order}
+                    </p>
+                </div>
+                <span className="flex items-center gap-1 text-[22px] leading-none font-bold whitespace-nowrap text-slate-900 tabular-nums @sm/card:gap-2 @sm/card:text-[31px]">
+                    <Clock3
+                        aria-label="Elapsed time"
+                        className="size-4 text-slate-600 @sm/card:size-[22px]"
+                    />
+                    {wait(elapsed)}
+                </span>
+            </header>
+            {sheets.length > 1 && (
+                <div
+                    aria-live="polite"
+                    className="flex h-10 items-center gap-2 bg-stone-100 px-2 text-xs font-medium tabular-nums @sm/card:px-4 @sm/card:text-sm"
+                >
+                    <b className="rounded-md bg-stone-800 px-2 py-1 text-white">
+                        {current + 1}/{sheets.length}
+                    </b>
+                    Lines {start + 1}–{end}
+                    <span className="ml-auto text-stone-600">
+                        {lines.length} lines total
+                    </span>
+                </div>
+            )}
+            <div
+                className={cn('grid', stack?.wide && 'grid-cols-2 gap-5')}
+                style={{ minHeight: stack?.height }}
+            >
+                {/* Keep inactive lines measurable at their actual column width. */}
+                {(stack?.wide ? [split, lines.length] : [lines.length]).map(
+                    (until, col) => {
+                        const from = col ? split : 0;
+                        return (
+                            <ul
+                                key={col}
+                                className="@container/dishes relative min-w-0"
+                            >
+                                {lines.slice(from, until).map((line, index) => (
+                                    <DishLine
+                                        key={from + index}
+                                        line={line}
+                                        inactive={
+                                            from + index < start ||
+                                            from + index >= end
+                                        }
+                                    />
+                                ))}
+                            </ul>
+                        );
+                    },
+                )}
+            </div>
+            {sheets.length > 1 && (
+                <div className="mx-1 flex h-14 items-center gap-2 rounded-b-xl border-t border-stone-300 bg-[#f4eadb] px-1 text-xs font-semibold shadow-[0_5px_0_-1px_#deccb2] @sm/card:px-3 @sm/card:text-sm">
+                    <div className="flex min-w-0 gap-1 overflow-x-auto">
+                        {sheets.map((sheet, i) => (
+                            <button
+                                key={sheet.start}
+                                type="button"
+                                aria-label={`Sheet ${i + 1} of ${sheets.length}`}
+                                aria-pressed={i === current}
+                                onClick={() => setAnchor(sheet.start)}
+                                className="min-h-11 min-w-11 shrink-0 cursor-pointer rounded-lg bg-white px-1 tabular-nums hover:bg-orange-100 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-pressed:bg-stone-800 aria-pressed:text-white"
+                            >
+                                {i + 1}/{sheets.length}
+                            </button>
+                        ))}
+                    </div>
+                    <span className="ml-auto shrink-0">
+                        +{lines.length - end + start} more
+                        {notes > 0 && (
+                            <span className="block text-amber-900">
+                                {notes} {notes === 1 ? 'note' : 'notes'}
+                            </span>
+                        )}
+                    </span>
+                </div>
+            )}
+        </article>
+    );
 }
 
 export default function TicketGrid({
@@ -53,7 +241,10 @@ export default function TicketGrid({
     received: number;
 }) {
     const viewport = useRef<HTMLDivElement>(null);
-    const [parts, setParts] = useState<Record<string, number[]>>({});
+    const [layout, setLayout] = useState<{
+        columns: number;
+        stacks: Record<string, Stack>;
+    }>({ columns: 0, stacks: {} });
     const [edges, setEdges] = useState<{
         above: HTMLElement[];
         below: HTMLElement[];
@@ -65,134 +256,60 @@ export default function TicketGrid({
     }, []);
     useLayoutEffect(() => {
         const box = viewport.current!;
-        const groups = Map.groupBy(
-            box.querySelectorAll<HTMLElement>('article'),
-            (card) => card.dataset.ticket!,
-        );
+        const cards = Array.from(box.querySelectorAll('article'));
         function locate() {
             const { top, bottom } = box.getBoundingClientRect();
             const above: HTMLElement[] = [],
                 below: HTMLElement[] = [];
-            for (const cards of groups.values()) {
-                if (!cards[0].hasAttribute('data-new')) continue;
-                if (cards[0].getBoundingClientRect().top >= bottom)
-                    below.push(cards[0]);
-                else if (cards.at(-1)!.getBoundingClientRect().bottom <= top)
-                    above.push(cards.at(-1)!);
+            for (const card of cards) {
+                if (!card.hasAttribute('data-new')) continue;
+                const rect = card.getBoundingClientRect();
+                if (rect.top >= bottom) below.push(card);
+                else if (rect.bottom <= top) above.push(card);
             }
             setEdges({ above, below });
         }
         function measure() {
-            const next: Record<string, number[]> = {};
-            // The edge controls share the scrollbar side and never change the row height.
-            for (const [id, cards] of groups)
-                next[id] = breaks(cards, box.clientHeight - 36);
-            if (JSON.stringify(next) !== JSON.stringify(parts)) setParts(next);
+            const columns =
+                getComputedStyle(box).gridTemplateColumns.split(' ').length;
+            const stacks = layoutTickets(
+                cards,
+                columns,
+                box.clientHeight - 36,
+                columns === layout.columns ? layout.stacks : {},
+            );
+            if (
+                JSON.stringify(stacks) !== JSON.stringify(layout.stacks) ||
+                columns !== layout.columns
+            )
+                setLayout({ columns, stacks });
             locate();
         }
         const observer = new ResizeObserver(measure);
         observer.observe(box);
-        for (const group of groups.values())
-            for (const card of group) observer.observe(card);
+        for (const card of cards) observer.observe(card);
         measure();
         box.addEventListener('scroll', locate);
         return () => {
             observer.disconnect();
             box.removeEventListener('scroll', locate);
         };
-    }, [tickets, parts]);
+    }, [tickets, layout]);
 
     return (
-        <div className="relative min-h-0 flex-1">
+        <div className="@container/board relative min-h-0 flex-1">
             <div
                 ref={viewport}
-                className="absolute inset-y-0 right-12 left-0 grid [scrollbar-gutter:stable] auto-rows-max grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] content-start items-start gap-4 overflow-y-auto overscroll-contain py-4 pr-1 pl-3 sm:pl-6"
+                className="absolute inset-y-0 right-12 left-0 grid [scrollbar-gutter:stable] auto-rows-max grid-cols-1 content-start items-start gap-4 overflow-y-auto overscroll-contain py-4 pr-1 pl-3 sm:pl-6 @min-[786px]/board:grid-cols-2 @min-[1164px]/board:grid-cols-3 @min-[1542px]/board:grid-cols-4"
             >
-                {tickets.flatMap((ticket) => {
-                    const fresh = ticket.lines.every(
-                        (line) => line.status === 'Pending',
-                    );
-                    const elapsed =
-                        ticket.elapsedMs + Math.max(0, now - received);
-                    // Measure every line again when a refresh changes the length.
-                    const previous = parts[ticket.id];
-                    const ends =
-                        previous?.at(-1) === ticket.lines.length
-                            ? previous
-                            : [ticket.lines.length];
-                    return ends.map((end, index) => (
-                        <article
-                            key={`${ticket.id}:${index}`}
-                            data-ticket={ticket.id}
-                            data-new={fresh || undefined}
-                            className={cn(
-                                'overflow-hidden rounded-2xl border-2 bg-card shadow-xs',
-                                fresh && elapsed < 10000
-                                    ? 'border-orange-500'
-                                    : 'border-zinc-200 dark:border-zinc-800',
-                                fresh &&
-                                    'motion-safe:transition-colors motion-safe:duration-700',
-                            )}
-                        >
-                            <header className="space-y-1 bg-muted/60 px-4 py-3">
-                                <div className="flex items-start justify-between gap-2">
-                                    <h3 className="text-lg font-bold">
-                                        Table {ticket.table} · Round{' '}
-                                        {ticket.round}
-                                        {ends.length > 1 && (
-                                            <span className="ml-2 inline-block rounded-md bg-foreground px-2 align-middle text-sm leading-6 font-semibold whitespace-nowrap text-background tabular-nums">
-                                                {index + 1}/{ends.length}
-                                            </span>
-                                        )}
-                                    </h3>
-                                    {fresh && (
-                                        <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-900">
-                                            New
-                                        </span>
-                                    )}
-                                </div>
-                                <div className="flex items-center justify-between gap-2 text-sm font-medium">
-                                    <span>
-                                        #{ticket.order} · {ticket.station}
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                                        <Clock3 className="size-4" />
-                                        {wait(elapsed)}
-                                    </span>
-                                </div>
-                            </header>
-                            <ul>
-                                {ticket.lines
-                                    .slice(ends[index - 1] ?? 0, end)
-                                    .map((line, i) => (
-                                        <li
-                                            key={i}
-                                            className={cn(
-                                                'space-y-1 border-t px-4 py-3',
-                                                line.status === 'Ready' &&
-                                                    'text-muted-foreground',
-                                            )}
-                                        >
-                                            <p className="text-lg font-semibold">
-                                                {line.quantity} × {line.name}
-                                            </p>
-                                            {line.note && (
-                                                <p className="rounded-lg bg-muted px-2 py-1.5 whitespace-pre-wrap">
-                                                    <strong>Note:</strong>{' '}
-                                                    {line.note}
-                                                </p>
-                                            )}
-                                            <p className="text-sm text-muted-foreground">
-                                                {line.status === 'Ready' &&
-                                                    '✓ '}
-                                                {line.status}
-                                            </p>
-                                        </li>
-                                    ))}
-                            </ul>
-                        </article>
-                    ));
-                })}
+                {tickets.map((ticket) => (
+                    <TicketCard
+                        key={ticket.id}
+                        ticket={ticket}
+                        stack={layout.stacks[ticket.id]}
+                        elapsed={ticket.elapsedMs + Math.max(0, now - received)}
+                    />
+                ))}
             </div>
             {(['above', 'below'] as const).map((direction) => {
                 const cards = edges[direction];
