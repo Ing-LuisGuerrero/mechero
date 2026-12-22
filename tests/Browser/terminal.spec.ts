@@ -1176,7 +1176,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     browser,
     baseURL,
 }) => {
-    test.setTimeout(90000);
+    test.setTimeout(145000);
     sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
         SELECT branch_id, 'Booth', CURRENT_TIMESTAMP, 1 FROM dining_tables WHERE name='Window'
         AND branch_id IN (SELECT branches.id FROM branches JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
@@ -1239,7 +1239,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         await click(personal, 'Back to menu');
         await click(personal, 'Quick add Chocolate cake');
         await reviewOrder(personal);
-        await click(personal, 'Request payment');
+        await click(personal, 'Guest requested bill');
         await expect(personal.getByText('1 × Chocolate cake')).toBeVisible();
         await expect(
             personal.getByRole('button', { name: 'Discard unsent items' }),
@@ -1260,7 +1260,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await click(page, 'Open menu · Booth');
     await reviewOrder(page);
     await expect(page.getByText('1 × Chocolate cake')).toBeVisible();
-    await click(personal, 'Request payment');
+    await click(personal, 'Guest requested bill');
     await expect(
         personal.getByRole('button', { name: 'Discard unsent items' }),
     ).toBeEnabled();
@@ -1342,7 +1342,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await click(personal, 'Decrease Chocolate cake');
     await expect(personal.getByText('2 × Chocolate cake')).toBeVisible();
     await click(personal, 'Decrease Chocolate cake');
-    await click(personal, 'Request payment');
+    await click(personal, 'Guest requested bill');
     await personal
         .getByRole('button', { name: 'Discard unsent items' })
         .click({ delay: 900 });
@@ -1350,14 +1350,14 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await repeatTouch(
         personal,
         'Discard unsent items',
-        'Confirm payment request',
+        'Confirm bill request',
         1300,
     );
     await expect(personal.getByText('MXN 380.00')).toBeVisible();
     await personal.setViewportSize({ width: 568, height: 320 });
     await repeatTouch(
         personal,
-        'Confirm payment request',
+        'Confirm bill request',
         'Resume ordering',
         2000,
     );
@@ -1395,7 +1395,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await dessert();
     await hold(personal, 'Send to preparation · 95.00');
     await expect(personal.getByText('MXN 475.00')).toBeVisible();
-    await hold(personal, 'Confirm payment request');
+    await hold(personal, 'Confirm bill request');
     await expect(
         personal.getByRole('heading', { name: 'Awaiting payment' }),
     ).toBeVisible();
@@ -1407,9 +1407,9 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await reviewOrder(page);
     await hold(page, 'Send to preparation · 10.00');
     await expect(page.getByText('MXN 485.00')).toBeVisible();
-    await click(page, 'Request payment');
+    await click(page, 'Guest requested bill');
     await expect(
-        page.getByRole('button', { name: 'Confirm payment request' }),
+        page.getByRole('button', { name: 'Confirm bill request' }),
     ).toBeEnabled();
     const committed = Promise.withResolvers<void>();
     const deliver = Promise.withResolvers<void>();
@@ -1423,7 +1423,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         },
         { times: 1 },
     );
-    await hold(page, 'Confirm payment request');
+    await hold(page, 'Confirm bill request');
     await committed.promise;
     await click(page, 'Switch employee');
     await unlock(page, 'Ana López', '385107');
@@ -1477,7 +1477,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
             },
             { times: 1 },
         );
-        await click(personal, 'Request payment');
+        await click(personal, 'Guest requested bill');
         const ticket = personal.getByRole('complementary');
         try {
             await expect(
@@ -1491,7 +1491,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         await expect(ticket.getByText('MXN 605.00')).toBeVisible();
         await expect(
             ticket.getByRole('button', {
-                name: /Discard unsent items|Confirm payment request|Send to preparation/,
+                name: /Discard unsent items|Confirm bill request|Send to preparation/,
             }),
         ).toHaveCount(0);
         // Confirm and Discard used to swap under this exact touch point.
@@ -1501,7 +1501,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         ).toBeEnabled();
         await click(personal, 'Review changes');
         await expect(
-            ticket.getByRole('button', { name: 'Request payment' }),
+            ticket.getByRole('button', { name: 'Guest requested bill' }),
         ).toBeEnabled();
     };
     await hold(page, 'Send to preparation · 120.00');
@@ -1520,13 +1520,62 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await hold(page, 'Send to preparation · 95.00');
     await expect(page.getByText('MXN 700.00')).toBeVisible();
     await page.setViewportSize({ width: 568, height: 320 });
-    await click(page, 'Request payment');
-    await repeatTouch(page, 'Confirm payment request', 'Resume ordering', 2000);
+    await click(page, 'Guest requested bill');
+    await repeatTouch(page, 'Confirm bill request', 'Resume ordering', 2000);
     await page.reload();
     await expect(page.getByText('Awaiting payment')).toBeVisible();
     await personal.reload();
     await click(personal, 'View bill details · Booth');
     await resume(personal, 568, 320);
+
+    // A remote floor refresh can replace the button before the finger lifts.
+    for (const local of [personal, page]) {
+        const remote = local === personal ? page : personal;
+        for (const tab of [local, remote]) {
+            await tab.reload();
+            await click(tab, 'Open menu · Booth');
+            await reviewOrder(tab);
+            await click(tab, 'Guest requested bill');
+        }
+        const confirm = local.getByRole('button', {
+            name: 'Confirm bill request',
+        });
+        await expect(confirm).toBeEnabled();
+        const box = (await confirm.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        const session = await local.context().newCDPSession(local);
+        await session.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x, y }],
+        });
+        await expect(confirm).toHaveAccessibleDescription('Release to confirm');
+        await hold(remote, 'Confirm bill request');
+        const replacement = local.getByRole('button', {
+            name: 'Resume ordering',
+        });
+        await expect(replacement).toBeEnabled({ timeout: 22000 });
+        expect(
+            await replacement.evaluate(
+                (button, point) =>
+                    button.contains(
+                        document.elementFromPoint(point.x, point.y),
+                    ),
+                { x, y },
+            ),
+        ).toBe(true);
+        await session.send('Input.dispatchTouchEvent', {
+            type: 'touchEnd',
+            touchPoints: [],
+        });
+        await session.detach();
+        await expect(replacement).toBeEnabled();
+        await local.reload();
+        await click(local, 'View bill details · Booth');
+        await expect(replacement).toBeEnabled();
+        await replacement.press('Enter');
+        await expect(local.getByLabel('Search menu')).toBeVisible();
+    }
     await page.close();
     await personal.close();
 });

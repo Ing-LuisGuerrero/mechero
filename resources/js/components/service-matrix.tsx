@@ -148,7 +148,7 @@ function CellDetail({
         'bills:open': 'open a bill',
         'bills:update-guests': 'update guest counts',
         'orders:take': 'take orders',
-        'bills:request-payment': 'request payment',
+        'bills:request-payment': 'record a guest’s bill request',
         'bills:resume-ordering': 'resume ordering',
     }[permission];
     function explanation() {
@@ -329,7 +329,8 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:open': 'permission to open bills',
             'bills:update-guests': 'permission to update guest counts',
             'orders:take': 'permission to take orders',
-            'bills:request-payment': 'permission to request payment',
+            'bills:request-payment':
+                'permission to record a guest’s bill request',
             'bills:resume-ordering': 'permission to resume ordering',
         }[cell.permission];
         const retained = cell.before.length && cell.after.length;

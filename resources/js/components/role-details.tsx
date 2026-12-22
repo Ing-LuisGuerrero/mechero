@@ -23,7 +23,7 @@ export const permissions = {
     'bills:open': 'Open bill',
     'bills:update-guests': 'Update guest count',
     'orders:take': 'Take orders',
-    'bills:request-payment': 'Request payment',
+    'bills:request-payment': 'Record bill request',
     'bills:resume-ordering': 'Resume ordering',
     'employees:view': 'View employees',
     'employees:invite': 'Invite employees',

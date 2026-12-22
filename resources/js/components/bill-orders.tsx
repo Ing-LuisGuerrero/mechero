@@ -708,13 +708,35 @@ function GuardedActions({
     className: string;
 }) {
     const [settling, setSettling] = useState(guarded);
+    const pressed = useRef<HTMLButtonElement | null>(null);
     useEffect(() => {
         if (!settling) return;
         const timer = window.setTimeout(() => setSettling(false), 500);
         return () => window.clearTimeout(timer);
     }, [settling]);
     return (
-        <fieldset className={className} disabled={busy || settling}>
+        <fieldset
+            className={className}
+            disabled={busy || settling}
+            onPointerDownCapture={(event) => {
+                pressed.current = (event.target as Element).closest(
+                    'button:enabled',
+                );
+            }}
+            onPointerCancelCapture={() => {
+                pressed.current = null;
+            }}
+            onClickCapture={(event) => {
+                // Touch release can synthesize a click on a replacement after a floor refresh.
+                const button = (event.target as Element).closest('button');
+                const startedHere = pressed.current === button;
+                pressed.current = null;
+                if (event.detail && button && !startedHere) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
+            }}
+        >
             {children}
         </fieldset>
     );
@@ -749,7 +771,7 @@ function CheckoutActions({
                 className={orders.draft.length ? 'h-12 rounded-2xl' : primary}
                 onClick={() => onReview(true)}
             >
-                <ReceiptText /> Request payment
+                <ReceiptText /> Guest requested bill
             </Button>
         );
     return (
@@ -761,7 +783,7 @@ function CheckoutActions({
                         apply({ action: 'request-payment', review })
                     }
                 >
-                    Confirm payment request
+                    Confirm bill request
                 </HoldButton>
             ) : (
                 orders.canOrder && (
@@ -1122,8 +1144,8 @@ export default function BillOrders({
                                             {orders.awaitingPayment
                                                 ? 'Ordering is paused. The table stays occupied.'
                                                 : orders.draft.length
-                                                  ? 'Send or discard these items before requesting payment.'
-                                                  : 'Requesting payment pauses orders and guest changes. The table stays occupied.'}
+                                                  ? 'Send or discard these items before confirming the bill request.'
+                                                  : 'Confirming pauses orders and guest count changes. The table stays occupied. No payment is recorded.'}
                                         </p>
                                     </div>
                                 )}
