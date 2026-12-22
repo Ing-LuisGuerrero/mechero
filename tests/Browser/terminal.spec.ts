@@ -1851,6 +1851,19 @@ test('station readers follow real submissions and discard late tickets after a s
         ratio: 1,
     });
     await stack.getByRole('button', { name: /^Sheet 2 of/ }).click();
+    const tabs = stack.getByRole('button', { name: /^Sheet / });
+    await expect(tabs).toHaveCount(3);
+    for (let i = 3; i <= 12; i++) {
+        const next = stack.getByRole('button', { name: `Sheet ${i} of 12` });
+        expect(
+            await next.evaluate((button) => {
+                const strip = button.parentElement!;
+                return strip.scrollWidth <= strip.clientWidth;
+            }),
+        ).toBe(true);
+        await next.click();
+        await expect(next).toHaveAttribute('aria-pressed', 'true');
+    }
     await expect(stack.getByText('New')).toBeVisible();
     await expect(stack.getByRole('listitem').first()).toContainText('Burger');
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 360);
@@ -1923,23 +1936,27 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
         'Shrimp pasta',
         'Garlic bread',
     ];
+    let unavailable = false;
     await page.route('**/tickets?*', (route) =>
-        route.fulfill({
-            json: sizes.map((count, i) => ({
-                id: `${i}:kitchen`,
-                table: String(i + 8),
-                order: i + 101,
-                round: 1,
-                station: 'Kitchen',
-                elapsedMs: 125000,
-                lines: Array.from({ length: count }, (_, j) => ({
-                    quantity: 1,
-                    name: dishes[(j + i) % dishes.length],
-                    status: 'Pending',
-                    note: j === 3 ? 'No onions, salsa on the side.' : null,
-                })),
-            })),
-        }),
+        unavailable
+            ? route.fulfill({ status: 503 })
+            : route.fulfill({
+                  json: sizes.map((count, i) => ({
+                      id: `${i}:kitchen`,
+                      table: String(i + 8),
+                      order: i + 101,
+                      round: 1,
+                      station: 'Kitchen',
+                      elapsedMs: 125000,
+                      lines: Array.from({ length: count }, (_, j) => ({
+                          quantity: 1,
+                          name: dishes[(j + i) % dishes.length],
+                          status: 'Pending',
+                          note:
+                              j === 3 ? 'No onions, salsa on the side.' : null,
+                      })),
+                  })),
+              }),
     );
     await page.setViewportSize({ width: 1366, height: 1440 });
     await signIn(page, '/service-login', 'queue@example.test');
@@ -1969,6 +1986,14 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
     expect([a.top, b.top, c.top]).toEqual([a.top, a.top, a.top]);
     expect(d.left).toBe(a.left);
     expect(d.top).toBeGreaterThan(b.bottom);
+    // Larger text must reduce the column count even at the same viewport width.
+    const enlarged = await page.addStyleTag({
+        content: 'html { font-size: 22px }',
+    });
+    const larger = await layout();
+    expect(larger[0].left).toBe(larger[2].left);
+    expect(larger[0].top).toBe(larger[1].top);
+    await enlarged.evaluate((style) => style.remove());
     await page.setViewportSize({ width: 800, height: 1440 });
     const two = await layout();
     expect(two[0].left).toBe(two[2].left);
@@ -2010,6 +2035,18 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
     expect((await layout()).slice(0, 3)).toEqual(before);
     await expect(sheets.last()).toHaveAttribute('aria-pressed', 'true');
     await expect(cards.getByText('New')).toHaveCount(18);
+    const scroll = () =>
+        first.evaluate((card) => card.parentElement!.scrollTop);
+    await first.evaluate((card) => (card.parentElement!.scrollTop = 300));
+    expect(await scroll()).toBe(300);
+    unavailable = true;
+    await expect(page.getByText(/Unable to refresh tickets/)).toBeVisible();
+    await expect(cards).toHaveCount(0);
+    unavailable = false;
+    await expect(cards).toHaveCount(18);
+    await expect(sheets.last()).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(scroll).toBe(300);
+    await first.evaluate((card) => (card.parentElement!.scrollTop = 0));
     await page.setViewportSize({ width: 390, height: 760 });
     await expect(first.locator('li')).toHaveCount(18);
     await expect(

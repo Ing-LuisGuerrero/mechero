@@ -49,14 +49,24 @@ export function layoutTickets(
             Math.min(available, columns === 1 ? 620 : 455) - header - 4;
         function measure(wide: boolean) {
             let plan = stack(lines, room, wide);
-            // Reserve the range strip and sheet controls only on split tickets.
-            if (plan.sheets.length > 1) plan = stack(lines, room - 100, wide);
-            const height =
-                header + plan.height + (plan.sheets.length > 1 ? 100 : 0);
-            return { id, plan, height };
+            // Each additional sheet repeats the header, range strip and tabs.
+            const controls = plan.sheets.length > 1 ? 100 : 0;
+            if (controls) plan = stack(lines, room - controls, wide);
+            const height = header + plan.height + controls;
+            const hidden = lines
+                .slice(plan.sheets[0].end)
+                .reduce(
+                    (sum, line) => sum + line,
+                    (plan.sheets.length - 1) * (header + controls),
+                );
+            return { id, plan, height, hidden };
         }
         const single = measure(false);
-        if (columns < 3 || single.plan.sheets.length === 1) return [single];
+        if (
+            columns < 3 ||
+            (single.plan.sheets.length === 1 && !previous[id]?.wide)
+        )
+            return [single];
         return [single, measure(true)];
     });
 
@@ -78,21 +88,10 @@ export function layoutTickets(
                         (tallest - item.height) * (item.plan.wide ? 2 : 1),
                     0,
                 );
-                const visible = row.reduce(
-                    (sum, item) => sum + item.plan.sheets[0].end,
-                    0,
-                );
-                // Prefer fewer page changes and credit visible dishes half a line each.
-                const turns = row.reduce(
-                    (sum, item) => sum + item.plan.sheets.length - 1,
-                    0,
-                );
+                // Compare actual board height and wasted or hidden space in column pixels.
+                const hidden = row.reduce((sum, item) => sum + item.hidden, 0);
                 const score =
-                    tallest +
-                    gaps / columns -
-                    visible * 25 +
-                    turns * 56 +
-                    costs[i + row.length];
+                    tallest * columns + gaps + hidden + costs[i + row.length];
                 if (score < costs[i]) {
                     rows[i] = row;
                     costs[i] = score;

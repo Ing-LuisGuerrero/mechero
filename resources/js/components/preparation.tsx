@@ -1,5 +1,5 @@
 import { Check, ChefHat, SlidersHorizontal } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import TicketGrid, { type Ticket } from '@/components/ticket-grid';
 import { Button } from '@/components/ui/button';
 
@@ -124,7 +124,7 @@ export default function Preparation({
                         )}
                     </div>
                     <LiveTickets
-                        key={selected.join(',')}
+                        key={JSON.stringify([selected, session, screen])}
                         selected={selected}
                         session={session}
                         screen={screen}
@@ -140,6 +140,9 @@ function LiveTickets({
     session,
     screen,
 }: Identity & { selected: string[] }) {
+    // Only navigation survives a failed read, scoped to this session and selection.
+    const scroll = useRef(0);
+    const [anchors, setAnchors] = useState<Record<string, number>>({});
     const [snapshot, setSnapshot] = useState<{
         tickets: Ticket[];
         received: number;
@@ -175,8 +178,13 @@ function LiveTickets({
                 }
                 if (!response.ok) throw response;
                 const tickets: Ticket[] = await response.json();
-                if (!controller.signal.aborted)
+                if (!controller.signal.aborted) {
+                    if (!tickets.length) {
+                        scroll.current = 0;
+                        setAnchors({});
+                    }
                     setSnapshot({ tickets, received: performance.now() });
+                }
             } catch {
                 if (!controller.signal.aborted) setSnapshot(null);
             }
@@ -199,7 +207,17 @@ function LiveTickets({
             document.removeEventListener('visibilitychange', refresh);
         };
     }, [selected, session, screen]);
-    if (snapshot?.tickets.length) return <TicketGrid {...snapshot} />;
+    if (snapshot?.tickets.length)
+        return (
+            <TicketGrid
+                {...snapshot}
+                scroll={scroll}
+                anchors={anchors}
+                onSheet={(id, start) =>
+                    setAnchors((previous) => ({ ...previous, [id]: start }))
+                }
+            />
+        );
     return (
         <div
             role="status"
