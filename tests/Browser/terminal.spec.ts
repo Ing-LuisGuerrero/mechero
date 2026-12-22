@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import type { Ticket } from '../../resources/js/components/ticket-grid';
 
 function sql(query: string) {
     execFileSync('php', [
@@ -1772,7 +1773,9 @@ test('station readers follow real submissions and discard late tickets after a s
     await reviewOrder(waiter);
     await expect(page.getByText('No tickets waiting')).toBeVisible();
     const send = () =>
-        waiter.getByRole('button', { name: /Send to preparation/ }).click();
+        waiter
+            .getByRole('button', { name: /Send to preparation/ })
+            .click({ delay: 950 });
     await send();
     const cards = page.getByRole('article');
     await expect(cards).toHaveCount(2);
@@ -1875,6 +1878,32 @@ test('station readers follow real submissions and discard late tickets after a s
         'New',
     );
     await expect(cards.first()).toContainText('New');
+    const readStations = () =>
+        Promise.all(
+            [page, bar, general].map(async (tab) => {
+                const response = await tab.waitForResponse('**/tickets?*');
+                expect(response.ok()).toBe(true);
+                const tickets: Ticket[] = await response.json();
+                return tickets.map(({ elapsedMs, ...ticket }) => {
+                    expect(elapsedMs).toBeGreaterThan(0);
+                    return ticket;
+                });
+            }),
+        );
+    const submitted = await readStations();
+    expect(submitted.map((tickets) => tickets.length)).toEqual([3, 1, 2]);
+    await click(waiter, 'Guest requested bill');
+    await hold(waiter, 'Confirm bill request');
+    await expect(
+        waiter.getByRole('heading', { name: 'Awaiting payment' }),
+    ).toBeVisible();
+    expect(await readStations()).toEqual(submitted);
+    await click(waiter, 'Resume ordering');
+    await expect(waiter.getByLabel('Search menu')).toBeVisible();
+    expect(await readStations()).toEqual(submitted);
+    await expect(
+        stack.getByRole('button', { name: 'Sheet 12 of 12' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     const held = Promise.withResolvers<void>(),
         release = Promise.withResolvers<void>(),
         delivered = Promise.withResolvers<void>();

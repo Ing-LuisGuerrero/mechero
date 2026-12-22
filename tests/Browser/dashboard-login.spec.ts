@@ -622,7 +622,9 @@ test('cancelling an optional Service access preview leaves the employee without 
         .getByRole('button', { name: 'South, Access Service: Gains access' })
         .click();
     await matrix.getByText('Role details').click();
-    await expect(matrix.getByText('No access', { exact: true })).toBeVisible();
+    await expect(
+        matrix.getByRole('strong').filter({ hasText: /^No access$/ }),
+    ).toBeVisible();
     await expect(matrix.getByRole('listitem')).toHaveText([
         /Entry #\d+\s*All branches\. Includes current and future branches\.\s*Role added/,
     ]);

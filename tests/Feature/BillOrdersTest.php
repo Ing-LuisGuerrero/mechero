@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\EstablishmentChanges;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -256,8 +257,14 @@ it('returns only explicitly granted submitted destinations even for the owner an
     ])->assertJsonMissingPath('0.bill')->assertJsonMissingPath('0.total');
     $kitchen = $north->workAreas()->sole();
     $kitchen->forceFill(['effective' => ['name' => 'Grill', 'active' => true]])->save();
-    ($this->send)(($this->add)($this->burger)->json('review'));
-    $this->getJson($url)->assertJsonPath('0.station', "Kitchen #$kitchen->id")->assertJsonPath('1.station', 'Grill');
+    $sent = ($this->send)(($this->add)($this->burger)->json('review'));
+    $snapshot = fn () => $this->getJson($url)->assertOk()->collect()->map(fn ($ticket) => Arr::except($ticket, 'elapsedMs'))->all();
+    $tickets = $snapshot();
+    expect(array_column($tickets, 'station'))->toBe(["Kitchen #$kitchen->id", 'Grill']);
+    $paused = ($this->order)('request-payment', ['review' => $sent->json('checkoutReview')])->assertJsonPath('awaitingPayment', true);
+    expect($snapshot())->toBe($tickets);
+    ($this->order)('resume-ordering', ['review' => $paused->json('checkoutReview')])->assertJsonPath('awaitingPayment', false);
+    expect($snapshot())->toBe($tickets);
     $this->postJson($url, ['status' => 'Ready'])->assertStatus(405);
     $this->getJson($url)->assertJsonPath('0.lines.0.status', 'Pending');
     $roles->remove($this->team, $this->team->owner, $this->team->owner, $role);
