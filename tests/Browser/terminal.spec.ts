@@ -1214,6 +1214,12 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await personal.mouse.move(1, 1);
     await personal.waitForTimeout(900);
     await personal.mouse.up();
+    await send.hover();
+    await personal.mouse.down();
+    await expect(send).toHaveAccessibleDescription('Release to confirm');
+    await personal.mouse.move(1, 1);
+    await send.hover();
+    await personal.mouse.up();
     await expect(personal.getByRole('dialog')).toHaveCount(0);
     await expect(personal.getByText('Unsent · 4')).toBeVisible();
     await expect(send).toHaveAccessibleDescription('Hold to confirm');
@@ -1271,13 +1277,24 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         const box = (await button.boundingBox())!;
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
+        const writes: string[] = [];
+        const track = (request: Request) => {
+            if (!request.url().endsWith('/orders')) return;
+            const { action } = request.postDataJSON();
+            if (action !== 'view') writes.push(action);
+        };
         if (duration) {
             const session = await tab.context().newCDPSession(tab);
+            tab.on('request', track);
             await session.send('Input.dispatchTouchEvent', {
                 type: 'touchStart',
                 touchPoints: [{ x, y }],
             });
             await tab.waitForTimeout(duration);
+            await expect(button).toHaveAccessibleDescription(
+                'Release to confirm',
+            );
+            expect(writes).toEqual([]);
             await session.send('Input.dispatchTouchEvent', {
                 type: 'touchEnd',
                 touchPoints: [],
@@ -1294,6 +1311,12 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         await tab.waitForTimeout(160);
         await tab.touchscreen.tap(x, y);
         await expect(next).toBeEnabled();
+        if (duration) {
+            tab.off('request', track);
+            expect(writes).toEqual([
+                name === 'Discard unsent items' ? 'discard' : 'request-payment',
+            ]);
+        }
     };
     await repeatTouch(personal, 'Discard unsent items', 'Review changes', 1300);
     await expect(personal.getByText(/This bill changed/)).toBeVisible();
@@ -1336,7 +1359,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
         personal,
         'Confirm payment request',
         'Resume ordering',
-        900,
+        2000,
     );
     await personal.setViewportSize({ width: 375, height: 812 });
     await expect(
@@ -1498,7 +1521,7 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await expect(page.getByText('MXN 700.00')).toBeVisible();
     await page.setViewportSize({ width: 568, height: 320 });
     await click(page, 'Request payment');
-    await repeatTouch(page, 'Confirm payment request', 'Resume ordering', 900);
+    await repeatTouch(page, 'Confirm payment request', 'Resume ordering', 2000);
     await page.reload();
     await expect(page.getByText('Awaiting payment')).toBeVisible();
     await personal.reload();

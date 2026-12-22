@@ -1,6 +1,24 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+    useEffect,
+    useId,
+    useRef,
+    useState,
+    type PointerEvent,
+    type ReactNode,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+
+function inside(event: PointerEvent<HTMLButtonElement>) {
+    const { left, right, top, bottom } =
+        event.currentTarget.getBoundingClientRect();
+    return (
+        event.clientX >= left &&
+        event.clientX < right &&
+        event.clientY >= top &&
+        event.clientY < bottom
+    );
+}
 
 export default function HoldButton({
     children,
@@ -18,14 +36,16 @@ export default function HoldButton({
     onConfirm: () => void;
 }) {
     const fill = useRef<HTMLSpanElement>(null);
-    const hold = useRef<Animation | null>(null);
+    const hold = useRef<{ pointerId: number; animation: Animation } | null>(
+        null,
+    );
     const label = useId();
     const hint = useId();
-    const [armed, setArmed] = useState(false);
+    const [armed, setArmed] = useState<'pointer' | 'keyboard' | null>(null);
     function cancel() {
-        hold.current?.cancel();
+        hold.current?.animation.cancel();
         hold.current = null;
-        setArmed(false);
+        setArmed(null);
     }
     useEffect(() => {
         window.addEventListener('blur', cancel);
@@ -63,31 +83,31 @@ export default function HoldButton({
                     [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
                     { duration, fill: 'forwards' },
                 );
-                hold.current = animation;
+                hold.current = { pointerId: event.pointerId, animation };
                 animation.onfinish = () => {
-                    if (hold.current !== animation) return;
-                    cancel();
-                    if (
-                        button.isConnected &&
-                        !button.matches(':disabled') &&
-                        !document.hidden
-                    )
-                        onConfirm();
+                    if (hold.current?.animation === animation)
+                        setArmed('pointer');
                 };
             }}
             onPointerMove={(event) => {
-                if (!hold.current) return;
-                const { left, right, top, bottom } =
-                    event.currentTarget.getBoundingClientRect();
                 if (
-                    event.clientX < left ||
-                    event.clientX > right ||
-                    event.clientY < top ||
-                    event.clientY > bottom
+                    hold.current?.pointerId === event.pointerId &&
+                    !inside(event)
                 )
                     cancel();
             }}
-            onPointerUp={cancel}
+            onPointerUp={(event) => {
+                if (hold.current?.pointerId !== event.pointerId) return;
+                const ready = hold.current.animation.playState === 'finished';
+                cancel();
+                if (
+                    ready &&
+                    inside(event) &&
+                    !document.hidden &&
+                    !event.currentTarget.matches(':disabled')
+                )
+                    onConfirm();
+            }}
             onLostPointerCapture={cancel}
             onPointerCancel={cancel}
             onBlur={cancel}
@@ -100,10 +120,17 @@ export default function HoldButton({
                     event.preventDefault();
             }}
             onClick={(event) => {
-                // Keyboard and assistive activation confirm in place.
-                if (event.detail !== 0 || hold.current) return;
-                setArmed(!armed);
-                if (armed) onConfirm();
+                // Pointer release already handled the gesture. Only keyboard and
+                // assistive clicks can start a separate in-place confirmation.
+                if (event.detail !== 0 || hold.current) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                if (armed === 'keyboard') {
+                    cancel();
+                    onConfirm();
+                } else setArmed('keyboard');
             }}
         >
             <span
@@ -118,7 +145,11 @@ export default function HoldButton({
                 {children}
             </span>
             <span id={hint} aria-live="polite" className="text-xs font-medium">
-                {armed ? 'Press again to confirm' : 'Hold to confirm'}
+                {armed === 'pointer'
+                    ? 'Release to confirm'
+                    : armed === 'keyboard'
+                      ? 'Press again to confirm'
+                      : 'Hold to confirm'}
             </span>
         </Button>
     );
