@@ -1,6 +1,7 @@
 import { Check, ChefHat, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import TicketGrid, {
+    type SheetPositions,
     type Ticket,
     type TicketLayout,
 } from '@/components/ticket-grid';
@@ -151,6 +152,7 @@ function LiveTickets({
         stacks: {},
     });
     const scroll = useRef(0);
+    const positions: SheetPositions = useRef(new Map());
     const [anchors, setAnchors] = useState<Record<string, number>>({});
     const [snapshot, setSnapshot] = useState<{
         tickets: Ticket[];
@@ -192,6 +194,15 @@ function LiveTickets({
                 if (!response.ok) throw response;
                 const tickets: Ticket[] = await response.json();
                 if (!controller.signal.aborted) {
+                    if (positions.current.size) {
+                        const activeIds = new Set(
+                            tickets.map((ticket) => ticket.id),
+                        );
+                        for (const id of positions.current.keys()) {
+                            if (!activeIds.has(id))
+                                positions.current.delete(id);
+                        }
+                    }
                     if (!tickets.length) {
                         scroll.current = 0;
                         setAnchors({});
@@ -229,6 +240,7 @@ function LiveTickets({
                 layout={layout}
                 setLayout={setLayout}
                 scroll={scroll}
+                positions={positions}
                 anchors={anchors}
                 onSheet={(id, start) =>
                     setAnchors((previous) => ({ ...previous, [id]: start }))

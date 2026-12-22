@@ -81,16 +81,22 @@ function DishLine({
     );
 }
 
+export type SheetPositions = {
+    current: Map<string, { start: number; top: number }>;
+};
+
 function TicketCard({
     ticket,
     stack,
     elapsed,
+    positions,
     anchor,
     onSheet,
 }: {
     ticket: Ticket;
     stack?: Stack;
     elapsed: number;
+    positions: SheetPositions;
     anchor: number;
     onSheet: (id: string, start: number) => void;
 }) {
@@ -105,6 +111,19 @@ function TicketCard({
         sheets.findIndex((sheet) => sheet.end > anchor),
     );
     const { start, split, end, scrollable } = sheets[current];
+    const pane = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const offsets = positions.current;
+        const saved = offsets.get(ticket.id);
+        offsets.delete(ticket.id);
+        if (!scrollable) return;
+        const element = pane.current!;
+        if (saved?.start === start) element.scrollTop = saved.top;
+        return () => {
+            if (element.scrollTop)
+                offsets.set(ticket.id, { start, top: element.scrollTop });
+        };
+    }, [positions, ticket.id, start, scrollable]);
     const firstTab = Math.max(0, Math.min(current - 1, sheets.length - 3));
     const notes = lines.filter(
         (line, i) => line.note && (i < start || i >= end),
@@ -181,6 +200,7 @@ function TicketCard({
             )}
             <div
                 key={start}
+                ref={pane}
                 className={cn(
                     'grid auto-rows-max',
                     scrollable && 'overflow-y-auto overscroll-contain',
@@ -255,6 +275,7 @@ export default function TicketGrid({
     layout,
     setLayout,
     scroll,
+    positions,
     anchors,
     onSheet,
 }: {
@@ -263,6 +284,7 @@ export default function TicketGrid({
     layout: TicketLayout;
     setLayout: (layout: TicketLayout) => void;
     scroll: { current: number };
+    positions: SheetPositions;
     anchors: Record<string, number>;
     onSheet: (id: string, start: number) => void;
 }) {
@@ -336,6 +358,7 @@ export default function TicketGrid({
                     <TicketCard
                         key={ticket.id}
                         ticket={ticket}
+                        positions={positions}
                         anchor={anchors[ticket.id] ?? 0}
                         onSheet={onSheet}
                         stack={layout.stacks[ticket.id]}

@@ -2171,6 +2171,68 @@ test.describe('Preparation reading position', () => {
     });
 
     for (const action of ['retry', 'cancel']) {
+        async function interrupt(page: Page) {
+            const cards = page.getByRole('article');
+            if (action === 'retry') {
+                await page.route(
+                    '**/tickets?*',
+                    (route) => route.fulfill({ status: 503 }),
+                    { times: 1 },
+                );
+                await expect(
+                    page.getByText(/Unable to refresh tickets/),
+                ).toBeVisible();
+                await expect(cards).toHaveCount(0);
+            } else {
+                await page.getByRole('button', { name: 'Stations' }).click();
+                await expect(cards).toHaveCount(0);
+                await page
+                    .getByRole('button', { name: /^Bar #/ })
+                    .first()
+                    .click();
+                await page.getByRole('button', { name: 'Cancel' }).click();
+            }
+        }
+
+        test(`restores the position inside a long note after ${action}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 360, height: 530 });
+            const cards = await openBoard(
+                page,
+                [12, 12],
+                'Extra note '.repeat(89) + 'Last word',
+            );
+            const first = cards.first();
+            const secondSheet = first.getByRole('button', {
+                name: /^Sheet 2 of/,
+            });
+            await secondSheet.click();
+            const pane = first.getByRole('list').locator('..');
+            await pane.evaluate((el) => (el.scrollTop = 400));
+            await expect(pane).toHaveJSProperty('scrollTop', 400);
+            const other = cards.last();
+            await other.getByRole('button', { name: /^Sheet 2 of/ }).click();
+            const otherPane = other.getByRole('list').locator('..');
+            await otherPane.evaluate((el) => (el.scrollTop = 125));
+            await interrupt(page);
+            await expect(secondSheet).toHaveAttribute('aria-pressed', 'true');
+            await expect(pane).toHaveJSProperty('scrollTop', 400);
+            await expect(otherPane).toHaveJSProperty('scrollTop', 125);
+            await first.getByRole('button', { name: /^Sheet 3 of/ }).click();
+            await expect(pane).toHaveJSProperty('scrollTop', 0);
+            await secondSheet.click();
+            await expect(pane).toHaveJSProperty('scrollTop', 0);
+            await page.getByRole('button', { name: 'Stations' }).click();
+            await page
+                .getByRole('button', { name: /^Bar #/ })
+                .first()
+                .click();
+            await page.getByRole('button', { name: 'View tickets' }).click();
+            await other.getByRole('button', { name: /^Sheet 2 of/ }).click();
+            await expect(otherPane).toHaveJSProperty('scrollTop', 0);
+        });
+
         test(`preserves the live row widths, scroll and sheet after ${action}`, async ({
             page,
         }) => {
@@ -2192,25 +2254,7 @@ test.describe('Preparation reading position', () => {
                 );
             const before = await positions();
             expect(before[0][2]).toBeGreaterThan(before[1][2]);
-            if (action === 'retry') {
-                await page.route(
-                    '**/tickets?*',
-                    (route) => route.fulfill({ status: 503 }),
-                    { times: 1 },
-                );
-                await expect(
-                    page.getByText(/Unable to refresh tickets/),
-                ).toBeVisible();
-                await expect(cards).toHaveCount(0);
-            } else {
-                await page.getByRole('button', { name: 'Stations' }).click();
-                await expect(cards).toHaveCount(0);
-                await page
-                    .getByRole('button', { name: /^Bar #/ })
-                    .first()
-                    .click();
-                await page.getByRole('button', { name: 'Cancel' }).click();
-            }
+            await interrupt(page);
             await expect(cards).toHaveCount(16);
             expect(await positions()).toEqual(before);
             await expect(
