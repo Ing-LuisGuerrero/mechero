@@ -35,7 +35,7 @@ function DishLine({
     return (
         <li
             className={cn(
-                'grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 border-t border-stone-200 px-2 py-2 @sm/dishes:px-4 @sm/dishes:py-2.5',
+                'grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 border-t border-stone-200 px-2 py-2 @max-[11rem]/dishes:grid-cols-1 @max-[11rem]/dishes:gap-y-0 @max-[11rem]/dishes:py-0 @sm/dishes:px-4 @sm/dishes:py-2.5',
                 inactive && 'invisible absolute inset-x-0 top-0',
             )}
         >
@@ -60,7 +60,7 @@ function DishLine({
             </p>
             <span
                 className={cn(
-                    'text-xs font-medium @sm/dishes:text-sm',
+                    'justify-self-end text-xs font-medium @sm/dishes:text-sm',
                     ready ? 'text-emerald-700' : 'text-stone-600',
                 )}
             >
@@ -98,13 +98,13 @@ function TicketCard({
     const fresh = lines.every((line) => line.status === 'Pending');
     const bar = /\b(bar|barra)\b/i.test(ticket.station);
     const sheets = stack?.sheets ?? [
-        { start: 0, split: lines.length, end: lines.length },
+        { start: 0, split: lines.length, end: lines.length, scrollable: false },
     ];
     const current = Math.max(
         0,
         sheets.findIndex((sheet) => sheet.end > anchor),
     );
-    const { start, split, end } = sheets[current];
+    const { start, split, end, scrollable } = sheets[current];
     const firstTab = Math.max(0, Math.min(current - 1, sheets.length - 3));
     const notes = lines.filter(
         (line, i) => line.note && (i < start || i >= end),
@@ -168,7 +168,7 @@ function TicketCard({
             {sheets.length > 1 && (
                 <div
                     aria-live="polite"
-                    className="flex h-10 items-center gap-2 bg-stone-100 px-2 text-xs font-medium tabular-nums @sm/card:px-4 @sm/card:text-sm"
+                    className="flex min-h-10 items-center gap-2 bg-stone-100 px-2 text-xs font-medium tabular-nums @sm/card:px-4 @sm/card:text-sm"
                 >
                     <b className="rounded-md bg-stone-800 px-2 py-1 text-white">
                         {current + 1}/{sheets.length}
@@ -180,8 +180,13 @@ function TicketCard({
                 </div>
             )}
             <div
-                className={cn('grid', stack?.wide && 'grid-cols-2 gap-5')}
-                style={{ minHeight: stack?.height }}
+                key={start}
+                className={cn(
+                    'grid auto-rows-max',
+                    scrollable && 'overflow-y-auto overscroll-contain',
+                    stack?.wide && 'grid-cols-2 gap-5',
+                )}
+                style={{ height: stack?.height }}
             >
                 {/* Keep inactive lines measurable at their actual column width. */}
                 {(stack?.wide ? [split, lines.length] : [lines.length]).map(
@@ -190,7 +195,7 @@ function TicketCard({
                         return (
                             <ul
                                 key={col}
-                                className="@container/dishes relative min-w-0"
+                                className="@container/dishes relative min-w-0 overflow-clip"
                             >
                                 {lines.slice(from, until).map((line, index) => (
                                     <DishLine
@@ -208,8 +213,8 @@ function TicketCard({
                 )}
             </div>
             {sheets.length > 1 && (
-                <div className="mx-1 flex h-14 items-center gap-2 rounded-b-xl border-t border-stone-300 bg-[#f4eadb] px-1 text-xs font-semibold shadow-[0_5px_0_-1px_#deccb2] @sm/card:px-3 @sm/card:text-sm">
-                    <div className="flex min-w-0 gap-1">
+                <div className="mx-1 flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1 rounded-b-xl border-t border-stone-300 bg-[#f4eadb] px-1 py-1 text-xs font-semibold shadow-[0_5px_0_-1px_#deccb2] @sm/card:px-3 @sm/card:text-sm">
+                    <div className="flex basis-full flex-wrap justify-center gap-1 @min-[15rem]/card:basis-auto">
                         {sheets.map((sheet, i) => (
                             <button
                                 key={sheet.start}
@@ -221,14 +226,14 @@ function TicketCard({
                                 aria-label={`Sheet ${i + 1} of ${sheets.length}`}
                                 aria-pressed={i === current}
                                 onClick={() => onSheet(ticket.id, sheet.start)}
-                                className="min-h-11 min-w-11 shrink-0 cursor-pointer rounded-lg bg-white px-1 tabular-nums hover:bg-orange-100 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-pressed:bg-stone-800 aria-pressed:text-white"
+                                className="min-h-11 min-w-[44px] flex-1 cursor-pointer rounded-lg bg-white px-1 tabular-nums hover:bg-orange-100 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-pressed:bg-stone-800 aria-pressed:text-white"
                             >
                                 {i + 1}
                                 {sheets.length <= 3 && `/${sheets.length}`}
                             </button>
                         ))}
                     </div>
-                    <span className="ml-auto shrink-0">
+                    <span className="ml-auto flex basis-full flex-wrap justify-end gap-x-2 @min-[15rem]/card:block @min-[15rem]/card:basis-auto">
                         +{lines.length - end + start} more
                         {notes > 0 && (
                             <span className="block text-amber-900">
@@ -242,25 +247,27 @@ function TicketCard({
     );
 }
 
+export type TicketLayout = { columns: number; stacks: Record<string, Stack> };
+
 export default function TicketGrid({
     tickets,
     received,
+    layout,
+    setLayout,
     scroll,
     anchors,
     onSheet,
 }: {
     tickets: Ticket[];
     received: number;
+    layout: TicketLayout;
+    setLayout: (layout: TicketLayout) => void;
     scroll: { current: number };
     anchors: Record<string, number>;
     onSheet: (id: string, start: number) => void;
 }) {
     const viewport = useRef<HTMLDivElement>(null);
     const restoring = useRef(true);
-    const [layout, setLayout] = useState<{
-        columns: number;
-        stacks: Record<string, Stack>;
-    }>({ columns: 0, stacks: {} });
     const [edges, setEdges] = useState<{
         above: HTMLElement[];
         below: HTMLElement[];
@@ -314,7 +321,7 @@ export default function TicketGrid({
             observer.disconnect();
             box.removeEventListener('scroll', locate);
         };
-    }, [tickets, layout, scroll]);
+    }, [tickets, layout, scroll, setLayout]);
 
     return (
         <div className="relative min-h-0 flex-1">

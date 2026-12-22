@@ -2073,3 +2073,149 @@ test('the station grid preserves FIFO rows, all dish lines and reading position 
         cards.locator('strong').filter({ hasText: 'Note:' }),
     ).toHaveCount(3);
 });
+
+test.describe('Preparation reading position', () => {
+    async function openBoard(
+        page: Page,
+        sizes: number[],
+        note: string | null = null,
+    ) {
+        await page.route('**/tickets?*', (route) =>
+            route.fulfill({
+                json: sizes.map((count, i) => ({
+                    id: `${i}:1`,
+                    table: String(i + 1),
+                    round: 1,
+                    order: 100 + i,
+                    station: 'Kitchen',
+                    elapsedMs: 805000,
+                    lines: Array.from({ length: count }, (_, j) => ({
+                        name: `Dish ${j + 1}`,
+                        quantity: 1,
+                        note: j === 1 ? note : null,
+                        status: 'Pending',
+                    })),
+                })),
+            }),
+        );
+        await signIn(page, '/service-login', 'queue@example.test');
+        await page.getByRole('link', { name: 'Centro at Casa Oliva' }).click();
+        await page.getByRole('button', { name: 'Kitchen' }).click();
+        await page.getByRole('button', { name: 'View tickets' }).click();
+        const cards = page.getByRole('article');
+        await expect(cards).toHaveCount(sizes.length);
+        return cards;
+    }
+
+    test('a long note remains readable without hiding the next sheet', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 360, height: 530 });
+        const cards = await openBoard(
+            page,
+            [12, 3],
+            'Extra note '.repeat(89) + 'Last word',
+        );
+        const first = cards.first();
+        const neighbor = () => cards.last().evaluate((card) => card.offsetTop);
+        const top = await neighbor();
+        await first.getByRole('button', { name: /^Sheet 2 of/ }).click();
+        const note = first.getByText(/Last word/);
+        await note.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+        // The last word must be reachable, not merely the first visible fragment.
+        expect(
+            await note.evaluate((el) => {
+                const range = document.createRange();
+                range.selectNodeContents(el.lastChild!);
+                const last = Array.from(range.getClientRects()).at(-1)!;
+                return el.contains(
+                    document.elementFromPoint(
+                        last.left + 1,
+                        last.top + last.height / 2,
+                    ),
+                );
+            }),
+        ).toBe(true);
+        await first.getByRole('button', { name: /^Sheet 3 of/ }).click();
+        await expect(first.getByRole('listitem').first()).toContainText(
+            'Dish 3',
+        );
+        await expect(first.getByRole('listitem').first()).toBeInViewport({
+            ratio: 1,
+        });
+        expect(await neighbor()).toBe(top);
+    });
+
+    test('enlarged sheet controls do not overlap the remaining counts', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 360, height: 530 });
+        const first = (await openBoard(page, [12], 'No onions')).first();
+        await page.addStyleTag({ content: 'html { font-size: 22px }' });
+        for (const width of [360, 320]) {
+            await page.setViewportSize({ width, height: 530 });
+            const tab = await first.getByRole('button').last().boundingBox();
+            const counts = await first.getByText(/more/).boundingBox();
+            const tabs = first.getByRole('button');
+            expect(tab!.y).toBe((await tabs.first().boundingBox())!.y);
+            await tabs.last().scrollIntoViewIfNeeded();
+            await expect(tabs.last()).toBeInViewport({ ratio: 1 });
+            expect(
+                tab!.x + tab!.width <= counts!.x ||
+                    tab!.y + tab!.height <= counts!.y,
+            ).toBe(true);
+            expect(await first.evaluate((c) => c.scrollWidth)).toBe(
+                await first.evaluate((c) => c.clientWidth),
+            );
+        }
+    });
+
+    for (const action of ['retry', 'cancel']) {
+        test(`preserves the live row widths, scroll and sheet after ${action}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            const sizes = [15];
+            const cards = await openBoard(page, sizes);
+            await cards.first().getByRole('button').last().click();
+            sizes.push(...Array(15).fill(5));
+            await expect(cards).toHaveCount(16);
+            await cards
+                .first()
+                .evaluate((c) => (c.parentElement!.scrollTop = 480));
+            const positions = () =>
+                cards.evaluateAll((nodes) =>
+                    nodes.map((c) => {
+                        const { x, y, width } = c.getBoundingClientRect();
+                        return [x, y, width];
+                    }),
+                );
+            const before = await positions();
+            expect(before[0][2]).toBeGreaterThan(before[1][2]);
+            if (action === 'retry') {
+                await page.route(
+                    '**/tickets?*',
+                    (route) => route.fulfill({ status: 503 }),
+                    { times: 1 },
+                );
+                await expect(
+                    page.getByText(/Unable to refresh tickets/),
+                ).toBeVisible();
+                await expect(cards).toHaveCount(0);
+            } else {
+                await page.getByRole('button', { name: 'Stations' }).click();
+                await expect(cards).toHaveCount(0);
+                await page
+                    .getByRole('button', { name: /^Bar #/ })
+                    .first()
+                    .click();
+                await page.getByRole('button', { name: 'Cancel' }).click();
+            }
+            await expect(cards).toHaveCount(16);
+            expect(await positions()).toEqual(before);
+            await expect(
+                cards.first().getByRole('button', { name: 'Sheet 2 of 2' }),
+            ).toHaveAttribute('aria-pressed', 'true');
+        });
+    }
+});

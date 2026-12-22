@@ -58,8 +58,8 @@ export default function ServiceWorkspace({
     const active = visible.find(({ name }) => name === selected) ?? visible[0];
 
     return (
-        <div className="flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden">
-            <header className="grid grid-cols-[1fr_minmax(0,auto)_auto] items-center gap-x-2 gap-y-1 border-b border-zinc-200 bg-white px-2 py-1.5 sm:px-3 md:col-span-full md:row-start-1 md:grid-cols-subgrid md:gap-0 md:px-6 md:py-3 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="@container/service flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden">
+            <header className="grid grid-cols-[1fr_minmax(0,auto)_auto] items-center gap-x-2 gap-y-1 border-b border-zinc-200 bg-white px-2 py-1.5 sm:px-3 md:col-span-full md:row-start-1 md:grid-cols-subgrid md:gap-0 md:px-6 md:py-3 @max-[18rem]/service:grid-cols-[1fr_auto] dark:border-zinc-800 dark:bg-zinc-900">
                 <div className="flex min-w-0 items-center gap-1 sm:flex-wrap sm:gap-x-4 md:col-start-1">
                     <div className="flex items-center gap-1 font-bold [&_svg]:size-6 [&_svg]:text-orange-600 max-sm:[&>span:last-child]:sr-only">
                         <AppLogo />
@@ -72,7 +72,7 @@ export default function ServiceWorkspace({
                     </div>
                 </div>
                 <div className="contents md:col-start-3 md:flex md:flex-wrap md:items-center md:justify-end md:gap-x-4 md:gap-y-1">
-                    <div className="flex min-w-0 items-center justify-end gap-2 wrap-anywhere max-md:max-w-[31vw] max-md:text-right">
+                    <div className="flex min-w-0 items-center justify-end gap-2 wrap-anywhere @max-[18rem]/service:col-span-full @max-[18rem]/service:row-start-2 @max-[18rem]/service:justify-start @min-[18rem]/service:max-md:max-w-[31vw] @min-[18rem]/service:max-md:text-right">
                         <span
                             aria-hidden
                             className="hidden size-9 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-semibold text-orange-800 sm:grid dark:bg-orange-950 dark:text-orange-200"

@@ -1,4 +1,4 @@
-type Sheet = { start: number; split: number; end: number };
+type Sheet = { start: number; split: number; end: number; scrollable: boolean };
 
 export type Stack = {
     wide: boolean;
@@ -9,6 +9,7 @@ export type Stack = {
 // A wide ticket has two reading columns of the same width as a single ticket.
 function stack(lines: number[], limit: number, wide: boolean): Stack {
     const sheets: Sheet[] = [];
+    const maxHeight = Math.max(limit, 64);
     let height = 0;
     let end = 0;
     function column() {
@@ -27,9 +28,13 @@ function stack(lines: number[], limit: number, wide: boolean): Stack {
         column();
         const split = end;
         if (wide) column();
-        sheets.push({ start, split, end });
+        const scrollable =
+            lines[start] > maxHeight ||
+            (split < end && lines[split] > maxHeight);
+        sheets.push({ start, split, end, scrollable });
     }
-    return { wide, height, sheets };
+    // A single oversized dish scrolls inside the sheet. Leave at least one readable row.
+    return { wide, height: Math.min(height, maxHeight), sheets };
 }
 
 export function layoutTickets(

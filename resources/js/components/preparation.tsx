@@ -1,6 +1,9 @@
 import { Check, ChefHat, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import TicketGrid, { type Ticket } from '@/components/ticket-grid';
+import TicketGrid, {
+    type Ticket,
+    type TicketLayout,
+} from '@/components/ticket-grid';
 import { Button } from '@/components/ui/button';
 
 export type StationAccess = {
@@ -107,29 +110,30 @@ export default function Preparation({
                     </div>
                 </div>
             ) : (
-                <>
-                    <div className="flex items-center justify-between gap-3 px-3 pt-3 sm:px-6 sm:pt-5">
-                        <h2 className="max-h-[20dvh] overflow-auto text-xl font-semibold tracking-tight">
-                            {selected.map((id) => stations[id]).join(' · ')}
-                        </h2>
-                        {allowed.length > 1 && (
-                            <Button
-                                variant="outline"
-                                className="min-h-11 rounded-xl"
-                                onClick={() => edit(selected)}
-                            >
-                                <SlidersHorizontal />
-                                Stations
-                            </Button>
-                        )}
-                    </div>
-                    <LiveTickets
-                        key={JSON.stringify([selected, session, screen])}
-                        selected={selected}
-                        session={session}
-                        screen={screen}
-                    />
-                </>
+                <div className="flex items-center justify-between gap-3 px-3 pt-3 sm:px-6 sm:pt-5">
+                    <h2 className="max-h-[20dvh] overflow-auto text-xl font-semibold tracking-tight">
+                        {selected.map((id) => stations[id]).join(' · ')}
+                    </h2>
+                    {allowed.length > 1 && (
+                        <Button
+                            variant="outline"
+                            className="min-h-11 rounded-xl"
+                            onClick={() => edit(selected)}
+                        >
+                            <SlidersHorizontal />
+                            Stations
+                        </Button>
+                    )}
+                </div>
+            )}
+            {selected.length > 0 && (
+                <LiveTickets
+                    key={JSON.stringify([selected, session, screen])}
+                    paused={draft !== null}
+                    selected={selected}
+                    session={session}
+                    screen={screen}
+                />
             )}
         </section>
     );
@@ -137,10 +141,15 @@ export default function Preparation({
 
 function LiveTickets({
     selected,
+    paused,
     session,
     screen,
-}: Identity & { selected: string[] }) {
-    // Only navigation survives a failed read, scoped to this session and selection.
+}: Identity & { selected: string[]; paused: boolean }) {
+    // Keep only reading position and geometry while choosing stations or retrying.
+    const [layout, setLayout] = useState<TicketLayout>({
+        columns: 0,
+        stacks: {},
+    });
     const scroll = useRef(0);
     const [anchors, setAnchors] = useState<Record<string, number>>({});
     const [snapshot, setSnapshot] = useState<{
@@ -148,6 +157,10 @@ function LiveTickets({
         received: number;
     } | null>();
     useLayoutEffect(() => {
+        if (paused) {
+            setSnapshot(undefined);
+            return;
+        }
         const query = new URLSearchParams();
         for (const id of selected) query.append('stations[]', id);
         if (screen) query.set('screen', screen);
@@ -182,6 +195,7 @@ function LiveTickets({
                     if (!tickets.length) {
                         scroll.current = 0;
                         setAnchors({});
+                        setLayout({ columns: 0, stacks: {} });
                     }
                     setSnapshot({ tickets, received: performance.now() });
                 }
@@ -206,11 +220,14 @@ function LiveTickets({
             stop();
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [selected, session, screen]);
+    }, [selected, session, screen, paused]);
+    if (paused) return null;
     if (snapshot?.tickets.length)
         return (
             <TicketGrid
                 {...snapshot}
+                layout={layout}
+                setLayout={setLayout}
                 scroll={scroll}
                 anchors={anchors}
                 onSheet={(id, start) =>
