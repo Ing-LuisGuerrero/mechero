@@ -8,6 +8,7 @@ use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Exceptions\InactiveEmployment;
+use App\Exceptions\IneligibleDelegationTarget;
 use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\RoleSnapshot;
@@ -154,39 +155,88 @@ class RoleAdministration
     public function delegationList(Team $restaurant, User $owner, User $administrator): array
     {
         return DB::transaction(function () use ($restaurant, $owner, $administrator) {
-            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
-            $this->requireOwner($restaurant, $owner);
-            $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
-            $employment->load('user:id,name');
+            $restaurant = $this->lockRestaurant($restaurant, write: false);
+            $list = $this->readDelegation($restaurant, $owner, $administrator);
 
             return [
                 'restaurant' => ['id' => $restaurant->id, 'name' => $restaurant->name],
-                'administrator' => ['membership_id' => $employment->id, 'name' => $employment->user->name],
-                'revision' => $employment->delegationRevision(),
+                'administrator' => $list['administrator'], 'revision' => $list['revision'],
                 'branches' => $restaurant->branchLabels(),
                 'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
-                    ->whereIn('id', DB::table('role_delegations')->select('role_snapshot_id')
-                        ->where('restaurant_id', $restaurant->id)->where('membership_id', $employment->id))
-                    ->orderBy('id')->get()->map(fn (RoleSnapshot $role) => [
+                    ->whereIn('id', $list['selected'])->orderBy('id')->get()->map(fn (RoleSnapshot $role) => [
                         'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $role->grants,
                     ])->all()),
             ];
         });
     }
 
-    /** @param list<int> $roleIds The complete owner-reviewed delegation list. */
+    /** @return array<string, mixed> */
+    public function reviewDelegation(Team $restaurant, User $owner, User $administrator): array
+    {
+        return DB::transaction(function () use ($restaurant, $owner, $administrator) {
+            $restaurant = $this->lockRestaurant($restaurant, write: false);
+            $list = $this->readDelegation($restaurant, $owner, $administrator);
+            $branches = $restaurant->branchLabels();
+            $closed = $restaurant->closedBranchIds();
+            $choices = [];
+            foreach (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get() as $role) {
+                $protected = $this->permissions->grantsPersonnelAdministration($role->grants);
+                if ($protected && ! in_array($role->id, $list['selected'], true)) {
+                    continue;
+                }
+                $choices[] = [
+                    ...$this->directory->roleView($role, $branches, $restaurant),
+                    'protected' => $protected,
+                    'removalOnly' => ! $protected && $role->namesClosedBranch($closed),
+                ];
+            }
+
+            return [...$list, 'roles' => $choices];
+        });
+    }
+
+    /** @return array{administrator: array{membership_id: int, name: string}, revision: string, selected: list<int>} */
+    private function readDelegation(Team $restaurant, User $owner, User $administrator): array
+    {
+        $this->requireOwner($restaurant, $owner);
+        $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
+        $employment->load('user:id,name');
+
+        return [
+            'administrator' => ['membership_id' => $employment->id, 'name' => $employment->user->name],
+            ...$employment->delegationSelection(),
+        ];
+    }
+
+    /** @param list<int> $roleIds The complete selection from the delegation editor. */
+    public function confirmDelegation(Team $restaurant, User $owner, User $administrator, array $roleIds, string $reviewedRevision): void
+    {
+        $this->replaceDelegationList($restaurant, $owner, $administrator, $roleIds, $reviewedRevision, allowProtectedReferences: false);
+    }
+
+    /** @param list<int> $roleIds Stored references alone never authorize personnel grants. */
     public function setDelegationList(Team $restaurant, User $owner, User $administrator, array $roleIds, string $reviewedRevision): void
     {
-        DB::transaction(function () use ($restaurant, $owner, $administrator, $roleIds, $reviewedRevision) {
+        $this->replaceDelegationList($restaurant, $owner, $administrator, $roleIds, $reviewedRevision, allowProtectedReferences: true);
+    }
+
+    /** @param list<int> $roleIds */
+    private function replaceDelegationList(Team $restaurant, User $owner, User $administrator, array $roleIds, string $reviewedRevision, bool $allowProtectedReferences): void
+    {
+        DB::transaction(function () use ($restaurant, $owner, $administrator, $roleIds, $reviewedRevision, $allowProtectedReferences) {
             $restaurant = $this->lockRestaurant($restaurant);
             $this->requireOwner($restaurant, $owner);
             $this->requireNewGrantsAllowed($restaurant);
+            $roleIds = array_values(array_unique($roleIds));
+            $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereIn('id', $roleIds)->get(['id', 'grants']);
+            if (! $allowProtectedReferences && $roles->contains(fn (RoleSnapshot $role) => $this->permissions->grantsPersonnelAdministration($role->grants))) {
+                throw new DomainException('Only the owner can grant employee administration.');
+            }
             $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
-            if ($employment->delegationRevision() !== $reviewedRevision) {
+            if ($employment->delegationSelection()['revision'] !== $reviewedRevision) {
                 throw new DomainException('The delegation list changed. Review it again.');
             }
-            $roleIds = array_values(array_unique($roleIds));
-            if (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereIn('id', $roleIds)->count() !== count($roleIds)) {
+            if ($roles->count() !== count($roleIds)) {
                 throw new DomainException('Every delegated role must belong to this restaurant.');
             }
 
@@ -469,9 +519,9 @@ class RoleAdministration
 
     private function requireDelegationAdministrator(Team $restaurant, User $administrator): Membership
     {
-        $employment = $this->requireEmployment($restaurant, $administrator);
-        if ($restaurant->owner_id === $administrator->id || ! $this->permissions->isPersonnelAdministrator($restaurant, $administrator)) {
-            throw new DomainException('Select a non-owner personnel administrator.');
+        $employment = $this->permissions->activeEmployment($restaurant, $administrator);
+        if ($employment === null || $restaurant->owner_id === $administrator->id || ! $this->permissions->isPersonnelAdministrator($restaurant, $administrator)) {
+            throw new IneligibleDelegationTarget('This employee is no longer eligible for a delegation list. No changes were saved.');
         }
 
         return $employment;
