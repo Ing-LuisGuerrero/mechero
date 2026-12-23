@@ -72,6 +72,22 @@ class Membership extends Pivot
         return hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $this->delegation_version, $ids], JSON_THROW_ON_ERROR));
     }
 
+    /**
+     * @param  array<int, int|string>  $roleIds
+     * @param  array<int, string>  $branchLabels
+     * @param  array<int, int|string>  $closedBranchIds
+     */
+    public function assignmentRevision(array $roleIds, array $branchLabels, array $closedBranchIds): string
+    {
+        sort($roleIds);
+        sort($closedBranchIds);
+
+        return hash('sha256', json_encode([
+            $this->id, $this->dashboard_entry_version, $this->assignment_version,
+            $roleIds, $branchLabels, $closedBranchIds,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     /** @param array<int, int> $branchIds */
     public function invalidateServiceEntry(array $branchIds): void
     {

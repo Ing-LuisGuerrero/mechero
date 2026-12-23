@@ -1077,6 +1077,62 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('scopes both the employee and the role to the restaurant before checking the assignment review', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $foreign = $other->memberships()->create(['user_id' => $this->employee->id]);
+    $definition = new RoleDefinition($other->id, 'Service', Template::ServiceAccess, Scope::AllBranches);
+    $otherRole = $this->roles->create($other, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $local = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('assignments.edit', [$this->restaurant, $local->id]);
+    $wrongEmployee = route('assignments.edit', [$this->restaurant, $foreign->id]);
+
+    $this->dashboardAs($this->owner, $this->restaurant)->get($wrongEmployee)->assertNotFound();
+    $this->put("$wrongEmployee/$role->id")->assertNotFound();
+    $this->delete("$url/$otherRole->id")->assertNotFound();
+    $this->put("$url/$role->id", ['revision' => ['invalid']])->assertRedirect($url)
+        ->assertSessionHasErrors(['assignment' => 'Roles or branches changed. Review the updated access before trying again.']);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('returns to the directory without changing historical roles when employment ends after review', function (EmploymentStatus $status) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('assignments.edit', [$this->restaurant, $member->id]);
+    $directory = route('employees', $this->restaurant);
+    $revision = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('revision');
+    $member->update(['status' => $status]);
+
+    $this->get($url)->assertRedirect($directory);
+    $this->get($directory)->assertInertia(fn ($page) => $page
+        ->where('assignmentTargets', [$this->permissions->activeEmployment($this->restaurant, $this->owner)->id]));
+    $this->delete("$url/$role->id", compact('revision'))->assertRedirect($directory)
+        ->assertSessionHasErrors(['assignment' => 'This employee is no longer active. No changes were saved.']);
+    $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $role->id]);
+})->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
+
+it('requires Dashboard, employee and role visibility to review or confirm a delegated assignment outside HTTP', function (Permission $missing) {
+    $team = $this->restaurant;
+    $actor = employeeAt($team);
+    // Analytical grants isolate each read permission from assignment authority.
+    $permissions = array_diff(['dashboard:access', 'employees:view', 'roles:view', 'roles:assign'], [$missing->value]);
+    $admin = RoleSnapshot::create([
+        'restaurant_id' => $team->id, 'name' => 'Analytical editor', 'template' => Template::EmployeeAdministrator,
+        'grants' => array_fill_keys($permissions, ['scope' => 'restaurant', 'branch_ids' => []]),
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($team, $this->owner, $actor, $admin);
+    $this->roles->setDelegationList($team, $this->owner, $actor, [$role->id], $this->roles->delegationList($team, $this->owner, $actor)['revision']);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $revision = $this->roles->reviewAssignments($team, $this->owner, $id)['revision'];
+
+    expect(fn () => $this->roles->reviewAssignments($team, $actor, $id))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $role->id, true, $revision))->toThrow(AuthorizationException::class)
+        ->and($this->permissions->roles($team, $this->employee))->toBeEmpty();
+})->with([Permission::AccessDashboard, Permission::ViewEmployees, Permission::ViewRoles]);
+
 it('does not replay an interrupted Service assignment or removal after a later reversal', function (bool $assign) {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
@@ -1119,6 +1175,7 @@ it('limits Dashboard role changes to the administrator’s current delegation an
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $admin, $personnel);
+    $this->roles->assign($this->restaurant, $this->owner, employeeAt($this->restaurant), $personnel);
     $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
     $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
     $url = route('assignments.edit', [$this->restaurant, $id]);

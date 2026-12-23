@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-type GrantView array{scope: string, branches: list<array{id: int, name: string}>, stations?: array<string,string>}
  * @phpstan-type RoleView array{id: int, name: string, template: string, grants: array<string, GrantView>}
+ * @phpstan-type EmployeeView array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>, serviceSources?: list<array{id: int, name: string, sources: array<string, list<int|string>>}>}
  */
 class EmployeeAccessDirectory
 {
@@ -25,44 +26,92 @@ class EmployeeAccessDirectory
     /**
      * Inactive/terminated assignments are reference only, never effective grants.
      *
-     * @return list<array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>, serviceSources?: list<array{id: int, name: string, sources: array<string, list<int|string>>}>}>
+     * @return list<EmployeeView>
      */
     public function employees(Team $restaurant, User $actor): array
     {
         return DB::transaction(function () use ($restaurant, $actor) {
             $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
-            $locations = $restaurant->branches()->orderBy('id')->get();
-            $branches = Branch::labels($locations);
-            $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id')->all();
-            $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
-                ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
 
-            // A returning employee reuses the membership. An earlier period must not hide a later one.
-            $expired = DB::table('employment_changes')->select('membership_id')->where('restaurant_id', $restaurant->id)
-                ->whereIn('event', ['terminated', 'departed'])->groupBy('membership_id')
-                ->havingRaw('MAX(retention_ends_at) <= ?', [$this->clock->now()->format('Y-m-d H:i:s.u')]);
-
-            return array_values($restaurant->memberships()
-                ->where('history_erased', false)
-                ->where(fn ($query) => $query->where('status', '!=', EmploymentStatus::Terminated)->orWhereNotIn('id', $expired))
-                ->with('user:id,name')->orderBy('id')->get()
-                ->map(function ($employment) use ($restaurant, $actor, $locations, $branches, $roles, $assignments) {
-                    $assignedRoles = [];
-                    foreach ($assignments->get($employment->id, []) as $assignment) {
-                        $assignedRoles[] = $roles[$assignment->role_snapshot_id];
-                    }
-
-                    return [
-                        'membership_id' => $employment->id,
-                        'name' => $employment->user_id === null ? 'Deleted account' : $employment->user->name,
-                        'status' => $employment->status->value,
-                        'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
-                        'roles' => array_map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant), $assignedRoles),
-                        ...($actor->id === $restaurant->owner_id && $employment->status === EmploymentStatus::Active
-                            ? ['serviceSources' => $this->permissions->serviceSources($restaurant, $employment, $assignedRoles, $locations)] : []),
-                    ];
-                })->all());
+            return $this->employeeRows($restaurant, $actor);
         });
+    }
+
+    /**
+     * @return array{
+     *     employees: list<EmployeeView>, closedBranchIds: list<int>, ownerMembership: int|null,
+     *     canManageEmployment: bool, canInvite: bool, delegationTargets: list<int>, assignmentTargets: list<int>
+     * }
+     */
+    public function employeeManagement(Team $restaurant, User $actor): array
+    {
+        return DB::transaction(function () use ($restaurant, $actor) {
+            $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewEmployees);
+            $employees = $this->employeeRows($restaurant, $actor);
+            $owner = $actor->id === $restaurant->owner_id;
+            $ownerId = $restaurant->memberships()->where('user_id', $restaurant->owner_id)->value('id');
+            $canManageRoles = $this->permissions->has($restaurant, $actor, AccessPermission::ViewRoles)
+                && ($this->permissions->has($restaurant, $actor, AccessPermission::AssignRoles)
+                    || $this->permissions->has($restaurant, $actor, AccessPermission::RemoveRoles));
+            $administrators = [];
+            $targets = [];
+            foreach ($employees as $employee) {
+                if ($employee['role_state'] !== 'current') {
+                    continue;
+                }
+                $id = $employee['membership_id'];
+                $admin = array_any($employee['roles'], fn ($role) => $this->permissions->grantsPersonnelAdministration($role['grants']));
+                if ($owner && $id !== $ownerId && $admin) {
+                    $administrators[] = $id;
+                }
+                if ($canManageRoles && ($owner || ($id !== $ownerId && ! $admin))) {
+                    $targets[] = $id;
+                }
+            }
+
+            return [
+                'closedBranchIds' => $restaurant->closedBranchIds(), 'ownerMembership' => $ownerId,
+                'canManageEmployment' => $owner,
+                'canInvite' => $restaurant->withdrawn_at === null && $this->permissions->has($restaurant, $actor, AccessPermission::InviteEmployees),
+                'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
+            ];
+        });
+    }
+
+    /** @return list<EmployeeView> */
+    private function employeeRows(Team $restaurant, User $actor): array
+    {
+        $locations = $restaurant->branches()->orderBy('id')->get();
+        $branches = Branch::labels($locations);
+        $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()->keyBy('id')->all();
+        $assignments = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)
+            ->orderBy('role_snapshot_id')->get()->groupBy('membership_id');
+
+        // A returning employee reuses the membership. An earlier period must not hide a later one.
+        $expired = DB::table('employment_changes')->select('membership_id')->where('restaurant_id', $restaurant->id)
+            ->whereIn('event', ['terminated', 'departed'])->groupBy('membership_id')
+            ->havingRaw('MAX(retention_ends_at) <= ?', [$this->clock->now()->format('Y-m-d H:i:s.u')]);
+
+        return array_values($restaurant->memberships()
+            ->where('history_erased', false)
+            ->where(fn ($query) => $query->where('status', '!=', EmploymentStatus::Terminated)->orWhereNotIn('id', $expired))
+            ->with('user:id,name')->orderBy('id')->get()
+            ->map(function ($employment) use ($restaurant, $actor, $locations, $branches, $roles, $assignments) {
+                $assignedRoles = [];
+                foreach ($assignments->get($employment->id, []) as $assignment) {
+                    $assignedRoles[] = $roles[$assignment->role_snapshot_id];
+                }
+
+                return [
+                    'membership_id' => $employment->id,
+                    'name' => $employment->user_id === null ? 'Deleted account' : $employment->user->name,
+                    'status' => $employment->status->value,
+                    'role_state' => $employment->status === EmploymentStatus::Active ? 'current' : 'historical',
+                    'roles' => array_map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant), $assignedRoles),
+                    ...($actor->id === $restaurant->owner_id && $employment->status === EmploymentStatus::Active
+                        ? ['serviceSources' => $this->permissions->serviceSources($restaurant, $employment, $assignedRoles, $locations)] : []),
+                ];
+            })->all());
     }
 
     /**

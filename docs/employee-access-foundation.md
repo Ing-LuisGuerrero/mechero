@@ -158,13 +158,15 @@ Owners open a delegation list from Employees. `GET /{current_team}/employees/{me
 
 `role_state` marks assignments as current for active employment and historical for inactive/terminated employment. It does not certify Service availability, sessions or effective area entry. The directory reads retained assignments, never snapshots from earlier employment periods.
 
+`EmployeeAccessDirectory::employeeManagement` builds the Employees page from the same rows. It checks which employees the actor can manage under the same shared restaurant lock. Historical assignments never qualify an employee for role changes or delegation.
+
 `catalog` separately requires Dashboard entry and View roles. It returns the three offered templates with permission scope classifications and every restaurant-owned snapshot, including unused and identically named/defined snapshots with distinct IDs. Stored grants retain restaurant/named/all-branches scope modes. Named branches include IDs and names, even after closure. Both pages show “Includes current and future branches.” for all-branches grants. Owner authority is not synthesized as a fourth template or ordinary assignment. Neither read method grants delegation or changes access.
 
 `/{current_team}/employees` and `/{current_team}/roles` use the same Laravel session as Settings. The Dashboard and sidebar show each link only with its own current grant. Direct requests recheck that grant before sharing any page data. Expanding an assignment shows its stored permissions, not a combined access decision or the latest template definition.
 
 ## Removal previews distinguish overlap from unrelated remaining access
 
-`RoleAdministration::removalRetainsAccess` supplies the boolean for MEC-25 R2's approved note, “This employee will still have access through another role.” It requires an active target and an actually assigned restaurant snapshot, and applies the same current Remove roles/delegation/protected-target checks as removal. Owner self-management of ordinary assignments remains permitted. The preview takes the existing restaurant-first transaction lock to read current assignments consistently and changes no assignments or delegation lists.
+`RoleAdministration::reviewAssignments` and `removalRetainsAccess` both use `RoleSnapshot::overlapsAnotherRole` to decide when to show MEC-25 R2's approved note, “This employee will still have access through another role.” The editor reuses the assignments it loaded for the review. Both paths require an active target and an actually assigned restaurant snapshot for a removal preview, and apply the same current Remove roles/delegation/protected-target checks as removal. Owner self-management of ordinary assignments remains permitted. The preview takes the existing restaurant-first transaction lock to read current assignments consistently and changes no assignments or delegation lists.
 
 Only the same permission in an overlapping scope counts. Named scope intersection, named/all-branches overlap, two all-branches grants and shared restaurant-level grants qualify. Different permissions or disjoint named scopes do not. For example, two branch-disjoint Terminal administrator roles still share restaurant-level Dashboard entry; Service/North and Terminals/North share no permission. The removed snapshot itself, unused snapshots, another employee's assignments and protected ownership do not count as another assigned role. Partial overlap triggers only the note, never a claim that every removed grant survives.
 
@@ -174,7 +176,7 @@ Employees → Manage roles shows the note beside each applicable removal. Remova
 
 For each proposed assignment or removal, Dashboard combines the resulting roles and protected grants at each non-closed branch. It names branches where the employee would have View floor without Access Service. For example, assigning a role with entry at North and floor access at North and South flags only South. A separate South entry role clears the warning. Reviewing removal of the last South entry grant brings it back. The warning never blocks confirmation or changes the selected grants. Cancelling writes nothing.
 
-The assignment revision covers employment and assignment versions, assigned role IDs, branch IDs, displayed labels and closure state. Dashboard checks it again under the restaurant write lock. Creating, renaming, closing or reopening a branch between review and confirmation invalidates the old review. Dashboard reloads the current roles and branches without applying the change, so the actor can review the new warnings before confirming.
+`Membership::assignmentRevision` covers employment and assignment versions, assigned role IDs, branch IDs, displayed labels and closure state. `RoleAdministration::confirmAssignment` checks that revision and applies the change under the same restaurant write lock. Creating, renaming, closing or reopening a branch between review and confirmation invalidates the old review. Dashboard reloads the current roles and branches without applying the change, so the actor can review the new warnings before confirming.
 
 ## Assignment choices use the same authority rules as writes
 
