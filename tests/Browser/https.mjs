@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { request } from 'node:http';
+import { createServer } from 'node:https';
 import { dirname, join } from 'node:path';
-import { createServer } from 'node:tls';
 
 const directory = dirname(process.env.MECHERO_BROWSER_DATABASE);
 const server = createServer({
@@ -9,10 +9,24 @@ const server = createServer({
     cert: readFileSync(join(directory, 'cert.pem')),
 });
 
-server.on('secureConnection', (browser) => {
-    const backend = connect(8124, '127.0.0.1');
-    browser.on('error', () => backend.destroy());
-    backend.on('error', () => browser.destroy());
-    browser.pipe(backend).pipe(browser);
+// PHP closes each response. Keep the browser's TLS connection alive so parallel
+// asset loads don't exhaust Chromium's self-signed certificate retries.
+server.on('request', (incoming, outgoing) => {
+    const backend = request({
+        host: '127.0.0.1',
+        port: 8124,
+        method: incoming.method,
+        path: incoming.url,
+        headers: { ...incoming.headers, connection: 'close' },
+    });
+    backend.on('response', (response) => {
+        delete response.headers.connection;
+        outgoing.writeHead(response.statusCode, response.headers);
+        response.on('error', () => outgoing.destroy());
+        response.pipe(outgoing);
+    });
+    outgoing.on('close', () => backend.destroy());
+    backend.on('error', () => outgoing.destroy());
+    incoming.pipe(backend);
 });
 server.listen(8123, '127.0.0.1');
