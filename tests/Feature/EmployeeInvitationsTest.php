@@ -5,6 +5,7 @@ use App\Data\RoleDefinition;
 use App\Enums\AccessPermission as Permission;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope as Scope;
+use App\Enums\ReactivationAction;
 use App\Enums\RoleTemplate as Template;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeInvitations;
+use App\Services\EmployeeReactivations;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
@@ -181,6 +183,39 @@ describe('reactivation', function () {
 
             return $this->freshAccountAs($this->recipient)->get($this->url)->assertOk()->inertiaProps('revision');
         };
+    });
+
+    it('rejects a reviewed proposal outside Dashboard after :dataset', function (string $change) {
+        $successor = User::factory()->create();
+        $this->restaurant->members()->attach($successor);
+        $reactivations = app(EmployeeReactivations::class);
+        $review = $reactivations->prepare($this->restaurant, $this->owner, $this->member->id);
+        match ($change) {
+            'ownership' => $this->restaurant->fresh()->update(['owner_id' => $successor->id]),
+            'employment' => $this->permissions->activeEmployment($this->restaurant, $this->owner)->update(['status' => EmploymentStatus::Inactive]),
+            'withdrawal' => $this->restaurant->fresh()->update(['withdrawn_at' => $this->time]),
+        };
+
+        expect(fn () => $reactivations->manage($this->restaurant, $this->owner, $this->member->id, ReactivationAction::Send,
+            $review['revision'], $review['attempt'], [$this->named->id]))->toThrow(AuthorizationException::class);
+        $this->assertDatabaseEmpty('employee_reactivations');
+        $this->assertDatabaseEmpty('reactivation_notices');
+    })->with(['ownership transfer' => 'ownership', 'owner suspension' => 'employment', 'restaurant withdrawal' => 'withdrawal']);
+
+    it('queues one notice per resend attempt and refuses to reuse it for a new request', function () {
+        ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
+        $page = $this->get($this->manage)->assertOk();
+        $resend = ['action' => 'resend', 'revision' => $page->inertiaProps('revision'), 'attempt' => $page->inertiaProps('attempt')];
+        $this->post($this->manage, $resend)->assertRedirect($this->manage)->assertSessionHasNoErrors();
+        $this->post($this->manage, $resend)->assertRedirect($this->manage)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('reactivation_notices', ['event' => 'resend', 'attempt' => $resend['attempt']]);
+        $this->assertDatabaseCount('reactivation_notices', 2);
+
+        ($this->change)('cancel')->assertSessionHasNoErrors();
+        $revision = $this->get($this->manage)->assertOk()->inertiaProps('revision');
+        $this->post($this->manage, ['action' => 'send', 'roles' => [$this->named->id], 'revision' => $revision, 'attempt' => $resend['attempt']])->assertConflict();
+        expect(EmployeeReactivation::sole()->status)->toBe('cancelled');
+        $this->assertDatabaseCount('reactivation_notices', 2);
     });
 
     it('rolls back a reactivation that reaches the exact deadline during the write', function () {

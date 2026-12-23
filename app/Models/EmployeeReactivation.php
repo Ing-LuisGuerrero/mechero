@@ -4,8 +4,10 @@ namespace App\Models;
 
 use App\Concerns\HasOfferHistory;
 use App\Enums\EmploymentStatus;
+use App\Exceptions\ReactivationAttemptConflict;
 use App\Services\EffectivePermissions;
 use Carbon\CarbonImmutable;
+use DomainException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -62,6 +64,25 @@ class EmployeeReactivation extends Model
         return 'pending';
     }
 
+    /** @param list<int> $roleIds */
+    public function proposeRoles(array $roleIds): void
+    {
+        sort($roleIds);
+        if ($this->exists) {
+            if ($roleIds === $this->role_ids) {
+                throw new DomainException('Select a different set or resend the existing request.');
+            }
+            $this->revision++;
+            $this->needs_replacement = false;
+        }
+        $this->role_ids = $roleIds;
+    }
+
+    public function employeeRevision(): string
+    {
+        return hash_hmac('sha256', json_encode(['reactivation', $this->id, $this->employee_id, $this->revision, $this->role_ids], JSON_THROW_ON_ERROR), config('app.key'));
+    }
+
     /** @return list<RoleSnapshot>|null */
     public function selectableRoles(Team $restaurant, EffectivePermissions $permissions): ?array
     {
@@ -79,11 +100,14 @@ class EmployeeReactivation extends Model
 
     public function notice(string $event, string $attempt, CarbonImmutable $now): void
     {
-        abort_if(DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists(), 409);
+        if (DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists()) {
+            throw new ReactivationAttemptConflict('This reactivation attempt has expired.');
+        }
         $stamp = $now->format('Y-m-d H:i:s.u');
         $notice = ['reactivation_id' => $this->id, 'attempt' => $attempt, 'event' => $event];
-        if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])) {
-            abort_unless(DB::table('reactivation_notices')->where($notice)->exists(), 409);
+        if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])
+            && ! DB::table('reactivation_notices')->where($notice)->exists()) {
+            throw new ReactivationAttemptConflict('This attempt was used for a different reactivation notice.');
         }
     }
 }

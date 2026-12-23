@@ -108,7 +108,7 @@ class EmployeeAccessDirectory
      * @param  array<int, string>  $branches
      * @return RoleView
      */
-    private function roleView(RoleSnapshot $role, array $branches, Team $restaurant): array
+    public function roleView(RoleSnapshot $role, array $branches, Team $restaurant): array
     {
         return ['id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => self::grantView($role->grants, $branches, $restaurant)];
     }
