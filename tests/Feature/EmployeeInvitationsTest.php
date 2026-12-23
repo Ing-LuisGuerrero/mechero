@@ -349,6 +349,23 @@ describe('reactivation', function () {
         expect($this->permissions->roles($this->restaurant, $this->recipient)->modelKeys())->toBe([$this->all->id]);
     });
 
+    it('requires a new termination review when the pending reactivation changes roles', function () {
+        ($this->change)('send', [$this->named->id])->assertSessionHasNoErrors();
+        $url = route('termination.review', [$this->restaurant, $this->member->id]);
+        $review = $this->get($url)->assertInertia(fn ($page) => $page->where('employee.reactivation', true))->inertiaProps('employee');
+        $confirmation = ['confirmed' => true, 'password' => 'password'];
+
+        ($this->change)('replace', [$this->all->id])->assertSessionHasNoErrors();
+        $this->post($url, $review + $confirmation)->assertSessionHasErrors('employment');
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Inactive)
+            ->and(EmployeeReactivation::sole()->status)->toBe('pending');
+        $this->assertDatabaseEmpty('employment_changes');
+
+        $this->post($url, $this->get($url)->inertiaProps('employee') + $confirmation)->assertSessionHasNoErrors();
+        expect($this->member->refresh()->status)->toBe(EmploymentStatus::Terminated)
+            ->and(EmployeeReactivation::sole()->status)->toBe('cancelled');
+    });
+
     it('prevents stale acceptance after :dataset', function (string $reason, string $expected) {
         $revision = ($this->send)();
         if ($reason === 'termination') {

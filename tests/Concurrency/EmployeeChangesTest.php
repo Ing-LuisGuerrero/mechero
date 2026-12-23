@@ -4,6 +4,7 @@ use App\Actions\Teams\CreateTeam;
 use App\Data\OrderInput;
 use App\Data\RoleDefinition;
 use App\Data\Seating;
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Enums\OrderAction;
 use App\Enums\PermissionScope;
@@ -320,7 +321,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
     'a decline' => ['decline', 'declined'],
 ]);
 
-it('does not restore inactive employment when :dataset wins the lock before acceptance', function (string $event) {
+it('does not restore inactive employment when :dataset wins the lock before acceptance', function (EmploymentAction $action) {
     $member = $this->team->memberships()->create(['user_id' => $this->employee->id, 'status' => EmploymentStatus::Inactive]);
     $manage = route('reactivation.edit', [$this->team, $member->id]);
     $page = $this->dashboardAs($this->owner, $this->team)->get($manage)->assertOk();
@@ -328,13 +329,13 @@ it('does not restore inactive employment when :dataset wins the lock before acce
         'revision' => $page->inertiaProps('revision')])->assertSessionHasNoErrors();
     $url = route('reactivation-response.show', EmployeeReactivation::sole()->id);
     $revision = $this->actingAs($this->employee)->get($url)->inertiaProps('revision');
-    $result = respondAfter($this->team, $this->employee, $url, $revision, function () use ($member, $event) {
-        app(EmploymentChanges::class)->record($this->team, $member, $event, (string) Str::uuid(), Str::random(64));
+    $result = respondAfter($this->team, $this->employee, $url, $revision, function () use ($member, $action) {
+        app(EmploymentChanges::class)->record($this->team, $member, $action, (string) Str::uuid(), Str::random(64));
     });
     expect($result)->toBe('redirect')->and($member->fresh()->status)->toBe(EmploymentStatus::Terminated)
         ->and(EmployeeReactivation::sole()->status)->toBe('cancelled');
     $this->assertDatabaseCount('employment_changes', 1);
-    $this->assertDatabaseCount('departure_owner_notices', $event === 'departed' ? 1 : 0);
+    $this->assertDatabaseCount('departure_owner_notices', $action === EmploymentAction::Depart ? 1 : 0);
     $this->assertDatabaseMissing('reactivation_notices', ['event' => 'accepted']);
     $this->assertDatabaseEmpty('role_assignments');
-})->with(['termination' => ['terminated'], 'voluntary departure' => ['departed']]);
+})->with(['termination' => EmploymentAction::Terminate, 'voluntary departure' => EmploymentAction::Depart]);

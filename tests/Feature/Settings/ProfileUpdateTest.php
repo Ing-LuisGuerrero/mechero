@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Models\ServiceTerminal;
 use App\Models\User;
@@ -204,10 +205,10 @@ it('ends active and inactive employment without restarting closed history or aff
     $branch = $active->branches()->create(['name' => 'Centro', 'slug' => 'centro']);
     $terminal = ServiceTerminal::forceCreate(['branch_id' => $branch->id, 'name' => 'Front', 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
     $changes = app(EmploymentChanges::class);
-    foreach (['deactivated', 'terminated'] as $event) {
-        $team = app(CreateTeam::class)->handle($owner, $event);
+    foreach ([EmploymentAction::Deactivate, EmploymentAction::Terminate] as $action) {
+        $team = app(CreateTeam::class)->handle($owner, $action->value);
         $employment = $team->memberships()->create(['user_id' => $employee->id, 'status' => 'active']);
-        $changes->record($team, $employment, $event, (string) Str::uuid(), Str::random(64), 'Private reason');
+        $changes->record($team, $employment, $action, (string) Str::uuid(), Str::random(64), 'Private reason');
     }
     $deadline = DB::table('employment_changes')->where('event', 'terminated')->value('retention_ends_at');
     app(ServicePinStore::class)->replace($member, '047293');

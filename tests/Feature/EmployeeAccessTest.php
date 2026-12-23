@@ -1,8 +1,10 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\EmploymentConfirmation;
 use App\Data\RoleDefinition;
 use App\Enums\AccessPermission as Permission;
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
@@ -15,15 +17,19 @@ use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\EmployeeInvitations;
+use App\Services\EmployeeLifecycle;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 function employeeAt(Team $restaurant): User
@@ -268,7 +274,8 @@ it('lets an employee leave once with fresh MFA and notifies both parties without
     $this->delete($url, $data + ['reason' => 'private'])->assertSessionHasErrors('reason');
     expect($this->employee->refresh()->recoveryCodes())->toBe(['one-use']);
     $this->delete($url, $data)->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
-    $this->delete($url, $data)->assertRedirect(route('teams.index'));
+    $this->delete($url, $data)->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('teams.index'));
     expect($this->employee->refresh()->recoveryCodes())->not->toContain('one-use')
         ->and(app(DashboardAccess::class)->restaurantChoices($this->employee))->toBe([$other->only('name', 'slug') + ['requiresLogin' => false]]);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $review['membership'], 'role_snapshot_id' => $role->id]);
@@ -319,7 +326,8 @@ it('reveals only the latest change note to the current owner in the original Das
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     $note = route('owner-note', [$this->restaurant, $member->id]);
     $deactivate = route('deactivation.review', [$this->restaurant, $member->id]);
-    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($deactivate)->inertiaProps('employee');
+    $this->dashboardAs($this->owner, $this->restaurant)->get($note)->assertNotFound();
+    $review = $this->get($deactivate)->inertiaProps('employee');
     $this->post($deactivate, $review + ['confirmed' => true, 'reason' => 'Private'])->assertSessionHasNoErrors();
     $this->get($note)->assertExactJson(['note' => 'Private'])->assertHeader('Cache-Control', 'no-store, private');
     $this->withHeader('X-Dashboard-Context', 'old')->get($note)->assertForbidden();
@@ -348,7 +356,8 @@ it('deactivates a personnel administrator once without affecting other restauran
         ->missing('auth')->missing('teams')->where('employee.name', $this->employee->name))->inertiaProps('employee');
     $data = $review + ['confirmed' => true, 'reason' => str_repeat('é', 1000)];
     $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasErrors('employment');
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
         ->and($membership->dashboard_entry_version)->toBe(1)
         ->and($this->employee->belongsToTeam($this->restaurant))->toBeFalse()
@@ -391,6 +400,23 @@ it('denies personnel administrators and protects owner and foreign employments d
     $this->assertDatabaseCount('employment_changes', 0);
 })->with(['deactivation', 'termination']);
 
+it('rejects a reviewed employment change outside Dashboard after :dataset', function (string $change) {
+    $lifecycle = app(EmployeeLifecycle::class);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $review = $lifecycle->review($this->restaurant, $this->owner, EmploymentAction::Deactivate, $member->id, 'session')['employee'];
+    $input = new EmploymentConfirmation($review['attempt'], $review['revision']);
+    match ($change) {
+        'ownership' => $this->restaurant->fresh()->update(['owner_id' => employeeAt($this->restaurant)->id]),
+        'employment' => $this->permissions->activeEmployment($this->restaurant, $this->owner)->update(['status' => EmploymentStatus::Inactive]),
+        'verification' => $this->owner->fresh()->forceFill(['email_verified_at' => null])->save(),
+    };
+
+    expect(fn () => $lifecycle->confirm($this->restaurant, $this->owner, EmploymentAction::Deactivate, $member->id, 'session', $input))
+        ->toThrow(AuthorizationException::class);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active);
+    $this->assertDatabaseEmpty('employment_changes');
+})->with(['ownership transfer' => 'ownership', 'owner suspension' => 'employment', 'loss of email verification' => 'verification']);
+
 it('requires explicit confirmation and rejects private note overflow, changed targets and newer activations', function () {
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     $url = route('deactivation.review', [$this->restaurant, $member->id]);
@@ -431,10 +457,11 @@ it('requires fresh password confirmation to terminate :dataset employment and ne
     $invitations = app(EmployeeInvitations::class);
     $newRole = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $newRole->id, (string) Str::uuid());
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasErrors('employment');
     $offer = $invitations->review($this->restaurant, $this->employee, $id);
     $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
     expect($member->refresh()->status)->toBe(EmploymentStatus::Active)
         ->and($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$newRole->id]);
     $this->assertDatabaseCount('employment_changes', 1);
@@ -470,7 +497,7 @@ it('keeps each employment period’s roles and original deadline when an employe
     $now = $now->addMinute();
     $this->post($terminate, $data)->assertSessionHasNoErrors();
     $review = $this->get($terminate)->inertiaProps('employee');
-    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password', 'reason' => 'Last period'])->assertSessionHasNoErrors();
     $changes = DB::table('employment_changes')->orderBy('id')->get();
     expect($changes->pluck('retention_ends_at')->all())->toBe([
         '2029-02-28 23:59:00.123456', '2029-02-28 23:59:00.123456', '2029-03-01 00:00:00.123456',
@@ -478,12 +505,15 @@ it('keeps each employment period’s roles and original deadline when an employe
         ->toBe([[$admin->id, $service->id], [$admin->id, $service->id], [$service->id]]);
 
     $directory = app(EmployeeAccessDirectory::class);
+    $note = route('owner-note', [$this->restaurant, $member->id]);
     $now = CarbonImmutable::parse('2029-03-01 00:00:00.123455', 'UTC');
     $this->artisan('employees:prune')->assertSuccessful();
     $this->assertDatabaseCount('employment_changes', 1);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $service->id]);
     expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
+    $this->get($note)->assertExactJson(['note' => 'Last period']);
     $now = $now->addMicrosecond();
+    $this->get($note)->assertExactJson(['note' => null]);
     expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->toBe([$this->owner->name]);
     $this->artisan('employees:prune')->assertSuccessful();
     $this->artisan('employees:prune')->assertSuccessful();
@@ -540,6 +570,20 @@ it('binds termination to its own review and consumes the owner recovery code onl
     $this->post($url, $fresh + $proof)->assertSessionHasNoErrors();
     expect($member->refresh()->status)->toBe(EmploymentStatus::Terminated)
         ->and($this->owner->refresh()->recoveryCodes())->not->toContain('one-use');
+});
+
+it('counts failed termination confirmations when the rate limiter uses the application database', function () {
+    RateLimiter::swap(new CacheRateLimiter(Cache::store('database')));
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('employee') + ['confirmed' => true];
+
+    for ($i = 0; $i < 5; $i++) {
+        $this->post($url, $review + ['password' => 'incorrect'])->assertSessionHasErrors('password');
+    }
+    $this->post($url, $review + ['password' => 'password'])->assertSessionHasErrors(['password' => 'Too many attempts. Try again in a minute.']);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active);
+    $this->assertDatabaseEmpty('employment_changes');
 });
 
 it('rolls back termination and recovery code consumption at the exact five-minute deadline', function () {

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Models\EmployeeInvitation;
 use App\Models\EmployeeReactivation;
@@ -70,7 +71,7 @@ final class DeleteAccount
             foreach ($members as $member) {
                 $ids[] = $member->id;
                 if ($member->status !== EmploymentStatus::Terminated) {
-                    $this->changes->record($restaurants->get($member->team_id), $member, 'departed', (string) Str::uuid(), $revision);
+                    $this->changes->record($restaurants->get($member->team_id), $member, EmploymentAction::Depart, (string) Str::uuid(), $revision);
                 }
             }
             $this->eraseReferences($user, $ids);
