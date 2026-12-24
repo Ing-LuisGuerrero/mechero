@@ -207,7 +207,7 @@ class RoleAdministration
     /** @return array{administrator: array{membership_id: int, name: string}, revision: string, selected: list<int>} */
     private function readDelegation(Team $restaurant, User $owner, User $administrator): array
     {
-        $this->requireOwner($restaurant, $owner);
+        $this->gate->forUser($owner)->authorize('manageRoleDelegation', $restaurant);
         $employment = $this->requireDelegationAdministrator($restaurant, $administrator);
         $employment->load('user:id,name');
 
@@ -234,7 +234,7 @@ class RoleAdministration
     {
         DB::transaction(function () use ($restaurant, $owner, $administrator, $roleIds, $reviewedRevision, $allowProtectedReferences) {
             $restaurant = $this->lockRestaurant($restaurant);
-            $this->requireOwner($restaurant, $owner);
+            $this->gate->forUser($owner)->authorize('manageRoleDelegation', $restaurant);
             $this->requireNewGrantsAllowed($restaurant);
             $roleIds = array_values(array_unique($roleIds));
             $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->whereIn('id', $roleIds)->get(['id', 'grants']);
@@ -511,13 +511,6 @@ class RoleAdministration
         // All mutations in this kernel lock the restaurant first. This serializes
         // delegation/assignment revocation with writes relying on that authority.
         return Team::query()->where('is_personal', false)->lock($write)->findOrFail($restaurant->id);
-    }
-
-    private function requireOwner(Team $restaurant, User $owner): void
-    {
-        if (! $this->permissions->isActiveOwner($restaurant, $owner)) {
-            throw new AuthorizationException('Only the active restaurant owner may perform this action.');
-        }
     }
 
     private function requireEmployment(Team $restaurant, User $employee): Membership

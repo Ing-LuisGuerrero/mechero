@@ -51,6 +51,7 @@ class EmployeeAccessDirectory
             $employees = $this->employeeRows($restaurant, $actor);
             $owner = $actor->id === $restaurant->owner_id;
             $ownerId = $restaurant->memberships()->where('user_id', $restaurant->owner_id)->value('id');
+            $canManageDelegation = $actor->can('manageRoleDelegation', $restaurant);
             $canManageRoles = $this->permissions->has($restaurant, $actor, AccessPermission::ViewRoles)
                 && ($this->permissions->has($restaurant, $actor, AccessPermission::AssignRoles)
                     || $this->permissions->has($restaurant, $actor, AccessPermission::RemoveRoles));
@@ -62,7 +63,7 @@ class EmployeeAccessDirectory
                 }
                 $id = $employee['membership_id'];
                 $admin = array_any($employee['roles'], fn ($role) => $this->permissions->grantsPersonnelAdministration($role['grants']));
-                if ($owner && $id !== $ownerId && $admin) {
+                if ($canManageDelegation && $id !== $ownerId && $admin) {
                     $administrators[] = $id;
                 }
                 if ($canManageRoles && ($owner || ($id !== $ownerId && ! $admin))) {

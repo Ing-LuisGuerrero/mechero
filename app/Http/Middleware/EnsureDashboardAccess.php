@@ -101,12 +101,15 @@ class EnsureDashboardAccess
                 if ($request->routeIs('role-creation.*')) {
                     $this->gate->forUser($actor)->authorize('createRole', $current);
                 }
+                if ($request->routeIs('delegation.*')) {
+                    $this->gate->forUser($actor)->authorize('manageRoleDelegation', $current);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
+                if ((! $owner && $request->routeIs('deactivation.*', 'termination.*', 'reactivation.*'))
                     || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))

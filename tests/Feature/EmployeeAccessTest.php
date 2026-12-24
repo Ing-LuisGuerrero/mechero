@@ -1230,6 +1230,19 @@ it('allows only session-bound removal of existing roles after withdrawal', funct
     expect($this->restaurant->fresh()->owner_id)->toBe($this->owner->id);
 });
 
+it('hides delegation links and denies requests before target lookup or validation when the policy denies the owner', function () {
+    Gate::before(fn (User $user, string $ability) => $ability === 'manageRoleDelegation' ? false : null);
+
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $this->dashboardAs($this->owner, $this->restaurant)->get(route('employees', $this->restaurant))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('delegationTargets', [])->has('assignmentTargets', 2)->where('canManageEmployment', true));
+    $this->get(route('delegation.edit', [$this->restaurant, 0]))->assertForbidden();
+    $this->put(route('delegation.update', [$this->restaurant, $id]), [])->assertForbidden();
+    $this->assertDatabaseEmpty('role_delegations');
+});
+
 it('lets the owner save and clear one administrator’s list without granting Service access', function () {
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
@@ -1332,6 +1345,7 @@ it('blocks direct delegation requests from administrators and rejects protected 
     $this->put($url, $data)->assertForbidden();
     $this->dashboardAs($this->owner, $this->restaurant);
     $this->restaurant->update(['withdrawn_at' => now()]);
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('delegationTargets', [$id]));
     $this->get($url)->assertOk()->assertInertia(fn ($page) => $page->where('dashboard.readOnly', true));
     $this->put($url, $data)->assertForbidden();
     $this->assertDatabaseCount('role_delegations', 0);
@@ -1566,11 +1580,12 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-it('denies Dashboard access and role creation for a personal team even to its owner', function () {
+it('denies Dashboard access, role creation and delegation for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
     expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse()
-        ->and($this->owner->can('createRole', $personal))->toBeFalse();
+        ->and($this->owner->can('createRole', $personal))->toBeFalse()
+        ->and($this->owner->can('manageRoleDelegation', $personal))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {
@@ -1977,20 +1992,25 @@ test('delegation reads and updates reject an ineligible target using current gra
     $this->assertDatabaseCount('role_delegations', 0);
 })->with(['owner', 'inactive', 'terminated', 'ordinary employee', 'terminal only']);
 
-test('delegation reads reserve no owner authority for later reads or updates', function (string $change) {
+it('rechecks the explicit actor’s authority on every delegation read and update', function (string $change) {
     $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $this->actingAs($this->employee);
+    $initial = $this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee);
+    $this->roles->confirmDelegation($this->restaurant, $this->owner, $this->employee, [$service->id], $initial['revision']);
     $review = $this->roles->delegationList($this->restaurant, $this->owner, $this->employee);
     match ($change) {
         'ownership' => DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]),
         'employment' => $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]),
+        'policy' => Gate::before(fn (User $user, string $ability) => $ability === 'manageRoleDelegation' ? false : null),
     };
     expect(fn () => $this->roles->delegationList($this->restaurant, $this->owner, $this->employee))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [], $review['revision']))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->roles->confirmDelegation($this->restaurant, $this->owner, $this->employee, [], $review['revision']))->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('role_delegations', 0);
-})->with(['ownership', 'employment']);
+    $this->assertDatabaseHas('role_delegations', ['membership_id' => $review['administrator']['membership_id'], 'role_snapshot_id' => $service->id]);
+})->with(['ownership', 'employment', 'policy']);
 
 test('assignment choices preserve duplicate references and explicit restaurant context without changing access', function () {
     $first = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id], 'Duplicate');

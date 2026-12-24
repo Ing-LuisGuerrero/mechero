@@ -38,4 +38,9 @@ class TeamPolicy
     {
         return $this->permissions->isActiveOwner($restaurant, $actor);
     }
+
+    public function manageRoleDelegation(User $actor, Team $restaurant): bool
+    {
+        return $this->permissions->isActiveOwner($restaurant, $actor);
+    }
 }
