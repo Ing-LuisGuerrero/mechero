@@ -227,6 +227,13 @@ class EffectivePermissions
             ->where('status', EmploymentStatus::Active)->first();
     }
 
+    public function isActiveOwner(Team $restaurant, User $user): bool
+    {
+        return ! $restaurant->is_personal
+            && $restaurant->owner_id === $user->id
+            && $this->activeEmployment($restaurant, $user) !== null;
+    }
+
     /**
      * Checks current grants and branch availability only, not identity, session or device validity.
      * PIN preparation has a separate, broader availability rule.

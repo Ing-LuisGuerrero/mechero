@@ -28,6 +28,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -1022,6 +1023,24 @@ test('creation retries return one result while deliberate duplicate definitions 
     $this->assertDatabaseCount('role_delegations', 0);
 });
 
+it('checks the role creation policy for the explicit actor on reviews, duplicate lookups and retries', function () {
+    $this->actingAs($this->employee);
+    $review = fn () => $this->roles->reviewCreation($this->restaurant, $this->owner, Template::ServiceAccess, Scope::AllBranches);
+    $definition = $review()['definition'];
+    $attempt = (string) Str::uuid();
+    $create = fn () => $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), $attempt);
+    $matches = fn () => $this->roles->matchingSnapshots($this->restaurant, $this->owner, $definition);
+    $role = $create();
+    expect($matches()->modelKeys())->toBe([$role->id]);
+
+    Gate::before(fn (User $user, string $ability) => $ability === 'createRole' ? false : null);
+
+    expect($review)->toThrow(AuthorizationException::class)
+        ->and($matches)->toThrow(AuthorizationException::class)
+        ->and($create)->toThrow(AuthorizationException::class);
+    $this->assertDatabaseCount('role_snapshots', 1);
+});
+
 test('changing only the reviewed name template or scope rejects creation', function (string $field) {
     $reviewed = new RoleDefinition($this->restaurant->id, 'North', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
     $changed = new RoleDefinition(
@@ -1533,6 +1552,7 @@ test('a stale owner cannot create a role after ownership changes', function () {
     // authoritative fixture directly to exercise confirmation-time rechecking.
     DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]);
     expect(fn () => $this->roles->create($this->restaurant, $this->owner, $review['definition'], $review['revision'], (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->matchingSnapshots($this->restaurant, $this->owner, $review['definition']))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->roles->reviewCreation($this->restaurant, $this->owner, Template::ServiceAccess, Scope::AllBranches))->toThrow(AuthorizationException::class);
     $this->assertDatabaseCount('role_snapshots', 0);
 });
@@ -1546,10 +1566,11 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-it('denies restaurant Dashboard access for a personal team even to its owner', function () {
+it('denies Dashboard access and role creation for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
-    expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
+    expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse()
+        ->and($this->owner->can('createRole', $personal))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {

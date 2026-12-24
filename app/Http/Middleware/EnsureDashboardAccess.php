@@ -13,6 +13,7 @@ use App\Services\EffectivePermissions;
 use App\Tenancy\RestaurantContext;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -20,7 +21,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureDashboardAccess
 {
-    public function __construct(private DashboardAccess $access, private RestaurantContext $context, private EffectivePermissions $permissions) {}
+    public function __construct(
+        private DashboardAccess $access,
+        private RestaurantContext $context,
+        private EffectivePermissions $permissions,
+        private Gate $gate,
+    ) {}
 
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
@@ -92,12 +98,15 @@ class EnsureDashboardAccess
                     $management->require(ManagementAction::ViewRestaurantConfiguration);
                     $request->attributes->set('dashboardManagement', $management);
                 }
+                if ($request->routeIs('role-creation.*')) {
+                    $this->gate->forUser($actor)->authorize('createRole', $current);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
                     || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
+                if ((! $owner && $request->routeIs('delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
                     || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees', 'assignments.*'))

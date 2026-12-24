@@ -16,6 +16,7 @@ use App\Models\Team;
 use App\Models\User;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,6 +29,7 @@ class RoleAdministration
         private EffectivePermissions $permissions,
         private EmployeeInvitations $invitations,
         private EmployeeAccessDirectory $directory,
+        private Gate $gate,
     ) {}
 
     /**
@@ -47,7 +49,7 @@ class RoleAdministration
     {
         return DB::transaction(function () use ($restaurant, $owner, $template, $scope, $branchIds, $name) {
             $restaurant = $this->lockRestaurant($restaurant);
-            $this->requireOwner($restaurant, $owner);
+            $this->gate->forUser($owner)->authorize('createRole', $restaurant);
             $this->requireNewGrantsAllowed($restaurant);
             $definition = new RoleDefinition($restaurant->id, $name ?? $template->label(), $template, $scope, $branchIds);
             $this->validateDefinition($restaurant, $definition);
@@ -81,7 +83,7 @@ class RoleAdministration
                     'service' => array_key_exists(AccessPermission::AccessService->value, $definition->grants),
                 ],
                 'consequences' => ['read_only' => true, 'assigns_roles' => false, 'changes_delegation' => false],
-                'matches' => array_values($this->matchingSnapshots($restaurant, $owner, $definition)->map(fn (RoleSnapshot $role) => [
+                'matches' => array_values($this->snapshotsMatchingNameOrGrants($restaurant, $definition)->map(fn (RoleSnapshot $role) => [
                     'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value, 'grants' => $role->grants,
                 ])->all()),
             ];
@@ -91,9 +93,16 @@ class RoleAdministration
     /** @return Collection<int, RoleSnapshot> */
     public function matchingSnapshots(Team $restaurant, User $owner, RoleDefinition $definition): Collection
     {
-        $this->requireOwner($restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.'), $owner);
+        $restaurant = $restaurant->fresh() ?? throw new DomainException('Restaurant unavailable.');
+        $this->gate->forUser($owner)->authorize('createRole', $restaurant);
         $this->validateDefinition($restaurant, $definition);
 
+        return $this->snapshotsMatchingNameOrGrants($restaurant, $definition);
+    }
+
+    /** @return Collection<int, RoleSnapshot> */
+    private function snapshotsMatchingNameOrGrants(Team $restaurant, RoleDefinition $definition): Collection
+    {
         return RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
             ->filter(function (RoleSnapshot $role) use ($definition, $restaurant) {
                 // Renaming a station does not change which permissions a role grants.
@@ -115,7 +124,7 @@ class RoleAdministration
 
         return DB::transaction(function () use ($restaurant, $owner, $definition, $reviewedRevision, $attempt) {
             $restaurant = $this->lockRestaurant($restaurant);
-            $this->requireOwner($restaurant, $owner);
+            $this->gate->forUser($owner)->authorize('createRole', $restaurant);
             if ($definition->restaurantId !== $restaurant->id || $definition->revision() !== $reviewedRevision) {
                 throw new DomainException('The definition changed. Review the complete role again.');
             }
@@ -506,7 +515,7 @@ class RoleAdministration
 
     private function requireOwner(Team $restaurant, User $owner): void
     {
-        if ($restaurant->is_personal || $restaurant->owner_id !== $owner->id || $this->permissions->activeEmployment($restaurant, $owner) === null) {
+        if (! $this->permissions->isActiveOwner($restaurant, $owner)) {
             throw new AuthorizationException('Only the active restaurant owner may perform this action.');
         }
     }

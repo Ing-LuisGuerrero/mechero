@@ -7,6 +7,7 @@ use App\Enums\RoleTemplate;
 use App\Models\RoleSnapshot;
 use App\Models\User;
 use App\Services\RoleAdministration;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 beforeEach(function () {
@@ -180,6 +181,17 @@ it('rejects invalid templates, names and scopes before issuing a review', functi
     [['template' => 'owner']], [['template' => 'employee_administrator']], [['scope' => 'all_branches']],
     [['branches' => []]], [['branches' => [99999]]], [['branches' => [1.5]]], [['name' => ' ']], [['name' => str_repeat('a', 101)]],
 ]);
+
+it('keeps the catalog readable but rejects both requests before validation when the role creation policy denies access', function () {
+    Gate::before(fn (User $user, string $ability) => $ability === 'createRole' ? false : null);
+
+    $this->get($this->url)->assertOk()->assertInertia(fn ($page) => $page->where('creationBranches', null));
+    foreach ([$this->url.'/review', $this->url] as $url) {
+        $this->postJson($url, [])->assertForbidden()
+            ->assertExactJson(['message' => 'Role creation is unavailable. Reopen the restaurant.']);
+    }
+    $this->assertDatabaseEmpty('role_snapshots');
+});
 
 it('does not let an employee administrator or a withdrawn restaurant create roles', function () {
     $ticket = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');

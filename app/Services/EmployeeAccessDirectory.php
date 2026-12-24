@@ -138,7 +138,7 @@ class EmployeeAccessDirectory
             $branches = $restaurant->branches()->orderBy('id')->get(['id', 'name', 'slug', 'uses_restaurant_name', 'closed_at']);
             $labels = Branch::labels($branches);
             $choices = null;
-            if ($actor->id === $restaurant->owner_id && $restaurant->withdrawn_at === null) {
+            if ($restaurant->withdrawn_at === null && $actor->can('createRole', $restaurant)) {
                 $choices = [];
                 foreach ($branches->whereNull('closed_at')->load('workAreas') as $branch) {
                     $choices[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'stations' => $branch->ticketStations()];

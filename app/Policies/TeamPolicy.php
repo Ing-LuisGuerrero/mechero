@@ -4,9 +4,12 @@ namespace App\Policies;
 
 use App\Models\Team;
 use App\Models\User;
+use App\Services\EffectivePermissions;
 
 class TeamPolicy
 {
+    public function __construct(private EffectivePermissions $permissions) {}
+
     /**
      * Determine whether the user can view any models.
      */
@@ -29,5 +32,10 @@ class TeamPolicy
     public function create(User $user): bool
     {
         return true;
+    }
+
+    public function createRole(User $actor, Team $restaurant): bool
+    {
+        return $this->permissions->isActiveOwner($restaurant, $actor);
     }
 }
