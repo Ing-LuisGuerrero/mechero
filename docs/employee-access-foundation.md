@@ -120,7 +120,7 @@ Dashboard checks view, authorize and revoke independently for each branch. A rev
 
 `RoleDefinition` requires a trimmed single-line name of 1–100 characters. The three fixed templates (Service access, Terminal administrator and Employee administrator) keep their full permission sets. Their branch-scoped grants share one selection; restaurant-level grants stay restaurant-level. Assignments never override the saved scopes.
 
-A custom Service role starts empty. The owner must select Access Service, View floor or both. Each permission independently covers named branches or all current and future branches. Neither implies the other. The current owner with active employment has protected entry and floor grants across all branches. Viewing the floor still requires normal Service entry checks.
+A custom Service role requires at least one permission. Access Service, View floor, View bill details, Open bill, Update guest count, Take orders, View own table history and View any table history each cover named branches or all current and future branches. View tickets requires specific stations in each named branch. These permissions are independent. The active owner has protected entry and floor grants across all branches. Viewing the floor still requires normal Service entry checks.
 
 `RoleAdministration::create` rechecks current ownership, employment, explicit restaurant, reviewed definition and branch selectability inside its transaction. One creation attempt returns one snapshot. A different deliberately initiated attempt may create an identical snapshot; `matchingSnapshots` supplies same-name/definition matches for the non-blocking duplicate notice. Creation assigns nobody and changes no delegation list. Application model updates/deletes are rejected; bulk SQL must not be used to edit snapshots.
 
@@ -134,7 +134,9 @@ Fixed templates suggest the template name with named branches or All branches; r
 
 Same-name or same-definition matches include separate snapshot IDs, names, template origins and their complete original scopes. Matches remain restaurant-isolated and do not block deliberately creating a duplicate. Review creates no snapshot, assignment or delegation entry. Its `RoleDefinition` object is an internal backend contract, not an HTTP serialization format.
 
-`POST /{current_team}/roles/review` seals the reviewed inputs, revision, attempt UUID and Dashboard session/restaurant binding with Laravel encryption. `POST /{current_team}/roles` accepts only that ticket, reconstructs the definition from the fixed template or custom selections and checks the revision. Both requests require protected Dashboard transport and current owner authority. The browser keeps only the encrypted ticket for an unresolved submission in tab session storage. An explicit retry in the same session reuses that attempt, including after reload. A new Dashboard session cannot replay it.
+`POST /{current_team}/roles/review` calls `DashboardRoleCreation::review` to prepare the preview and encrypt the reviewed inputs, revision, attempt UUID and Dashboard session/restaurant binding. `POST /{current_team}/roles` accepts only that ticket. `DashboardRoleCreation::confirm` checks the binding, rebuilds the definition from the fixed template or custom selections and passes it to `RoleAdministration::create` with the original revision and attempt. Both requests require protected Dashboard transport and current owner authority.
+
+The browser keeps only the encrypted ticket for an unresolved submission in tab session storage. An explicit retry in the same session reuses that attempt, including after reload. A new Dashboard session cannot replay it. If creation already succeeded, a retry returns the saved role with current display labels even if a station has since changed its name.
 
 ## Permission union and delegation serve different purposes
 
@@ -161,6 +163,8 @@ Owners open the editor from Employees. `GET /{current_team}/employees/{membershi
 `EmployeeAccessDirectory::employeeManagement` builds the Employees page from the same rows. It checks which employees the actor can manage under the same shared restaurant lock. Historical assignments never qualify an employee for role changes or delegation.
 
 `catalog` separately requires Dashboard entry and View roles. It returns the three offered templates with permission scope classifications and every restaurant-owned snapshot, including unused and identically named/defined snapshots with distinct IDs. Stored grants retain restaurant/named/all-branches scope modes. Named branches include IDs and names, even after closure. Both pages show “Includes current and future branches.” for all-branches grants. Owner authority is not synthesized as a fourth template or ordinary assignment. Neither read method grants delegation or changes access.
+
+`EmployeeAccessDirectory::roleManagement` builds the Roles page under the same shared restaurant lock as the catalog. It labels all branches together so saved roles and creation choices distinguish names consistently. Only the active owner of a restaurant that has not been withdrawn gets creation choices. These include pending and suspended branches and their stations, and exclude closed branches.
 
 `/{current_team}/employees` and `/{current_team}/roles` use the same Laravel session as Settings. The Dashboard and sidebar show each link only with its own current grant. Direct requests recheck that grant before sharing any page data. Expanding an assignment shows its stored permissions, not a combined access decision or the latest template definition.
 

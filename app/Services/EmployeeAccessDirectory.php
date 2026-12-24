@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-type GrantView array{scope: string, branches: list<array{id: int, name: string}>, stations?: array<string,string>}
  * @phpstan-type RoleView array{id: int, name: string, template: string, grants: array<string, GrantView>}
+ * @phpstan-type TemplateView array{template: string, permissions: list<array{permission: string, branch_scoped: bool}>}
  * @phpstan-type EmployeeView array{membership_id: int, name: string, status: string, role_state: string, roles: list<RoleView>, serviceSources?: list<array{id: int, name: string, sources: array<string, list<int|string>>}>}
  */
 class EmployeeAccessDirectory
@@ -114,26 +115,60 @@ class EmployeeAccessDirectory
             })->all());
     }
 
-    /**
-     * @return array{templates: list<array{template: string, permissions: list<array{permission: string, branch_scoped: bool}>}>, roles: list<RoleView>}
-     */
+    /** @return array{templates: list<TemplateView>, roles: list<RoleView>} */
     public function catalog(Team $restaurant, User $actor): array
     {
         return DB::transaction(function () use ($restaurant, $actor) {
             $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
-            $branches = $restaurant->branchLabels();
+
+            return $this->catalogRows($restaurant, $restaurant->branchLabels());
+        });
+    }
+
+    /**
+     * @return array{
+     *     templates: list<TemplateView>, roles: list<RoleView>, closedBranchIds: list<int>,
+     *     creationBranches: list<array{id: int, name: string, stations: array<string, string>}>|null
+     * }
+     */
+    public function roleManagement(Team $restaurant, User $actor): array
+    {
+        return DB::transaction(function () use ($restaurant, $actor) {
+            $restaurant = $this->requireView($restaurant, $actor, AccessPermission::ViewRoles);
+            $branches = $restaurant->branches()->orderBy('id')->get(['id', 'name', 'slug', 'uses_restaurant_name', 'closed_at']);
+            $labels = Branch::labels($branches);
+            $choices = null;
+            if ($actor->id === $restaurant->owner_id && $restaurant->withdrawn_at === null) {
+                $choices = [];
+                foreach ($branches->whereNull('closed_at')->load('workAreas') as $branch) {
+                    $choices[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'stations' => $branch->ticketStations()];
+                }
+            }
 
             return [
-                'templates' => array_map(fn (RoleTemplate $template) => [
-                    'template' => $template->value,
-                    'permissions' => array_map(fn (AccessPermission $permission) => [
-                        'permission' => $permission->value, 'branch_scoped' => $permission->isBranchScoped(),
-                    ], $template->permissions()),
-                ], [RoleTemplate::ServiceAccess, RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator]),
-                'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
-                    ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant))->all()),
+                ...$this->catalogRows($restaurant, $labels),
+                'closedBranchIds' => array_values($branches->whereNotNull('closed_at')->map(fn (Branch $branch) => $branch->id)->all()),
+                'creationBranches' => $choices,
             ];
         });
+    }
+
+    /**
+     * @param  array<int, string>  $branches
+     * @return array{templates: list<TemplateView>, roles: list<RoleView>}
+     */
+    private function catalogRows(Team $restaurant, array $branches): array
+    {
+        return [
+            'templates' => array_map(fn (RoleTemplate $template) => [
+                'template' => $template->value,
+                'permissions' => array_map(fn (AccessPermission $permission) => [
+                    'permission' => $permission->value, 'branch_scoped' => $permission->isBranchScoped(),
+                ], $template->permissions()),
+            ], [RoleTemplate::ServiceAccess, RoleTemplate::TerminalAdministrator, RoleTemplate::EmployeeAdministrator]),
+            'roles' => array_values(RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get()
+                ->map(fn (RoleSnapshot $role) => $this->roleView($role, $branches, $restaurant))->all()),
+        ];
     }
 
     private function requireView(Team $restaurant, User $actor, AccessPermission $permission): Team

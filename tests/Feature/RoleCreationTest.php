@@ -18,6 +18,23 @@ beforeEach(function () {
     $this->withCredentials()->dashboardAs($this->owner, $this->restaurant);
 });
 
+it('keeps closed branches in saved roles but offers only current branches and stations for creation', function () {
+    $ticket = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
+    $this->postJson($this->url, compact('ticket'))->assertOk();
+    $this->branch->forceFill(['closed_at' => now()])->save();
+    $pending = $this->restaurant->createPendingBranch('annex', 'North');
+    $area = $pending->workAreas()->make();
+    $area->forceFill(['effective' => ['name' => 'Bar', 'active' => true], 'applied_at' => now()])->save();
+
+    $this->get($this->url)->assertOk()->assertInertia(fn ($page) => $page
+        ->where('closedBranchIds', [$this->branch->id])
+        ->where('roles.0.grants.terminals:view.branches', [['id' => $this->branch->id, 'name' => 'North /north']])
+        ->has('creationBranches', 2)->where('creationBranches.1', [
+            'id' => $pending->id, 'name' => 'North /annex',
+            'stations' => ["$pending->id:general" => 'General preparation', "$pending->id:$area->id" => 'Bar'],
+        ]));
+});
+
 it('binds ticket grants to reviewed stations and never expands them to a whole branch', function () {
     $area = $this->branch->workAreas()->make();
     $area->forceFill(['effective' => ['name' => 'Bar', 'active' => true], 'applied_at' => now()])->save();
@@ -53,8 +70,10 @@ it('distinguishes same-name stations and shows current names without changing gr
     $grant = ['scope' => 'named_branches', 'branches' => [$branch->id], 'stations' => [$key => $labels[$key]]];
     $ticket = $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => ['tickets:view' => $grant]])
         ->assertOk()->assertJsonPath('grants.tickets:view.stations', $grant['stations'])->json('ticket');
-    $this->postJson($this->url, compact('ticket'))->assertOk();
+    $id = $this->postJson($this->url, compact('ticket'))->assertOk()->json('id');
     $second->forceFill(['effective' => ['name' => 'Patio', 'active' => true]])->save();
+    $this->postJson($this->url, compact('ticket'))->assertOk()->assertJsonPath('id', $id)
+        ->assertJsonPath('grants.tickets:view.stations', [$key => 'Patio']);
     $this->get($this->url)->assertInertia(fn ($page) => $page->where('roles.0.grants.tickets:view.stations', [$key => 'Patio']));
     $grant['stations'] = [$key => 'Patio'];
     $this->postJson($this->url.'/review', ['name' => 'New reader', 'template' => 'custom_service', 'grants' => ['tickets:view' => $grant]])
@@ -124,10 +143,29 @@ it('creates exactly one reviewed role per confirmation attempt and allows a deli
     $this->assertDatabaseCount('role_assignments', 0);
 });
 
+it('binds a reviewed role to its restaurant even when the same owner has both open', function () {
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $ticket = $this->postJson($this->url.'/review', [
+        'template' => 'employee_administrator', 'scope' => 'restaurant', 'branches' => [],
+    ])->assertOk()->json('ticket');
+
+    app()->forgetScopedInstances();
+    $binding = $this->get("/$other->slug/roles")->assertOk()->inertiaProps('dashboard.binding');
+    $this->postJson("/$other->slug/roles", compact('ticket'), ['X-Dashboard-Context' => $binding])
+        ->assertUnprocessable()->assertExactJson(['message' => 'Review this role again before creating it.']);
+    $this->assertDatabaseEmpty('role_snapshots');
+
+    app()->forgetScopedInstances();
+    $this->postJson($this->url, compact('ticket'))->assertOk();
+    expect(RoleSnapshot::sole()->restaurant_id)->toBe($this->restaurant->id);
+});
+
 it('requires a new review for altered choices, a replaced session or a closed branch', function () {
     $ticket = ['ticket' => $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket')];
-    $this->postJson($this->url, $ticket + ['name' => 'Different'])->assertUnprocessable();
-    $this->postJson($this->url, ['ticket' => 'invalid'])->assertUnprocessable();
+    $this->postJson($this->url, $ticket + ['name' => 'Different'])->assertUnprocessable()
+        ->assertExactJson(['message' => 'Review changes before creating this role.']);
+    $this->postJson($this->url, ['ticket' => 'invalid'])->assertUnprocessable()
+        ->assertExactJson(['message' => 'Review this role again before creating it.']);
     $this->dashboardAs($this->owner, $this->restaurant)->postJson($this->url, $ticket)->assertUnprocessable();
     $new = $this->postJson($this->url.'/review', $this->choices)->assertOk()->json('ticket');
     $this->restaurant->branches()->update(['closed_at' => now(), 'is_active' => false]);
