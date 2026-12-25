@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Services\DashboardAccess;
 use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
+use App\Services\EmployeeInvitations;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,10 +24,14 @@ class TeamController extends Controller
     /**
      * Display a listing of the user's teams.
      */
-    public function index(Request $request, DatabaseClock $clock, EffectivePermissions $permissions, DashboardAccess $dashboard): Response
-    {
+    public function index(
+        Request $request,
+        DatabaseClock $clock,
+        EffectivePermissions $permissions,
+        DashboardAccess $dashboard,
+        EmployeeInvitations $invitations,
+    ): Response {
         $user = $request->user();
-        $email = strtolower($user->email);
 
         return Inertia::render('teams/index', [
             'departures' => Team::query()->join('team_members', 'team_members.team_id', '=', 'teams.id')
@@ -38,12 +43,7 @@ class TeamController extends Controller
                 ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')->where('requests.employee_id', $user->id)
                 ->where('requests.status', 'pending')->where('requests.expires_at', '>', $clock->now()->format('Y-m-d H:i:s.u'))
                 ->orderBy('requests.expires_at')->get(['requests.id', 'teams.name']),
-            'employmentOffers' => Team::query()
-                ->join('employee_invitations as offers', 'offers.restaurant_id', '=', 'teams.id')
-                ->where('teams.is_personal', false)->whereNull('teams.withdrawn_at')
-                ->where('offers.email', $email)->where('offers.status', 'pending')
-                ->where('offers.expires_at', '>', $clock->now()->format('Y-m-d H:i:s.u'))
-                ->orderBy('offers.expires_at')->get(['offers.id', 'teams.name']),
+            'employmentOffers' => $invitations->pendingFor($user),
             'teams' => $user->teams()->get()->map(fn (Team $team) => [
                 ...get_object_vars($user->toUserTeam($team)),
                 'dashboard' => $dashboard->entry($team, $user)->value,

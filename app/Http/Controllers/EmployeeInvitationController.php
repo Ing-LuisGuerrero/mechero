@@ -2,11 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\AccessPermission;
-use App\Models\RoleSnapshot;
 use App\Models\Team;
-use App\Services\EffectivePermissions;
-use App\Services\EmployeeAccessDirectory;
 use App\Services\EmployeeInvitations;
 use App\Services\RoleAdministration;
 use DomainException;
@@ -20,26 +16,9 @@ class EmployeeInvitationController extends Controller
 {
     public function __construct(private EmployeeInvitations $invitations) {}
 
-    public function index(Request $request, Team $current_team, EffectivePermissions $permissions, RoleAdministration $roles): Response
+    public function index(Request $request, Team $current_team, RoleAdministration $roles): Response
     {
-        $actor = $request->user();
-        $offers = $permissions->has($current_team, $actor, AccessPermission::ViewInvitations)
-            ? $this->invitations->directory($current_team, $actor) : null;
-        $issue = $current_team->withdrawn_at === null && $permissions->has($current_team, $actor, AccessPermission::InviteEmployees)
-            ? $roles->invitationRoleChoices($current_team, $actor, AccessPermission::InviteEmployees) : null;
-        $manage = $offers !== null && $current_team->withdrawn_at === null && $permissions->has($current_team, $actor, AccessPermission::AdministerInvitations)
-            ? $roles->invitationRoleChoices($current_team, $actor, AccessPermission::AdministerInvitations) : null;
-        $branches = $current_team->branchLabels();
-        $choices = RoleSnapshot::query()->where('restaurant_id', $current_team->id)
-            ->whereIn('id', array_merge($issue ?? [], $manage ?? []))->orderBy('id')->get();
-
-        return Inertia::render('employee-invitations', [
-            'offers' => $offers, 'issueRoles' => $issue, 'manageRoles' => $manage,
-            'choices' => $choices->map(fn (RoleSnapshot $role) => [
-                'id' => $role->id, 'name' => $role->name, 'template' => $role->template->value,
-                'grants' => EmployeeAccessDirectory::grantView($role->grants, $branches, $current_team),
-            ]),
-        ]);
+        return Inertia::render('employee-invitations', $roles->reviewInvitations($current_team, $request->user()));
     }
 
     public function store(Request $request, Team $current_team): RedirectResponse

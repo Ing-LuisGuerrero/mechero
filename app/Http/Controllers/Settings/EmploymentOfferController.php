@@ -3,8 +3,6 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
-use App\Models\EmployeeInvitation;
-use App\Models\Team;
 use App\Services\EmployeeInvitations;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
@@ -14,34 +12,31 @@ use Inertia\Response;
 
 class EmploymentOfferController extends Controller
 {
-    public function show(Request $request, int $offer, EmployeeInvitations $invitations): Response
+    public function __construct(private EmployeeInvitations $invitations) {}
+
+    public function show(Request $request, int $offer): Response
     {
-        $restaurant = $this->restaurant($request, $offer);
+        $recipient = $request->user();
+        $restaurant = $this->invitations->restaurantForRecipient($recipient, $offer);
 
         return Inertia::render('settings/employment-offer', [
             'id' => $offer,
-            'offer' => $invitations->review($restaurant, $request->user(), $offer),
+            'offer' => $this->invitations->review($restaurant, $recipient, $offer),
         ]);
     }
 
-    public function respond(Request $request, int $offer, EmployeeInvitations $invitations): RedirectResponse
+    public function respond(Request $request, int $offer): RedirectResponse
     {
-        $restaurant = $this->restaurant($request, $offer);
+        $recipient = $request->user();
+        $restaurant = $this->invitations->restaurantForRecipient($recipient, $offer);
         $data = $request->validate(['revision' => 'required|string|size:64', 'decision' => 'required|in:accept,decline']);
         $review = to_route('offers.show', $offer);
         try {
-            $invitations->respond($restaurant, $request->user(), $offer, $data['revision'], $data['decision'] === 'accept');
+            $this->invitations->respond($restaurant, $recipient, $offer, $data['revision'], $data['decision'] === 'accept');
         } catch (DomainException $exception) {
             return $review->withErrors(['decision' => $exception->getMessage()]);
         }
 
         return $review;
-    }
-
-    private function restaurant(Request $request, int $offer): Team
-    {
-        $invitation = EmployeeInvitation::query()->where('email', strtolower($request->user()->email))->findOrFail($offer);
-
-        return Team::query()->findOrFail($invitation->restaurant_id);
     }
 }

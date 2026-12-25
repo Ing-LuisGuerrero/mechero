@@ -25,6 +25,7 @@ use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
@@ -635,11 +636,42 @@ it('requires the invited verified personal account to review or answer an invita
     expect(EmployeeInvitation::find($id)->status)->toBe('pending');
 });
 
+it('keeps completed offers private when a different account verifies the same email', function () {
+    $id = ($this->issue)();
+    $revision = ($this->review)($id)['revision'];
+    $this->invitations->respond($this->restaurant, $this->recipient, $id, $revision, false);
+    $email = $this->recipient->email;
+    $this->recipient->update(['email' => 'changed@example.test']);
+    $other = User::factory()->create(['email' => $email]);
+
+    $url = route('offers.show', $id);
+    $this->actingAs($other)->get($url)->assertForbidden();
+    expect(fn () => $this->invitations->respond($this->restaurant, $other, $id, $revision, true))->toThrow(AuthorizationException::class);
+    $this->time = $this->time->addDays(30);
+    $this->get($url)->assertNotFound();
+});
+
+it('checks the recipient policy for account links, reviews and decisions independently of the signed-in owner', function () {
+    $id = ($this->issue)();
+    $this->actingAs($this->owner);
+    $revision = ($this->review)($id)['revision'];
+    Gate::before(fn (User $user, string $ability) => $user->is($this->recipient) && $ability === 'accessAsRecipient' ? false : null);
+
+    expect(fn () => ($this->review)($id))->toThrow(AuthorizationException::class)
+        ->and(fn () => ($this->accept)($id, $revision))->toThrow(AuthorizationException::class)
+        ->and($this->invitations->directory($this->restaurant, $this->owner)[0]['status'])->toBe('pending');
+    $this->freshAccountAs($this->recipient)->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('employmentOffers', []));
+    $this->get(route('offers.show', $id))->assertForbidden();
+    $this->post(route('offers.respond', $id), ['decision' => 'decline', 'revision' => $revision])->assertForbidden();
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'pending']);
+    $this->assertDatabaseMissing('team_members', ['user_id' => $this->recipient->id]);
+});
+
 it('requires a fresh review after replacement and applies only the explicitly accepted role once', function () {
     $id = ($this->issue)();
     $url = route('offers.show', $id);
     $this->actingAs($this->recipient)->get(route('teams.index'))->assertInertia(fn ($page) => $page
-        ->has('employmentOffers', 1)->where('employmentOffers.0.id', $id)->where('employmentOffers.0.name', 'Casa Norte'));
+        ->where('employmentOffers', [['id' => $id, 'name' => 'Casa Norte']]));
     $review = $this->get($url)->assertInertia(fn ($page) => $page->component('settings/employment-offer')
         ->where('offer.role.grants.service:access.branches.0.name', 'Centro'));
     $this->from($url)->post($url, ['revision' => $review->inertiaProps('offer.revision')])->assertSessionHasErrors('decision');
@@ -671,9 +703,13 @@ it('removes declined and expired offers from settings without creating employmen
 
 it('shows only delegated choices to an inviter without revealing the invitation directory', function () {
     $id = ($this->issue)();
-    $issuer = ($this->admin)(Permission::InviteEmployees, [$this->all->id, $this->personnel->id]);
+    $issuer = ($this->admin)(Permission::InviteEmployees, []);
     $url = route('employee-invitations.index', $this->restaurant);
-    $this->dashboardAs($issuer, $this->restaurant)->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+    $this->dashboardAs($issuer, $this->restaurant)->get($url)->assertOk()->assertInertia(fn ($page) => $page
+        ->where('offers', null)->where('issueRoles', [])->where('choices', []));
+
+    ($this->delegate)($issuer, [$this->all->id, $this->personnel->id]);
+    $this->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
         ->assertDontSee($this->recipient->email)->assertInertia(fn ($page) => $page->component('employee-invitations')
         ->missing('auth')->missing('teams')->where('offers', null)->where('manageRoles', null)
         ->where('issueRoles', [$this->all->id])->has('choices', 1)->where('choices.0.grants.service:access.scope', 'all_branches'));
@@ -684,12 +720,81 @@ it('shows only delegated choices to an inviter without revealing the invitation 
     $this->assertDatabaseCount('employee_invitations', 2);
 });
 
+it('denies invitation reads and changes without Dashboard entry even with invitation grants and delegation', function () {
+    $id = ($this->issue)();
+    $team = $this->restaurant;
+    $actor = User::factory()->create();
+    $team->memberships()->create(['user_id' => $actor->id]);
+    $role = RoleSnapshot::query()->create([
+        'restaurant_id' => $team->id, 'name' => 'Personnel without entry', 'template' => Template::EmployeeAdministrator,
+        'grants' => array_diff_key($this->personnel->grants, [Permission::AccessDashboard->value => true]),
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $this->roles->assign($team, $this->owner, $actor, $role);
+    ($this->delegate)($actor, [$this->named->id]);
+
+    expect(fn () => $this->roles->reviewInvitations($team, $actor))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->invitations->directory($team, $actor))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->invitations->issue($team, $actor, 'guest@example.test', $this->named->id, (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->invitations->cancel($team, $actor, $id, 1))->toThrow(AuthorizationException::class);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'pending']);
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+});
+
+it('hides history independently of creation and removes both invitation links when the policies deny access', function () {
+    ($this->issue)();
+    $team = $this->restaurant;
+    $url = route('employee-invitations.index', $team);
+    Gate::before(fn (User $user, string $ability) => $ability === 'viewInvitations' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get($url)->assertOk()->assertDontSee($this->recipient->email)
+        ->assertInertia(fn ($page) => $page->where('offers', null)->where('manageRoles', null)->has('issueRoles', 3));
+    expect(fn () => $this->invitations->directory($team, $this->owner))->toThrow(AuthorizationException::class);
+
+    Gate::before(fn (User $user, string $ability) => $ability === 'inviteEmployees' ? false : null);
+    $this->get(route('employees', $team))->assertInertia(fn ($page) => $page->where('canInvite', false)->where('dashboard.invitations', false));
+    $this->get($url)->assertForbidden();
+    expect(fn () => $this->roles->reviewInvitations($team, $this->owner))->toThrow(AuthorizationException::class);
+});
+
+it('checks administration before validating Dashboard input or looking up the invitation', function () {
+    $id = ($this->issue)();
+    $team = $this->restaurant;
+    $url = route('employee-invitations.index', $team);
+    Gate::before(fn (User $user, string $ability) => $ability === 'administerInvitations' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get($url)->assertInertia(fn ($page) => $page
+        ->where('offers.0.id', $id)->where('manageRoles', null)->has('issueRoles', 3));
+    $this->put("$url/0")->assertForbidden();
+    $this->post("$url/0/resend")->assertForbidden();
+    $this->delete("$url/0")->assertForbidden();
+    expect(fn () => $this->invitations->cancel($team, $this->owner, $id, 1))->toThrow(AuthorizationException::class);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $id, 'status' => 'pending']);
+});
+
+it('checks the acting administrator for each role but allows cancellation when no role is authorized', function () {
+    $id = ($this->issue)();
+    $team = $this->restaurant;
+    $admin = ($this->admin)(Permission::AdministerInvitations, [$this->named->id, $this->all->id]);
+    $this->roles->assign($team, $this->owner, $admin, $this->personnel);
+    Gate::before(fn (User $user, string $ability, array $arguments) => $user->is($admin) && $ability === 'administerInvitations' && isset($arguments[1]) ? false : null);
+
+    $this->dashboardAs($admin, $team)->get(route('employee-invitations.index', $team))->assertInertia(fn ($page) => $page
+        ->where('offers.0.status', 'pending')->where('manageRoles', [])->where('issueRoles', [$this->named->id, $this->all->id])->has('choices', 2));
+    $this->actingAs($this->owner);
+    expect(fn () => $this->invitations->resend($team, $admin, $id, 1, (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->invitations->replaceRole($team, $admin, $id, 1, $this->all->id))->toThrow(AuthorizationException::class)
+        ->and($this->invitations->cancel($team, $admin, $id, 1))->toBe('cancelled');
+    $this->assertDatabaseCount('employee_invitation_notices', 1);
+});
+
 it('keeps invitation viewing independent from issuing, resending and cancelling in Dashboard', function () {
     $id = ($this->issue)();
     $viewer = ($this->admin)(Permission::ViewInvitations, []);
     $url = route('employee-invitations.index', $this->restaurant);
     $this->dashboardAs($viewer, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page->where('offers.0.email', $this->recipient->email)
         ->where('issueRoles', null)->where('manageRoles', null)->where('choices', [])->missing('offers.0.authorizer_id'));
+    $this->post($url)->assertForbidden();
     $this->post($url, ['email' => 'another@example.test', 'role' => $this->named->id, 'attempt' => (string) Str::uuid()])->assertForbidden();
     $this->post("$url/$id/resend", ['revision' => 1, 'attempt' => (string) Str::uuid()])->assertForbidden();
     $this->delete("$url/$id", ['revision' => 1])->assertForbidden();
@@ -804,6 +909,37 @@ it('transfers authority on replacement but never on resend and cancels only the 
     ($this->delegate)($editor, [$this->all->id]);
     expect(($this->accept)($id, $review['revision']))->toBe('cancelled');
 });
+
+it('rechecks the stored authorizer’s :dataset policy for role selection, delivery and acceptance', function (Permission $action, string $ability) {
+    $team = $this->restaurant;
+    $actor = ($this->admin)($action, [$this->named->id, $this->all->id]);
+    $this->actingAs($this->owner);
+    $attempt = (string) Str::uuid();
+    $issue = fn () => $this->invitations->issue($team, $actor, $this->recipient->email, $this->named->id, $attempt);
+    if ($action === Permission::InviteEmployees) {
+        $id = $issue();
+    } else {
+        $id = $this->invitations->issue($team, $this->owner, $this->recipient->email, $this->all->id, $attempt);
+        $this->invitations->replaceRole($team, $actor, $id, 1, $this->named->id);
+    }
+    $revision = ($this->review)($id)['revision'];
+    Gate::before(fn (User $user, string $check, array $arguments) => $user->is($actor) && $check === $ability
+        && ($arguments[1] ?? null)?->is($this->named) ? false : null);
+
+    expect($this->roles->invitationRoleChoices($team, $actor, $action))->toBe([$this->all->id])
+        ->and($this->invitations->directory($team, $this->owner)[0]['status'])->toBe('cancelled');
+    if ($action === Permission::InviteEmployees) {
+        expect($issue)->toThrow(AuthorizationException::class);
+    }
+    $this->artisan('employees:deliver')->assertSuccessful();
+    expect(Mail::mailer()->getSymfonyTransport()->messages())->toBeEmpty()
+        ->and(EmployeeInvitation::findOrFail($id)->status)->toBe('pending')
+        ->and(($this->accept)($id, $revision))->toBe('cancelled');
+    $this->assertDatabaseMissing('team_members', ['user_id' => $this->recipient->id]);
+})->with([
+    'initial invitation' => [Permission::InviteEmployees, 'inviteEmployees'],
+    'replacement' => [Permission::AdministerInvitations, 'administerInvitations'],
+]);
 
 it('allows cancellation without delegation but denies resend and view-only administration', function () {
     $id = ($this->issue)();

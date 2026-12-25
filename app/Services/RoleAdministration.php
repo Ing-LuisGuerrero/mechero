@@ -370,6 +370,30 @@ class RoleAdministration
         return [$assigned, $assignable, $removable];
     }
 
+    /** @return array<string, mixed> */
+    public function reviewInvitations(Team $restaurant, User $actor): array
+    {
+        return DB::transaction(function () use ($restaurant, $actor) {
+            $restaurant = $this->lockRestaurant($restaurant, write: false);
+            $canView = $actor->can('viewInvitations', $restaurant);
+            $issue = $this->invitationRoles($restaurant, $actor, 'inviteEmployees');
+            if (! $canView && $issue === null) {
+                throw new AuthorizationException;
+            }
+            $manage = $canView ? $this->invitationRoles($restaurant, $actor, 'administerInvitations') : null;
+            $choices = ($issue ?? []) + ($manage ?? []);
+            ksort($choices);
+            $branches = $restaurant->branchLabels();
+
+            return [
+                'offers' => $canView ? $this->invitations->directory($restaurant, $actor) : null,
+                'issueRoles' => $issue === null ? null : array_keys($issue),
+                'manageRoles' => $manage === null ? null : array_keys($manage),
+                'choices' => array_map(fn (RoleSnapshot $role) => $this->directory->roleView($role, $branches, $restaurant), array_values($choices)),
+            ];
+        });
+    }
+
     /**
      * Advisory role IDs only, not invitation or recipient eligibility. Writers must recheck current authority.
      *
@@ -377,29 +401,40 @@ class RoleAdministration
      */
     public function invitationRoleChoices(Team $restaurant, User $actor, AccessPermission $action): array
     {
-        if (! in_array($action, [AccessPermission::InviteEmployees, AccessPermission::AdministerInvitations], true)) {
-            throw new InvalidArgumentException('Choose invitation issuance or pending-role replacement.');
-        }
+        $ability = match ($action) {
+            AccessPermission::InviteEmployees => 'inviteEmployees',
+            AccessPermission::AdministerInvitations => 'administerInvitations',
+            default => throw new InvalidArgumentException('Choose invitation issuance or pending-role replacement.'),
+        };
 
-        return DB::transaction(function () use ($restaurant, $actor, $action) {
-            $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
+        return DB::transaction(function () use ($restaurant, $actor, $ability) {
+            $restaurant = $this->lockRestaurant($restaurant, write: false);
             if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
                 throw new AuthorizationException('Dashboard entry is required for invitation role selection.');
             }
-            if ($restaurant->withdrawn_at !== null || ! $this->permissions->has($restaurant, $actor, $action)) {
-                return [];
-            }
 
-            $choices = [];
-            foreach (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get() as $role) {
-                if ($this->permissions->canDelegate($restaurant, $actor, $role, $action)
-                    && $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
-                    $choices[] = $role->id;
-                }
-            }
-
-            return $choices;
+            return array_keys($this->invitationRoles($restaurant, $actor, $ability) ?? []);
         });
+    }
+
+    /**
+     * @param  'inviteEmployees'|'administerInvitations'  $ability
+     * @return array<int, RoleSnapshot>|null Roles by ID, or null when the action itself is unavailable.
+     */
+    private function invitationRoles(Team $restaurant, User $actor, string $ability): ?array
+    {
+        if ($restaurant->withdrawn_at !== null || ! $actor->can($ability, $restaurant)) {
+            return null;
+        }
+
+        $choices = [];
+        foreach (RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->orderBy('id')->get() as $role) {
+            if ($actor->can($ability, [$restaurant, $role]) && $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
+                $choices[$role->id] = $role;
+            }
+        }
+
+        return $choices;
     }
 
     /** Advisory preview only. Removal must independently recheck current authority. */
