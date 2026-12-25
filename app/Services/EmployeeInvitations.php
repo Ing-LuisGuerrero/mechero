@@ -141,15 +141,33 @@ class EmployeeInvitations
     /** @return list<array{id: int, name: string}> */
     public function pendingFor(User $recipient): array
     {
-        $restaurants = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')->select('id', 'name');
+        return DB::transaction(function () use ($recipient) {
+            $recipient = User::query()->sharedLock()->find($recipient->id);
+            if (! $recipient?->hasVerifiedEmail()) {
+                return [];
+            }
 
-        return array_values(EmployeeInvitation::query()
-            ->joinSub($restaurants, 'restaurants', 'restaurants.id', '=', 'employee_invitations.restaurant_id')
-            ->where('email', strtolower($recipient->email))->where('status', 'pending')
-            ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'))->orderBy('expires_at')
-            ->get(['employee_invitations.id', 'restaurant_id', 'email', 'respondent_id', 'restaurants.name'])
-            ->filter(fn (EmployeeInvitation $offer) => $recipient->can('accessAsRecipient', $offer))
-            ->map(fn (EmployeeInvitation $offer) => ['id' => $offer->id, 'name' => $offer->getAttribute('name')])->all());
+            $pending = EmployeeInvitation::query()->where('email', strtolower($recipient->email))->where('status', 'pending')
+                ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'));
+            $restaurants = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')
+                ->whereIn('id', (clone $pending)->select('restaurant_id'))->orderBy('id')->sharedLock()->get()->keyBy('id');
+            if ($restaurants->isEmpty()) {
+                return [];
+            }
+
+            // A role replacement or cancellation may have committed while we waited for the restaurants.
+            $offers = $pending->whereIn('restaurant_id', $restaurants->modelKeys())
+                ->with(['role', 'authorizer'])->orderBy('expires_at')->get();
+            $links = [];
+            foreach ($offers as $offer) {
+                $restaurant = $restaurants[$offer->restaurant_id];
+                if ($recipient->can('accessAsRecipient', $offer) && $this->currentStatus($restaurant, $offer) === 'pending') {
+                    $links[] = ['id' => $offer->id, 'name' => $restaurant->name];
+                }
+            }
+
+            return $links;
+        });
     }
 
     public function restaurantForRecipient(User $recipient, int $id): Team

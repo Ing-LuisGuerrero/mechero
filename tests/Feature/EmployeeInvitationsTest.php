@@ -636,6 +636,36 @@ it('requires the invited verified personal account to review or answer an invita
     expect(EmployeeInvitation::find($id)->status)->toBe('pending');
 });
 
+it('lists invitations only for the current verified email when the request holds a stale account', function () {
+    $old = ($this->issue)();
+    $new = $this->invitations->issue($this->restaurant, $this->owner, 'new@example.test', $this->all->id, (string) Str::uuid());
+    $account = $this->recipient->fresh();
+    $account->forceFill(['email' => 'new@example.test', 'email_verified_at' => null])->save();
+
+    expect($this->invitations->pendingFor($this->recipient))->toBe([]);
+    $account->markEmailAsVerified();
+    expect($this->invitations->pendingFor($this->recipient))->toBe([['id' => $new, 'name' => 'Casa Norte']]);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $old, 'status' => 'pending']);
+});
+
+it('keeps other invitations visible when the inviter loses permission in one restaurant', function () {
+    $south = app(CreateTeam::class)->handle($this->owner, 'Casa Sur');
+    $definition = new RoleDefinition($south->id, 'Service', Template::ServiceAccess, Scope::AllBranches);
+    $role = $this->roles->create($south, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $southId = $this->invitations->issue($south, $this->owner, $this->recipient->email, $role->id, (string) Str::uuid());
+    $this->time = $this->time->addHour();
+    $northId = ($this->issue)();
+
+    expect($this->invitations->pendingFor($this->recipient))->toBe([
+        ['id' => $southId, 'name' => 'Casa Sur'],
+        ['id' => $northId, 'name' => 'Casa Norte'],
+    ]);
+    Gate::before(fn (User $user, string $ability, array $arguments) => $user->is($this->owner)
+        && $ability === 'inviteEmployees' && $arguments[0]->is($south) ? false : null);
+
+    expect($this->invitations->pendingFor($this->recipient))->toBe([['id' => $northId, 'name' => 'Casa Norte']]);
+});
+
 it('keeps completed offers private when a different account verifies the same email', function () {
     $id = ($this->issue)();
     $revision = ($this->review)($id)['revision'];
@@ -923,11 +953,13 @@ it('rechecks the stored authorizer’s :dataset policy for role selection, deliv
         $this->invitations->replaceRole($team, $actor, $id, 1, $this->named->id);
     }
     $revision = ($this->review)($id)['revision'];
+    expect($this->invitations->pendingFor($this->recipient))->toBe([['id' => $id, 'name' => 'Casa Norte']]);
     Gate::before(fn (User $user, string $check, array $arguments) => $user->is($actor) && $check === $ability
         && ($arguments[1] ?? null)?->is($this->named) ? false : null);
 
     expect($this->roles->invitationRoleChoices($team, $actor, $action))->toBe([$this->all->id])
-        ->and($this->invitations->directory($team, $this->owner)[0]['status'])->toBe('cancelled');
+        ->and($this->invitations->directory($team, $this->owner)[0]['status'])->toBe('cancelled')
+        ->and($this->invitations->pendingFor($this->recipient))->toBe([]);
     if ($action === Permission::InviteEmployees) {
         expect($issue)->toThrow(AuthorizationException::class);
     }
@@ -982,9 +1014,12 @@ it('requires a corrected offer after closure and a fresh review even after switc
     $this->time = $this->time->addDay();
     $this->dashboardAs($this->owner, $this->restaurant)->closeBranch($this->restaurant, $this->branch);
     $review = ($this->review)($id);
-    expect($review['selectable'])->toBeFalse()->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
+    expect($review['selectable'])->toBeFalse()
+        ->and($this->invitations->pendingFor($this->recipient))->toBe([['id' => $id, 'name' => 'Casa Norte']])
+        ->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class);
     $this->reopenBranch($this->restaurant, $this->branch);
     expect(($this->review)($id)['selectable'])->toBeFalse()
+        ->and($this->invitations->pendingFor($this->recipient))->toBe([['id' => $id, 'name' => 'Casa Norte']])
         ->and(fn () => ($this->accept)($id, $review['revision']))->toThrow(DomainException::class)
         ->and(fn () => $this->invitations->resend($this->restaurant, $this->owner, $id, 3, (string) Str::uuid()))->toThrow(DomainException::class)
         ->and($this->invitations->canSendOffer($this->restaurant, EmployeeInvitation::sole()))->toBeFalse();
