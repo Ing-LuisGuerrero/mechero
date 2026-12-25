@@ -52,7 +52,7 @@ class EmployeeAccessDirectory
             $owner = $actor->id === $restaurant->owner_id;
             $ownerId = $restaurant->memberships()->where('user_id', $restaurant->owner_id)->value('id');
             $canManageDelegation = $actor->can('manageRoleDelegation', $restaurant);
-            $canManageRoles = $this->permissions->has($restaurant, $actor, AccessPermission::ViewRoles)
+            $canManageRoles = $actor->can('viewRoleAssignments', $restaurant)
                 && ($this->permissions->has($restaurant, $actor, AccessPermission::AssignRoles)
                     || $this->permissions->has($restaurant, $actor, AccessPermission::RemoveRoles));
             $administrators = [];

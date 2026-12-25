@@ -1096,16 +1096,87 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('hides assignment links and denies all editor routes before target lookup when the view policy denies access', function () {
+    $team = $this->restaurant;
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($team, $this->owner, $this->employee, $admin);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    Gate::before(fn (User $user, string $ability) => $ability === 'viewRoleAssignments' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get(route('employees', $team))->assertOk()->assertInertia(fn ($page) => $page
+        ->where('assignmentTargets', [])->where('delegationTargets', [$id])->where('dashboard.roles', true));
+    $url = route('assignments.edit', [$team, 0]);
+    $this->get($url)->assertForbidden();
+    $this->put("$url/$admin->id")->assertForbidden();
+    $this->delete("$url/$admin->id")->assertForbidden();
+});
+
+it('requires the assignment view policy for reviews and confirmations but keeps role actions independent', function () {
+    $this->actingAs($this->employee);
+    $team = $this->restaurant;
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = fn () => $this->roles->reviewAssignments($team, $this->owner, $id);
+    $revision = $review()['revision'];
+    Gate::before(fn (User $user, string $ability) => $ability === 'viewRoleAssignments' ? false : null);
+
+    expect($review)->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->confirmAssignment($team, $this->owner, $id, $role->id, true, $revision))->toThrow(AuthorizationException::class)
+        ->and($this->roles->assignmentChoices($team, $this->owner, $this->employee))->toBe(['assignable' => [$role->id], 'removable' => []]);
+    $this->roles->assign($team, $this->owner, $this->employee, $role);
+    expect($this->roles->removalRetainsAccess($team, $this->owner, $this->employee, $role))->toBeFalse();
+    $this->roles->remove($team, $this->owner, $this->employee, $role);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('rechecks the :dataset policy for the delegated actor on role choices, previews and writes', function (string $denied) {
+    $this->actingAs($this->owner);
+    $team = $this->restaurant;
+    $actor = employeeAt($team);
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $assigned = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $available = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($team, $this->owner, $actor, $admin);
+    $this->roles->assign($team, $this->owner, $this->employee, $assigned);
+    $list = $this->roles->delegationList($team, $this->owner, $actor);
+    $this->roles->setDelegationList($team, $this->owner, $actor, [$assigned->id, $available->id], $list['revision']);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = fn () => $this->roles->reviewAssignments($team, $actor, $id);
+    $revision = $review()['revision'];
+    Gate::before(fn (User $user, string $ability) => $user->is($actor) && $ability === $denied ? false : null);
+
+    $choices = $this->roles->assignmentChoices($team, $actor, $this->employee);
+    $rows = $review()['roles'];
+    if ($denied === 'assignRole') {
+        expect($choices)->toBe(['assignable' => [], 'removable' => [$assigned->id]])
+            ->and(array_column($rows, 'id'))->toBe([$assigned->id])->and($rows[0]['removable'])->toBeTrue()
+            ->and(fn () => $this->roles->assign($team, $actor, $this->employee, $available))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $available->id, true, $revision))->toThrow(AuthorizationException::class);
+    } else {
+        expect($choices)->toBe(['assignable' => [$available->id], 'removable' => []])
+            ->and(array_column($rows, 'id'))->toBe([$assigned->id, $available->id])->and($rows[0]['removable'])->toBeFalse()
+            ->and(fn () => $this->roles->removalRetainsAccess($team, $actor, $this->employee, $assigned))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->remove($team, $actor, $this->employee, $assigned))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $assigned->id, false, $revision))->toThrow(AuthorizationException::class);
+    }
+    expect($this->permissions->roles($team, $this->employee)->modelKeys())->toBe([$assigned->id]);
+})->with(['assignRole', 'removeRole']);
+
 it('scopes both the employee and the role to the restaurant before checking the assignment review', function () {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $other = app(CreateTeam::class)->handle($this->owner, 'Other');
-    $foreign = $other->memberships()->create(['user_id' => $this->employee->id]);
+    $foreign = $other->memberships()->create(['user_id' => $this->employee->id])->refresh();
     $definition = new RoleDefinition($other->id, 'Service', Template::ServiceAccess, Scope::AllBranches);
     $otherRole = $this->roles->create($other, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
     $local = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     $url = route('assignments.edit', [$this->restaurant, $local->id]);
     $wrongEmployee = route('assignments.edit', [$this->restaurant, $foreign->id]);
 
+    foreach (['assignRole', 'removeRole'] as $ability) {
+        expect($this->owner->can($ability, [$this->restaurant, $local, $role]))->toBeTrue()
+            ->and($this->owner->can($ability, [$this->restaurant, $foreign, $role]))->toBeFalse()
+            ->and($this->owner->can($ability, [$this->restaurant, $local, $otherRole]))->toBeFalse();
+    }
     $this->dashboardAs($this->owner, $this->restaurant)->get($wrongEmployee)->assertNotFound();
     $this->put("$wrongEmployee/$role->id")->assertNotFound();
     $this->delete("$url/$otherRole->id")->assertNotFound();
@@ -1123,6 +1194,8 @@ it('returns to the directory without changing historical roles when employment e
     $revision = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('revision');
     $member->update(['status' => $status]);
 
+    expect($this->owner->can('assignRole', [$this->restaurant, $member, $role]))->toBeFalse()
+        ->and($this->owner->can('removeRole', [$this->restaurant, $member, $role]))->toBeFalse();
     $this->get($url)->assertRedirect($directory);
     $this->get($directory)->assertInertia(fn ($page) => $page
         ->where('assignmentTargets', [$this->permissions->activeEmployment($this->restaurant, $this->owner)->id]));
@@ -1132,6 +1205,7 @@ it('returns to the directory without changing historical roles when employment e
 })->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
 
 it('requires Dashboard, employee and role visibility to review or confirm a delegated assignment outside HTTP', function (Permission $missing) {
+    $this->actingAs($this->owner);
     $team = $this->restaurant;
     $actor = employeeAt($team);
     // Analytical grants isolate each read permission from assignment authority.
@@ -1580,12 +1654,13 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-it('denies Dashboard access, role creation and delegation for a personal team even to its owner', function () {
+it('denies Dashboard access and role management for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
     expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse()
         ->and($this->owner->can('createRole', $personal))->toBeFalse()
-        ->and($this->owner->can('manageRoleDelegation', $personal))->toBeFalse();
+        ->and($this->owner->can('manageRoleDelegation', $personal))->toBeFalse()
+        ->and($this->owner->can('viewRoleAssignments', $personal))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {

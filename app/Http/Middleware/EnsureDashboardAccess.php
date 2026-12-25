@@ -104,6 +104,9 @@ class EnsureDashboardAccess
                 if ($request->routeIs('delegation.*')) {
                     $this->gate->forUser($actor)->authorize('manageRoleDelegation', $current);
                 }
+                if ($request->routeIs('assignments.*')) {
+                    $this->gate->forUser($actor)->authorize('viewRoleAssignments', $current);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $terminals = $this->permissions->terminalBranches($current, $actor);
@@ -112,8 +115,8 @@ class EnsureDashboardAccess
                 if ((! $owner && $request->routeIs('deactivation.*', 'termination.*', 'reactivation.*'))
                     || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
-                    || (! $employees && $request->routeIs('employees', 'assignments.*'))
-                    || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
+                    || (! $employees && $request->routeIs('employees'))
+                    || (! $roles && $request->routeIs('roles'))) {
                     throw new AuthorizationException;
                 }
                 // An open form belongs to the original session and destination,

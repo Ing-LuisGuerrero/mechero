@@ -264,10 +264,11 @@ class RoleAdministration
     public function reviewAssignments(Team $restaurant, User $actor, int $membership): array
     {
         return DB::transaction(function () use ($restaurant, $actor, $membership) {
-            $restaurant = $this->assignmentRestaurant($restaurant, $actor, write: false);
+            $restaurant = $this->lockRestaurant($restaurant, write: false);
+            $this->gate->forUser($actor)->authorize('viewRoleAssignments', $restaurant);
             $employment = $this->assignmentTarget($restaurant, $membership);
             $employee = $employment->user;
-            [$assigned, $assignable, $removable] = $this->assignmentOptions($restaurant, $actor, $employee);
+            [$assigned, $assignable, $removable] = $this->assignmentOptions($restaurant, $actor, $employment);
             $roles = $assigned->merge($assignable)->sortBy('id');
             $locations = $restaurant->branches()->orderBy('id')->get();
             $branches = Branch::labels($locations);
@@ -301,7 +302,8 @@ class RoleAdministration
     public function confirmAssignment(Team $restaurant, User $actor, int $membership, int $role, bool $assign, ?string $reviewedRevision): void
     {
         DB::transaction(function () use ($restaurant, $actor, $membership, $role, $assign, $reviewedRevision) {
-            $restaurant = $this->assignmentRestaurant($restaurant, $actor, write: true);
+            $restaurant = $this->lockRestaurant($restaurant);
+            $this->gate->forUser($actor)->authorize('viewRoleAssignments', $restaurant);
             $snapshot = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->findOrFail($role);
             $employment = $this->assignmentTarget($restaurant, $membership);
             $assigned = $this->permissions->roles($restaurant, $employment->user)->modelKeys();
@@ -335,20 +337,20 @@ class RoleAdministration
             if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
                 throw new AuthorizationException('Dashboard entry is required for role changes.');
             }
-            $this->requireEmployment($restaurant, $employee);
-            [, $assignable, $removable] = $this->assignmentOptions($restaurant, $actor, $employee);
+            $employment = $this->requireEmployment($restaurant, $employee);
+            [, $assignable, $removable] = $this->assignmentOptions($restaurant, $actor, $employment);
 
             return ['assignable' => array_map(fn (RoleSnapshot $role) => $role->id, $assignable), 'removable' => $removable];
         });
     }
 
     /** @return array{Collection<int, RoleSnapshot>, list<RoleSnapshot>, list<int>} */
-    private function assignmentOptions(Team $restaurant, User $actor, User $employee): array
+    private function assignmentOptions(Team $restaurant, User $actor, Membership $employment): array
     {
-        $assigned = $this->permissions->roles($restaurant, $employee)->sortBy('id')->keyBy('id');
+        $assigned = $this->permissions->roles($restaurant, $employment->user)->sortBy('id')->keyBy('id');
         $removable = [];
         foreach ($assigned as $role) {
-            if ($this->canChangeAssignment($restaurant, $actor, $employee, $role, AccessPermission::RemoveRoles)) {
+            if ($actor->can('removeRole', [$restaurant, $employment, $role])) {
                 $removable[] = $role->id;
             }
         }
@@ -358,7 +360,7 @@ class RoleAdministration
             $others = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)
                 ->whereNotIn('id', $assigned->modelKeys())->orderBy('id')->get();
             foreach ($others as $role) {
-                if ($this->canChangeAssignment($restaurant, $actor, $employee, $role, AccessPermission::AssignRoles)
+                if ($actor->can('assignRole', [$restaurant, $employment, $role])
                     && $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
                     $assignable[] = $role;
                 }
@@ -405,11 +407,9 @@ class RoleAdministration
     {
         return DB::transaction(function () use ($restaurant, $actor, $employee, $role) {
             $restaurant = $this->lockRestaurant($restaurant, write: false);
-            $this->requireEmployment($restaurant, $employee);
+            $employment = $this->requireEmployment($restaurant, $employee);
             $role = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->findOrFail($role->id);
-            if (! $this->canChangeAssignment($restaurant, $actor, $employee, $role, AccessPermission::RemoveRoles)) {
-                throw new AuthorizationException('This role change is not permitted.');
-            }
+            $this->gate->forUser($actor)->authorize('removeRole', [$restaurant, $employment, $role]);
             $assigned = $this->permissions->roles($restaurant, $employee);
             if (! $assigned->contains('id', $role->id)) {
                 throw new DomainException('This role is no longer assigned to the employee.');
@@ -417,18 +417,6 @@ class RoleAdministration
 
             return $role->overlapsAnotherRole($assigned, $restaurant->closedBranchIds());
         });
-    }
-
-    private function assignmentRestaurant(Team $restaurant, User $actor, bool $write): Team
-    {
-        $restaurant = $this->lockRestaurant($restaurant, $write);
-        if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)
-            || ! $this->permissions->has($restaurant, $actor, AccessPermission::ViewEmployees)
-            || ! $this->permissions->has($restaurant, $actor, AccessPermission::ViewRoles)) {
-            throw new AuthorizationException('Viewing role assignments requires access to both employees and roles.');
-        }
-
-        return $restaurant;
     }
 
     private function assignmentTarget(Team $restaurant, int $membership): Membership
@@ -453,13 +441,10 @@ class RoleAdministration
 
     private function applyAssignment(Team $restaurant, User $actor, Membership $employment, RoleSnapshot $role, AccessPermission $action): void
     {
-        $employee = $employment->user;
-        if (! $this->canChangeAssignment($restaurant, $actor, $employee, $role, $action)) {
-            throw new AuthorizationException('This role change is not permitted.');
-        }
-
         $assignment = ['restaurant_id' => $restaurant->id, 'membership_id' => $employment->id, 'role_snapshot_id' => $role->id];
         if ($action === AccessPermission::RemoveRoles) {
+            $this->gate->forUser($actor)->authorize('removeRole', [$restaurant, $employment, $role]);
+            $employee = $employment->user;
             $hadDashboardEntry = $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard);
             $removed = DB::table('role_assignments')->where($assignment)->delete();
             if (! $removed) {
@@ -491,19 +476,12 @@ class RoleAdministration
             return;
         }
 
+        $this->gate->forUser($actor)->authorize('assignRole', [$restaurant, $employment, $role]);
         $this->requireNewGrantsAllowed($restaurant);
         $this->validateBranches($restaurant, $role->grants);
         if (DB::table('role_assignments')->insertOrIgnore($assignment)) {
             $employment->increment('assignment_version');
         }
-    }
-
-    private function canChangeAssignment(Team $restaurant, User $actor, User $employee, RoleSnapshot $role, AccessPermission $action): bool
-    {
-        return $this->permissions->canDelegate($restaurant, $actor, $role, $action)
-            && ($restaurant->owner_id === $actor->id || (! $actor->is($employee)
-                && $restaurant->owner_id !== $employee->id
-                && ! $this->permissions->isPersonnelAdministrator($restaurant, $employee)));
     }
 
     private function lockRestaurant(Team $restaurant, bool $write = true): Team
