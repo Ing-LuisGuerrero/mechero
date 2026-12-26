@@ -113,12 +113,15 @@ class EnsureDashboardAccess
                 if ($request->routeIs('employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel')) {
                     $this->gate->forUser($actor)->authorize('administerInvitations', $current);
                 }
+                if ($request->routeIs('reactivation.*')) {
+                    $this->gate->forUser($actor)->authorize('manageEmployeeReactivations', $current);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
                 $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $actor->can('viewInvitations', $current)
                     || ($current->withdrawn_at === null && $actor->can('inviteEmployees', $current));
-                if ((! $owner && $request->routeIs('deactivation.*', 'termination.*', 'reactivation.*'))
+                if ((! $owner && $request->routeIs('deactivation.*', 'termination.*'))
                     || (! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees'))

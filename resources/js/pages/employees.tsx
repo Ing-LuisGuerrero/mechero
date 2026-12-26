@@ -40,6 +40,7 @@ type Props = {
     closedBranchIds: number[];
     assignmentTargets: number[];
     delegationTargets: number[];
+    reactivationTargets: number[];
     ownerMembership: number | null;
     canManageEmployment: boolean;
     canInvite: boolean;
@@ -125,6 +126,7 @@ export default function Employees({
     closedBranchIds,
     assignmentTargets,
     delegationTargets,
+    reactivationTargets,
     ownerMembership,
     canManageEmployment,
     canInvite,
@@ -311,6 +313,9 @@ export default function Employees({
                 closed={closed}
                 canAssign={assignmentTargets.includes(selected.membership_id)}
                 canDelegate={delegationTargets.includes(selected.membership_id)}
+                canReactivate={reactivationTargets.includes(
+                    selected.membership_id,
+                )}
                 canManageEmployment={canManageEmployment}
             />
         </aside>

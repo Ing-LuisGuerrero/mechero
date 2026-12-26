@@ -240,9 +240,15 @@ Accepting a new invitation replaces assignments without changing earlier deadlin
 
 ## Reactivation requires both owner review and employee acceptance
 
-Dashboard → Employees → Reactivation shows historical roles separately from an empty selection. Only the active owner can propose a complete set for an inactive employee. One request can be pending per employment. Replacing roles invalidates the employee’s previous review. Neither replacement nor explicit resend extends the original three-day deadline. Cancellation, decline, loss of owner authority, restaurant withdrawal or expiry restores no access.
+`TeamPolicy::manageEmployeeReactivations` requires the restaurant owner to have active employment. Dashboard checks this permission before looking up the employee or validating a change. `EmployeeReactivations` rechecks the supplied actor under the restaurant lock for review, send, replacement, resend and cancellation. Only inactive employees other than the owner qualify. Withdrawal blocks reactivation even when the owner can still terminate employment.
 
-Settings → Teams lets the employee review the request without Dashboard access. It follows the same account through verified email changes. Acceptance rechecks the account, employment, owner, deadline and every proposed scope under the restaurant lock. It replaces assignments with exactly the reviewed snapshots, clears delegation and requires fresh area entry. The request retains previous role references. Replaying a response cannot restore a subsequently removed role.
+Dashboard → Employees → Reactivation shows historical roles separately from an empty selection. The owner proposes a complete set of roles. One request can be pending per employment. Replacing roles invalidates the employee’s previous review. Neither replacement nor explicit resend extends the original three-day deadline.
+
+`EmployeeReactivationPolicy::accessAsRecipient` requires the verified account identified by the request’s employee ID. It follows that account through verified email changes and requires no Dashboard access. A link for another account returns 404. Listing, review and response lock the employee account before the restaurant. For Settings → Teams, `EmployeeReactivations::pendingFor` locks matching restaurants in ID order and lists pending requests by expiry. A request that needs replacement roles stays visible but cannot be accepted.
+
+For pending requests, the list, review, response and offer emails check the proposing owner’s current authority. Delivery also checks the recipient policy before sending or resending a request and the current owner’s permission before emailing a response.
+
+Cancellation, decline, loss of authority, withdrawal or expiry restores no access. Acceptance rechecks employment, the deadline and every proposed scope under the restaurant lock. It replaces assignments with exactly the reviewed snapshots, clears delegation and requires fresh area entry. The request retains previous role references. Replaying a response cannot restore a subsequently removed role.
 
 ## Ended offers disappear after 30 days
 

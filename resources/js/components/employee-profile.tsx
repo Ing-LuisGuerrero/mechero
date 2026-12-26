@@ -186,6 +186,7 @@ export default function EmployeeProfile({
     owner,
     canAssign,
     canDelegate,
+    canReactivate,
     canManageEmployment,
     closed,
 }: {
@@ -193,6 +194,7 @@ export default function EmployeeProfile({
     owner: boolean;
     canAssign: boolean;
     canDelegate: boolean;
+    canReactivate: boolean;
     canManageEmployment: boolean;
     closed: ReadonlySet<number>;
 }) {
@@ -260,7 +262,7 @@ export default function EmployeeProfile({
                 </EmployeeIdentity>
                 {isMobile && actions}
             </div>
-            {(canAssign || canDelegate || lifecycle) && (
+            {(canAssign || canDelegate || canReactivate || lifecycle) && (
                 <div className="flex flex-wrap items-center gap-2">
                     {canAssign && (
                         <Button
@@ -291,22 +293,20 @@ export default function EmployeeProfile({
                             </Link>
                         </Button>
                     )}
-                    {lifecycle &&
-                        employee.status === 'inactive' &&
-                        !dashboard!.readOnly && (
-                            <Button
-                                asChild
-                                variant="outline"
-                                className={actionClass}
+                    {canReactivate && (
+                        <Button
+                            asChild
+                            variant="outline"
+                            className={actionClass}
+                        >
+                            <Link
+                                aria-label={`Reactivation for ${label}`}
+                                href={reactivate(target)}
                             >
-                                <Link
-                                    aria-label={`Reactivation for ${label}`}
-                                    href={reactivate(target)}
-                                >
-                                    <RotateCcw /> Reactivate
-                                </Link>
-                            </Button>
-                        )}
+                                <RotateCcw /> Reactivate
+                            </Link>
+                        </Button>
+                    )}
                     {lifecycle && historical && (
                         <OwnerNote
                             key={`${dashboard!.binding}:${employee.status}`}

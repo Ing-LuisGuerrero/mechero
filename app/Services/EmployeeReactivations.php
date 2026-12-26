@@ -14,6 +14,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -24,13 +25,14 @@ final readonly class EmployeeReactivations
         private EffectivePermissions $permissions,
         private EmployeeAccessDirectory $directory,
         private DatabaseClock $clock,
+        private Gate $gate,
     ) {}
 
     /** @return array<string, mixed> */
     public function prepare(Team $restaurant, User $owner, int $membership): array
     {
         return DB::transaction(function () use ($restaurant, $owner, $membership) {
-            [$restaurant, $member] = $this->forOwner($restaurant, $owner, $membership, write: false);
+            [$restaurant, $member] = $this->authorizeOwner($restaurant, $owner, $membership, write: false);
             $now = $this->clock->now();
             $review = $this->ownerReview($restaurant, $member, $now);
             $last = $review['last'];
@@ -56,7 +58,7 @@ final readonly class EmployeeReactivations
         }
 
         DB::transaction(function () use ($restaurant, $owner, $membership, $action, $revision, $attempt, $roleIds) {
-            [$restaurant, $member] = $this->forOwner($restaurant, $owner, $membership, write: true);
+            [$restaurant, $member] = $this->authorizeOwner($restaurant, $owner, $membership, write: true);
             $now = $this->clock->now();
             $review = $this->ownerReview($restaurant, $member, $now);
             $needsPending = $action !== ReactivationAction::Send;
@@ -97,11 +99,43 @@ final readonly class EmployeeReactivations
         });
     }
 
+    /** @return list<array{id: int, name: string}> */
+    public function pendingFor(User $employee): array
+    {
+        return DB::transaction(function () use ($employee) {
+            $employee = User::query()->sharedLock()->find($employee->id);
+            if (! $employee?->hasVerifiedEmail()) {
+                return [];
+            }
+
+            $pending = EmployeeReactivation::query()->where('employee_id', $employee->id)->where('status', 'pending')
+                ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'));
+            $restaurants = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')
+                ->whereIn('id', (clone $pending)->select('restaurant_id'))->orderBy('id')->sharedLock()->with('owner')->get()->keyBy('id');
+            if ($restaurants->isEmpty()) {
+                return [];
+            }
+
+            // A request may have expired or been cancelled while we waited for the restaurants.
+            $offers = $pending->whereIn('restaurant_id', $restaurants->modelKeys())->orderBy('expires_at')->get();
+            $now = $this->clock->now();
+            $links = [];
+            foreach ($offers as $offer) {
+                $restaurant = $restaurants[$offer->restaurant_id];
+                if ($employee->can('accessAsRecipient', $offer) && $offer->currentStatus($restaurant, $now) === 'pending') {
+                    $links[] = ['id' => $offer->id, 'name' => $restaurant->name];
+                }
+            }
+
+            return $links;
+        });
+    }
+
     /** @return array<string, mixed> */
     public function review(User $employee, int $id): array
     {
         return DB::transaction(function () use ($employee, $id) {
-            [$restaurant, $offer] = $this->forEmployee($employee, $id, write: false);
+            [$restaurant, $offer] = $this->authorizeRecipient($employee, $id, write: false);
             $status = $offer->currentStatus($restaurant, $this->clock->now());
             if ($status !== 'pending') {
                 return ['id' => $id, 'status' => $status];
@@ -120,7 +154,7 @@ final readonly class EmployeeReactivations
     public function respond(User $employee, int $id, string $revision, bool $accept): void
     {
         DB::transaction(function () use ($employee, $id, $revision, $accept) {
-            [$restaurant, $offer] = $this->forEmployee($employee, $id, write: true);
+            [$restaurant, $offer] = $this->authorizeRecipient($employee, $id, write: true);
             $now = $this->clock->now();
             if ($offer->currentStatus($restaurant, $now) !== 'pending') {
                 return;
@@ -141,14 +175,15 @@ final readonly class EmployeeReactivations
     }
 
     /** @return array{Team, Membership} */
-    private function forOwner(Team $restaurant, User $owner, int $membership, bool $write): array
+    private function authorizeOwner(Team $restaurant, User $owner, int $membership, bool $write): array
     {
         $restaurant = Team::query()->where('is_personal', false)->lock($write)->findOrFail($restaurant->id);
-        if ($restaurant->withdrawn_at !== null || $restaurant->owner_id !== $owner->id || ! $this->permissions->activeEmployment($restaurant, $owner)) {
+        if ($restaurant->withdrawn_at !== null) {
             throw new AuthorizationException;
         }
+        $this->gate->forUser($owner)->authorize('manageEmployeeReactivations', $restaurant);
         $member = $restaurant->memberships()->where('status', EmploymentStatus::Inactive)
-            ->where('user_id', '!=', $owner->id)->findOrFail($membership);
+            ->where('user_id', '!=', $restaurant->owner_id)->findOrFail($membership);
 
         return [$restaurant, $member];
     }
@@ -169,18 +204,17 @@ final readonly class EmployeeReactivations
     }
 
     /** @return array{Team, EmployeeReactivation} */
-    private function forEmployee(User $employee, int $id, bool $write): array
+    private function authorizeRecipient(User $employee, int $id, bool $write): array
     {
         $employee = User::query()->sharedLock()->findOrFail($employee->id);
-        if (! $employee->hasVerifiedEmail()) {
-            throw new AuthorizationException;
-        }
 
         // The account link identifies the restaurant through this employee's request, never their preferred team.
         $query = EmployeeReactivation::query()->where('employee_id', $employee->id)->whereKey($id);
         $restaurant = Team::query()->where('is_personal', false)->where('id', (clone $query)->select('restaurant_id'))->lock($write)->firstOrFail();
+        $offer = $query->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->firstOrFail();
+        $this->gate->forUser($employee)->authorize('accessAsRecipient', $offer);
 
-        return [$restaurant, $query->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->firstOrFail()];
+        return [$restaurant, $offer];
     }
 
     private function restoreAccess(Team $restaurant, EmployeeReactivation $offer): void

@@ -41,7 +41,7 @@ class EmployeeAccessDirectory
     /**
      * @return array{
      *     employees: list<EmployeeView>, closedBranchIds: list<int>, ownerMembership: int|null,
-     *     canManageEmployment: bool, canInvite: bool, delegationTargets: list<int>, assignmentTargets: list<int>
+     *     canManageEmployment: bool, canInvite: bool, delegationTargets: list<int>, assignmentTargets: list<int>, reactivationTargets: list<int>
      * }
      */
     public function employeeManagement(Team $restaurant, User $actor): array
@@ -51,17 +51,22 @@ class EmployeeAccessDirectory
             $employees = $this->employeeRows($restaurant, $actor);
             $owner = $actor->id === $restaurant->owner_id;
             $ownerId = $restaurant->memberships()->where('user_id', $restaurant->owner_id)->value('id');
+            $canReactivate = $restaurant->withdrawn_at === null && $actor->can('manageEmployeeReactivations', $restaurant);
             $canManageDelegation = $actor->can('manageRoleDelegation', $restaurant);
             $canManageRoles = $actor->can('viewRoleAssignments', $restaurant)
                 && ($this->permissions->has($restaurant, $actor, AccessPermission::AssignRoles)
                     || $this->permissions->has($restaurant, $actor, AccessPermission::RemoveRoles));
             $administrators = [];
             $targets = [];
+            $reactivationTargets = [];
             foreach ($employees as $employee) {
+                $id = $employee['membership_id'];
+                if ($canReactivate && $id !== $ownerId && $employee['status'] === EmploymentStatus::Inactive->value) {
+                    $reactivationTargets[] = $id;
+                }
                 if ($employee['role_state'] !== 'current') {
                     continue;
                 }
-                $id = $employee['membership_id'];
                 $admin = array_any($employee['roles'], fn ($role) => $this->permissions->grantsPersonnelAdministration($role['grants']));
                 if ($canManageDelegation && $id !== $ownerId && $admin) {
                     $administrators[] = $id;
@@ -76,6 +81,7 @@ class EmployeeAccessDirectory
                 'canManageEmployment' => $owner,
                 'canInvite' => $restaurant->withdrawn_at === null && $actor->can('inviteEmployees', $restaurant),
                 'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
+                'reactivationTargets' => $reactivationTargets,
             ];
         });
     }

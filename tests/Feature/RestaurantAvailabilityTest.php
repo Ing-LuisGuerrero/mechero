@@ -111,7 +111,9 @@ it('cancels both kinds of pending offer and keeps protective actions available w
     expect(($this->review)())->toMatchArray(['invitations' => 1, 'reactivations' => 1]);
     $this->withdrawRestaurant($this->restaurant);
     expect(EmployeeInvitation::sole()->status)->toBe('cancelled')->and(EmployeeReactivation::sole()->status)->toBe('cancelled');
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('reactivationTargets', []));
     $this->post('/mirto/employees/invitations')->assertForbidden();
+    $this->get($manage)->assertForbidden();
     $this->post($manage)->assertForbidden();
     $this->withCredentials()->postJson('/mirto/roles/review')->assertForbidden();
     $url = "/mirto/employees/{$this->member->id}/roles";

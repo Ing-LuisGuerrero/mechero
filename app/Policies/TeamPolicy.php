@@ -86,6 +86,11 @@ class TeamPolicy
             : $this->permissions->canDelegate($restaurant, $actor, $role, AccessPermission::AdministerInvitations);
     }
 
+    public function manageEmployeeReactivations(User $actor, Team $restaurant): bool
+    {
+        return $this->permissions->isActiveOwner($restaurant, $actor);
+    }
+
     private function hasDashboardPermission(User $actor, Team $restaurant, AccessPermission $permission): bool
     {
         return $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)

@@ -56,7 +56,7 @@ class EmployeeReactivation extends Model
         }
         if ($restaurant->id !== $this->restaurant_id || $restaurant->withdrawn_at || $restaurant->owner_id !== $this->owner_id
             || $restaurant->owner_id === $this->employee_id
-            || ! $restaurant->memberships()->where('user_id', $this->owner_id)->where('status', EmploymentStatus::Active)->exists()
+            || ! $restaurant->owner->can('manageEmployeeReactivations', $restaurant)
             || ! $restaurant->memberships()->whereKey($this->membership_id)->where('user_id', $this->employee_id)->where('status', EmploymentStatus::Inactive)->exists()) {
             return 'cancelled';
         }
