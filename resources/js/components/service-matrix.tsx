@@ -31,19 +31,40 @@ export type ServiceSources = {
     stations: { name: string; sources: number[] }[];
 }[];
 type Change = Role & { assigned: boolean };
-type Cell = {
+type Access = {
+    viaAnyHistory: Source[];
+    before: Source[];
+    after: Source[];
+    needsBefore?: string;
+    needsAfter?: string;
+    effect?: 'gains' | 'loses' | 'keeps' | 'still lacks';
+};
+type Cell = Access & {
     id: number;
     name: string;
     permission: Capability;
-    before: Source[];
-    after: Source[];
 };
 
-function result({ before, after }: Pick<Cell, 'before' | 'after'>) {
-    if (before.length === after.length)
-        return after.length ? 'Has access' : 'No access';
-    if (!after.length) return 'Loses access';
-    return before.length ? 'Keeps access' : 'Gains access';
+function grantLabel(
+    sources: Source[],
+    viaAnyHistory: Source[],
+    needs?: string,
+) {
+    if (!sources.length) return 'No access';
+    if (needs) return `Needs ${needs}`;
+    return sources.every((id) => viaAnyHistory.includes(id))
+        ? `Via “${permissions['bills:view-any-history']}”`
+        : 'Has access';
+}
+
+function result({ effect, after, viaAnyHistory, needsAfter }: Access) {
+    if (effect === 'gains') return 'Gains access';
+    if (effect === 'loses') return 'Loses access';
+    if (effect === 'keeps') return 'Keeps access';
+    if (!after.length) return 'No access';
+    if (after.every((id) => viaAnyHistory.includes(id)))
+        return 'No direct grant';
+    return needsAfter ? 'Grant only' : 'Has access';
 }
 
 function roleName(role: Role) {
@@ -55,11 +76,11 @@ function sourceName(id: Source, roles: Map<number, Role>) {
 }
 
 function tone(cell: Cell) {
-    if (cell.before.length === cell.after.length)
+    if (!cell.effect || cell.effect === 'still lacks')
         return 'text-muted-foreground';
-    return cell.after.length
-        ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
-        : 'bg-orange-600/10 text-orange-900 dark:text-orange-300';
+    return cell.effect === 'loses'
+        ? 'bg-orange-600/10 text-orange-900 dark:text-orange-300'
+        : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300';
 }
 
 function EntryWarning({ branches }: { branches: ServiceSources }) {
@@ -145,14 +166,20 @@ function CellDetail({
     change?: Change;
     children: ReactNode;
 }) {
-    const { before, after, permission } = cell;
+    const { before, after, permission, viaAnyHistory } = cell;
     const configurable = serviceRoleGrants.some(
         (grant) => grant === permission,
     );
     const ids = new Set([...before, ...after]);
+    const indirect = change ? [] : viaAnyHistory;
+    const listed = [...ids].filter((id) => !indirect.includes(id));
     const excluded = [...roles.values()].filter((role) => !ids.has(role.id));
-    const remaining = after.filter((id) => id !== change?.id);
+    const remaining = listed.filter((id) => id !== change?.id);
     const names = remaining.map((id) => sourceName(id, roles)).join(', ');
+    const retained =
+        cell.needsBefore || cell.needsAfter
+            ? 'Grant retained'
+            : 'Still grants access';
     const action = {
         'service:access': 'enter Service',
         'floor:view': 'view the floor',
@@ -160,6 +187,8 @@ function CellDetail({
         'bills:open': 'open a bill',
         'bills:update-guests': 'update guest counts',
         'orders:take': 'take orders',
+        'bills:view-own-history': 'view history for their assigned tables',
+        'bills:view-any-history': 'view history for any table',
         'bills:request-payment': 'record a guest’s bill request',
         'bills:resume-ordering': 'resume ordering',
     }[permission];
@@ -169,8 +198,17 @@ function CellDetail({
                 ? 'Protected owner grant · All current and future branches. Applies only to tables assigned to the owner.'
                 : 'Only the active owner can do this on their assigned tables. Roles cannot grant access.';
         if (!ids.size) return 'No assigned role grants this permission here.';
-        if (!change || before.length === after.length)
-            return `Access comes from ${names}.`;
+        if (!cell.effect && viaAnyHistory.length === after.length)
+            return `“${permissions['bills:view-any-history']}” includes assigned tables.`;
+        if (cell.needsAfter)
+            return `The history grant comes from ${after.map((id) => sourceName(id, roles)).join(', ')}.`;
+        if (!change || !cell.effect) return `Access comes from ${names}.`;
+        if (cell.needsBefore && after.length)
+            return `${roleName(change)} provides the ${cell.needsBefore} needed to ${action}.`;
+        if (!remaining.length && viaAnyHistory.includes(change.id))
+            return change.assigned
+                ? `Removing ${roleName(change)} ends coverage for assigned tables through “${permissions['bills:view-any-history']}”.`
+                : `${roleName(change)} will cover assigned tables through “${permissions['bills:view-any-history']}”.`;
         if (!after.length)
             return `${roleName(change)} is the only role that grants this permission here.`;
         if (!before.length)
@@ -178,6 +216,13 @@ function CellDetail({
         return change.assigned
             ? `Access continues through ${names} after you remove ${roleName(change)}.`
             : `Access already comes from ${names}. ${roleName(change)} will also grant it.`;
+    }
+    function grantScope(id: Source) {
+        if (id === 'owner') return 'All current and future branches';
+        const grants = roles.get(id)!.grants;
+        if (viaAnyHistory.includes(id))
+            return `${permissions['bills:view-any-history']} · ${scopeLabel(grants['bills:view-any-history'], closed)}`;
+        return scopeLabel(grants[permission], closed);
     }
     return (
         <div className="rounded-xl border bg-card px-3 pt-3">
@@ -196,6 +241,9 @@ function CellDetail({
                     </span>
                 </div>
                 <p className="mt-1">{explanation()}</p>
+                {cell.needsAfter && (
+                    <p>Viewing history also requires {cell.needsAfter}.</p>
+                )}
             </div>
             <div
                 className={cn(
@@ -215,7 +263,11 @@ function CellDetail({
                             <div>
                                 Now
                                 <strong className="block">
-                                    {before.length ? 'Has access' : 'No access'}
+                                    {grantLabel(
+                                        before,
+                                        viaAnyHistory,
+                                        cell.needsBefore,
+                                    )}
                                 </strong>
                             </div>
                             <div>
@@ -223,13 +275,17 @@ function CellDetail({
                                 {change.assigned ? 'removing' : 'assigning'}{' '}
                                 {roleName(change)}
                                 <strong className="block">
-                                    {after.length ? 'Has access' : 'No access'}
+                                    {grantLabel(
+                                        after,
+                                        viaAnyHistory,
+                                        cell.needsAfter,
+                                    )}
                                 </strong>
                             </div>
                         </div>
                     )}
                     <ul>
-                        {[...ids].map((id) => (
+                        {listed.map((id) => (
                             <li
                                 key={id}
                                 className="flex items-center justify-between gap-3 border-t py-2"
@@ -237,14 +293,7 @@ function CellDetail({
                                 <div className="font-medium">
                                     {sourceName(id, roles)}
                                     <span className="block text-xs font-normal text-muted-foreground">
-                                        {id === 'owner'
-                                            ? 'All current and future branches'
-                                            : scopeLabel(
-                                                  roles.get(id)!.grants[
-                                                      permission
-                                                  ],
-                                                  closed,
-                                              )}
+                                        {grantScope(id)}
                                     </span>
                                 </div>
                                 {change && (
@@ -253,12 +302,19 @@ function CellDetail({
                                             ? 'Role removed'
                                             : !before.includes(id)
                                               ? 'Role added'
-                                              : 'Still grants access'}
+                                              : retained}
                                     </span>
                                 )}
                             </li>
                         ))}
                     </ul>
+                    {indirect.map((id) => (
+                        <p className="border-t py-2 text-xs" key={id}>
+                            <b>{sourceName(id, roles)}</b> · Covers assigned
+                            tables here through “
+                            {permissions['bills:view-any-history']}”.
+                        </p>
+                    ))}
                     {excluded.length > 0 && (
                         <details className="border-t">
                             <summary className="cursor-pointer py-3 font-medium text-primary">
@@ -330,7 +386,7 @@ function impact(changed: Cell[], total: number, employee: string) {
     if (!changed.length) return <p>Service permissions stay the same.</p>;
     const groups = Map.groupBy(
         changed,
-        (cell) => `${cell.permission}:${result(cell)}`,
+        (cell) => `${cell.permission}:${cell.effect}`,
     );
     return Array.from(groups, ([key, cells]) => {
         const [cell] = cells;
@@ -341,12 +397,13 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:open': 'permission to open bills',
             'bills:update-guests': 'permission to update guest counts',
             'orders:take': 'permission to take orders',
+            'bills:view-own-history':
+                'access to history for their assigned tables',
+            'bills:view-any-history': 'access to history for any table',
             'bills:request-payment':
                 'permission to record a guest’s bill request',
             'bills:resume-ordering': 'permission to resume ordering',
         }[cell.permission];
-        const retained = cell.before.length && cell.after.length;
-        const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
         const locations =
             cells.length === total
                 ? 'all branches'
@@ -356,15 +413,16 @@ function impact(changed: Cell[], total: number, employee: string) {
         return (
             <p
                 key={key}
-                className={cn(!retained && 'font-semibold')}
-            >{`${employee} ${verb} ${access} at ${locations}.`}</p>
+                className={cn(cell.effect !== 'keeps' && 'font-semibold')}
+            >{`${employee} ${cell.effect} ${access} at ${locations}.`}</p>
         );
     });
 }
 
 function cellNote(cell: Cell, roles: Map<number, Role>, change?: Change) {
+    if (cell.needsAfter) return `Needs ${cell.needsAfter}`;
     if (!change) return '';
-    if (cell.before.length === cell.after.length) return 'Unchanged';
+    if (!cell.effect) return 'Unchanged';
     if (!cell.after.length) return `Only ${roleName(change)}`;
     const source = cell.after.find((id) => id !== change.id) ?? change.id;
     return `Via ${sourceName(source, roles)}`;
@@ -385,14 +443,38 @@ function MatrixBody({
     const [filtered, filter] = useState(false);
     const known = new Map(roles.map((role) => [role.id, role]));
     if (change) known.set(change.id, change);
-    function access(sources: Source[]) {
-        const grants = sources.filter(
-            (source) => source === 'owner' || known.has(source),
+    function isKnown(source: Source) {
+        return source === 'owner' || known.has(source);
+    }
+    function access(
+        sources: Source[],
+        anyHistory: Source[] = [],
+        missing?: { before: string; after: string },
+    ): Access {
+        const grants = sources.filter(isKnown);
+        const viaAnyHistory = anyHistory.filter(
+            (source) => isKnown(source) && !grants.includes(source),
         );
+        // A broader grant covers assigned tables on whichever side includes its role.
+        grants.push(...viaAnyHistory);
         const unchanged = grants.filter((source) => source !== change?.id);
+        const before = change?.assigned ? grants : unchanged;
+        const after = change?.assigned ? unchanged : grants;
+        const needsBefore = before.length ? missing?.before : undefined;
+        const needsAfter = after.length ? missing?.after : undefined;
+        const hadAccess = before.length > 0 && !needsBefore;
+        const hasAccess = after.length > 0 && !needsAfter;
+        let effect: Access['effect'];
+        if (hadAccess !== hasAccess) effect = hasAccess ? 'gains' : 'loses';
+        else if (before.length !== after.length)
+            effect = hasAccess ? 'keeps' : 'still lacks';
         return {
-            before: change?.assigned ? grants : unchanged,
-            after: change?.assigned ? unchanged : grants,
+            viaAnyHistory,
+            before,
+            after,
+            needsBefore,
+            needsAfter,
+            effect,
         };
     }
     const stations = branches.flatMap((branch) =>
@@ -402,19 +484,34 @@ function MatrixBody({
             entry: access(branch.sources['service:access']).after.length,
         })),
     );
-    const columns = branches.map(({ id, name, sources }) =>
-        capabilities.map((permission) => {
+    const columns = branches.map(({ id, name, sources }) => {
+        const entry = access(sources['service:access']);
+        const floor = access(sources['floor:view']);
+        function missing(side: 'before' | 'after') {
+            return [
+                !entry[side].length && 'Service entry',
+                !floor[side].length && 'floor access',
+            ]
+                .filter(Boolean)
+                .join(' and ');
+        }
+        const needs = { before: missing('before'), after: missing('after') };
+        return capabilities.map((permission) => {
+            const own = permission === 'bills:view-own-history';
+            const history = own || permission === 'bills:view-any-history';
             return {
                 id,
                 name,
                 permission,
-                ...access(sources[permission]),
+                ...access(
+                    sources[permission],
+                    own ? sources['bills:view-any-history'] : [],
+                    history ? needs : undefined,
+                ),
             };
-        }),
-    );
-    const changed = columns
-        .flat()
-        .filter((cell) => cell.before.length !== cell.after.length);
+        });
+    });
+    const changed = columns.flat().filter((cell) => cell.effect);
     const affected = new Set(changed.map((cell) => cell.id));
     const visible = filtered
         ? columns.filter(([cell]) => affected.has(cell.id))
@@ -430,8 +527,9 @@ function MatrixBody({
         changed[0] ??
         visible[0]?.[0];
     const priority =
-        changed.find((cell) => !cell.after.length || !cell.before.length) ??
-        changed[0];
+        changed.find(
+            (cell) => cell.effect === 'gains' || cell.effect === 'loses',
+        ) ?? changed[0];
     const scroller = useRef<HTMLDivElement>(null);
     const [first, setFirst] = useState(0);
     const [width, setWidth] = useState(0);

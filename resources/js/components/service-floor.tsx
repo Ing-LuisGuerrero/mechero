@@ -1,4 +1,4 @@
-import { LayoutGrid, List, Minus, Plus, X } from 'lucide-react';
+import { History, LayoutGrid, List, Minus, Plus, X } from 'lucide-react';
 import {
     useEffect,
     useLayoutEffect,
@@ -12,12 +12,14 @@ import {
     DialogContent,
     DialogDescription,
     DialogTitle,
+    DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import BillOrders, { type OrderRequest } from './bill-orders';
 import ServiceDrawer from './service-drawer';
+import TableHistory from './table-history';
 
 export type FloorTable = {
     id: number;
@@ -30,6 +32,7 @@ export type FloorTable = {
         guests: number;
         elapsed: number;
         editableId?: number;
+        historyId?: number;
     };
     orderBill?: number;
     bill?: {
@@ -44,6 +47,8 @@ type Correction = { visit: number; previous: number };
 export type Seating = { table: number; guests: number } & Partial<Correction>;
 
 export type FloorProps = {
+    session?: string;
+    screen?: string;
     orderRequest: OrderRequest;
     tables: FloorTable[];
     canOpen?: boolean;
@@ -213,6 +218,8 @@ function fadeHiddenZones(row: HTMLDivElement) {
 
 export default function ServiceFloor({
     tables: snapshot,
+    session,
+    screen,
     orderRequest,
     canOpen,
     saveSeating,
@@ -289,13 +296,44 @@ export default function ServiceFloor({
         setCorrection(undefined);
         if (!selection?.bill) selectTable(undefined);
     }
+    function history(table: FloorTable, trigger: ReactNode) {
+        const visit = table.visit?.historyId;
+        if (!visit) return null;
+        return (
+            <Dialog key={visit}>
+                <DialogTrigger asChild>{trigger}</DialogTrigger>
+                <DialogContent
+                    overlayClassName="bg-black/45"
+                    className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-2xl border-none bg-white p-0 text-zinc-900 sm:max-w-md dark:bg-zinc-900 dark:text-zinc-100 [&>button:last-child]:top-2 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center"
+                >
+                    <TableHistory
+                        visit={visit}
+                        session={session}
+                        screen={screen}
+                    />
+                </DialogContent>
+            </Dialog>
+        );
+    }
     function action(table: FloorTable) {
+        const target =
+            'absolute inset-0 cursor-pointer touch-manipulation rounded-2xl select-none [-webkit-touch-callout:none] hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500 active:bg-orange-500/10 aria-expanded:ring-2 aria-expanded:ring-orange-600';
         if (
-            table.visit
-                ? !table.bill && !table.orderBill && !table.visit.editableId
-                : !canOpen
-        )
-            return null;
+            table.visit &&
+            !table.bill &&
+            !table.orderBill &&
+            !table.visit.editableId
+        ) {
+            return history(
+                table,
+                <button
+                    className={target}
+                    disabled={pending}
+                    aria-label={`View table history · ${table.name}`}
+                />,
+            );
+        }
+        if (!table.visit && !canOpen) return null;
         function manage() {
             if (!table.visit?.editableId) return;
             selectTable({ id: table.id });
@@ -305,7 +343,7 @@ export default function ServiceFloor({
             <button
                 aria-expanded={table.id === selection?.id}
                 disabled={pending}
-                className="absolute inset-0 cursor-pointer touch-manipulation rounded-2xl select-none [-webkit-touch-callout:none] hover:ring-2 hover:ring-orange-500 focus-visible:ring-2 focus-visible:ring-orange-500 active:bg-orange-500/10 aria-expanded:ring-2 aria-expanded:ring-orange-600"
+                className={target}
                 aria-label={`${table.orderBill ? 'Open menu' : table.bill ? 'View bill details' : table.visit ? 'Update guest count' : 'Open bill'} · ${table.name}`}
                 aria-description={
                     table.visit?.editableId
@@ -812,19 +850,33 @@ export default function ServiceFloor({
                     dismiss={dismiss}
                     closeDisabled={pending}
                 >
-                    <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 text-sm">
-                        <DialogTitle className="flex items-center gap-2 pr-8 text-2xl tracking-tight">
-                            Table {current.name}
-                            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">
-                                Open
-                            </span>
-                        </DialogTitle>
+                    <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 text-sm">
+                        <div className="flex items-center justify-between gap-2 lg:pr-8">
+                            <DialogTitle className="flex min-w-0 items-center gap-2 text-2xl tracking-tight">
+                                Table {current.name}
+                                <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">
+                                    Open
+                                </span>
+                            </DialogTitle>
+                            {history(
+                                current,
+                                <Button
+                                    variant="ghost"
+                                    aria-label="View table history"
+                                    className="-mr-3 h-11 text-orange-700 dark:text-orange-400"
+                                    disabled={pending}
+                                >
+                                    <History />
+                                    History
+                                </Button>,
+                            )}
+                        </div>
                         <DialogDescription asChild>
-                            <div className="mt-1 mb-4 space-y-1 text-xs leading-relaxed">
+                            <div className="mb-2 space-y-1 text-xs leading-relaxed">
                                 {details}
                             </div>
                         </DialogDescription>
-                        <div className="border-t pt-4">{seating}</div>
+                        <div className="border-t pt-2">{seating}</div>
                     </div>
                 </ServiceDrawer>
             )}
@@ -847,6 +899,17 @@ export default function ServiceFloor({
                     }}
                 >
                     {details}
+                    {history(
+                        current,
+                        <Button
+                            variant="ghost"
+                            className="mr-5 -ml-3 h-11 text-orange-700 dark:text-orange-400"
+                            disabled={pending}
+                        >
+                            <History />
+                            View table history
+                        </Button>,
+                    )}
                 </BillOrders>
             )}
         </div>

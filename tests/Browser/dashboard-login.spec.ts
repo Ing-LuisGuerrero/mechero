@@ -693,6 +693,177 @@ test('removing an ordinary entry role preserves the protected owner grant in the
     }
 });
 
+test('removing own history preserves access only where another role covers every table', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Ana Cruz');
+    await profile.getByText('View permissions').click();
+    const dialog = page.getByRole('dialog');
+    const lead = dialog.locator('p').filter({ hasText: 'North lead' });
+    await dialog
+        .getByRole('button', {
+            name: 'North, View own table history: Has access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await expect(lead).toBeVisible();
+    await dialog.getByText(/Why other roles/).click();
+    await expect(lead).toContainText(
+        'Covers assigned tables here through “View any table history”.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'South, View own table history: Has access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await dialog.getByText(/Why other roles/).click();
+    await expect(lead).toContainText(
+        'Does not grant permission to view history for their assigned tables.',
+    );
+
+    await dialog.getByRole('link', { name: 'Manage roles' }).click();
+    await page
+        .getByRole('article')
+        .filter({ hasText: 'Assigned history' })
+        .getByText('Review removal')
+        .click();
+    await expect(dialog).toContainText(
+        'Ana Cruz keeps access to history for their assigned tables at North.',
+    );
+    await expect(dialog).toContainText(
+        'Ana Cruz loses access to history for their assigned tables at South.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'North, View own table history: Keeps access',
+        })
+        .click();
+    await expect(dialog).toContainText(
+        /Access continues through North lead #\d+/,
+    );
+    await dialog.getByText('Role details').click();
+    await expect(dialog.getByRole('listitem')).toHaveText([
+        /Assigned history #\d+\s*North, South\s*Role removed/,
+        /North lead #\d+\s*View any table history · North\s*Still grants access/,
+    ]);
+});
+
+test('changing the only any-table grant also changes access to assigned-table history', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Eva Mora');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    const dialog = page.getByRole('dialog');
+    const entry = page.getByRole('article').filter({ hasText: /Entry #\d+/ });
+    const reader = page
+        .getByRole('article')
+        .filter({ hasText: /Reader #\d+/ })
+        .first();
+    const lead = page.getByRole('article').filter({ hasText: 'North lead' });
+    await entry.getByText('Assign role').click();
+    await expect(page.getByText('Role assigned.')).toBeVisible();
+    await reader.getByText('Review assignment').click();
+    await dialog.getByText('Assign role').click();
+    await expect(reader.getByText('Review removal')).toBeVisible();
+
+    await lead.getByText('Review assignment').click();
+    await expect(dialog).toContainText(
+        'Eva Mora gains access to history for their assigned tables at North.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'North, View own table history: Gains access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await expect(dialog.getByRole('strong')).toHaveText([
+        'No access',
+        'Via “View any table history”',
+    ]);
+    await expect(dialog.getByRole('listitem')).toHaveText([
+        /North lead #\d+\s*View any table history · North\s*Role added/,
+    ]);
+    await dialog.getByText('Assign role').click();
+    await lead.getByText('Review removal').click();
+    await expect(dialog).toContainText(
+        'Eva Mora loses access to history for their assigned tables at North.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'North, View own table history: Loses access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await expect(dialog.getByRole('strong')).toHaveText([
+        'Via “View any table history”',
+        'No access',
+    ]);
+    await expect(dialog.getByRole('listitem')).toHaveText([
+        /North lead #\d+\s*View any table history · North\s*Role removed/,
+    ]);
+});
+
+test('losing the last floor grant blocks both history scopes until floor access returns', async ({
+    page,
+}) => {
+    await page.goto('/casa-flora/employees');
+    await submitPassword(page, 'matrix-owner@example.test');
+    const profile = await openEmployee(page, 'Nora Ruiz');
+    await profile.getByRole('link', { name: /Manage roles/ }).click();
+    const dialog = page.getByRole('dialog');
+    await page
+        .getByRole('article')
+        .filter({ hasText: 'Table server' })
+        .getByText('Review removal')
+        .click();
+    await expect(dialog).toContainText(
+        'Nora Ruiz loses access to history for their assigned tables at North.',
+    );
+    await expect(dialog).toContainText(
+        'Nora Ruiz loses access to history for any table at North.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'North, View own table history: Loses access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await expect(dialog.getByRole('strong')).toHaveText([
+        'Has access',
+        'Needs floor access',
+    ]);
+    await expect(dialog.getByRole('listitem')).toHaveText([
+        /Table server #\d+\s*North\s*Role removed/,
+        /History lead #\d+\s*View any table history · North\s*Grant retained/,
+    ]);
+    await dialog.getByText('Remove role').click();
+    await expect(page.getByText('Role removed.')).toBeVisible();
+    await page
+        .getByRole('article')
+        .filter({ hasText: /Reader #\d+/ })
+        .first()
+        .getByText('Review assignment')
+        .click();
+    await expect(dialog).toContainText(
+        'Nora Ruiz gains access to history for their assigned tables at North.',
+    );
+    await dialog
+        .getByRole('button', {
+            name: 'North, View any table history: Gains access',
+        })
+        .click();
+    await dialog.getByText('Role details').click();
+    await expect(dialog.getByRole('strong')).toHaveText([
+        'Needs floor access',
+        'Has access',
+    ]);
+});
+
 test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
     page,
 }) => {
@@ -704,7 +875,13 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     const cell = (name: string) =>
         matrix.getByRole('button', { name, exact: true });
     const profile = await openEmployee(page, 'Ana Cruz');
-    await expect(profile.getByText('2 of 6 branches')).toBeVisible();
+    await expect(
+        profile
+            .getByRole('region', { name: 'Service access' })
+            .getByText('View floor', { exact: true })
+            .locator('..')
+            .getByText('2 of 6 branches'),
+    ).toBeVisible();
     await profile.getByText('View permissions').click();
     await expect(cell('Patio, Access Service: Has access')).toBeVisible();
     await expect(cell('Patio, View floor: No access')).toBeVisible();
@@ -805,7 +982,9 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(button('Review role')).toBeDisabled();
     await button('Use Mesero defaults').click();
     await expect(page.getByLabel('Role name')).toHaveValue('Mesero');
-    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(6);
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(7);
+    await expect(page.getByLabel('View own table history')).toBeChecked();
+    await expect(page.getByLabel('View any table history')).not.toBeChecked();
     await expect(
         page.getByRole('checkbox', {
             name: /Record bill request|Resume ordering/,
@@ -815,16 +994,29 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await page.getByLabel('Take orders').uncheck();
     await page.getByLabel('View bill details').uncheck();
     await page.getByLabel('Open bill').uncheck();
-    for (const name of ['Access Service', 'View floor']) {
+    for (const name of [
+        'Access Service',
+        'View floor',
+        'View own table history',
+        'View any table history',
+    ]) {
         await page.getByRole('checkbox', { name }).check();
         const group = page.getByRole('group', { name, exact: true });
         await group.getByLabel('Selected branches').check();
-        await group.getByLabel('North').check();
+        await group
+            .getByLabel(name === 'View any table history' ? 'South' : 'North')
+            .check();
         if (name === 'View floor') await group.getByLabel('South').check();
     }
     await page.getByLabel('Role name').fill('Floor reader');
     await button('Review role').click();
     await expect(page.getByText('North, South', { exact: true })).toBeVisible();
+    await expect(
+        page.getByText('View own table history', { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText('View any table history', { exact: true }),
+    ).toBeVisible();
     await button('Create role').click();
     await expect(page.getByRole('status')).toContainText('Role created');
     await page.getByRole('link', { name: 'Employees', exact: true }).click();
@@ -837,6 +1029,9 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     const warning = page.getByText(/without Service entry at South\./);
     await reader.getByText('Review assignment').click();
     await expect(warning).toBeVisible();
+    await expect(
+        button('South, View any table history: Grant only'),
+    ).toContainText('Needs Service entry');
     await button('Cancel').click();
     await expect(warning).toHaveCount(0);
     await page.reload();
@@ -846,14 +1041,21 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await button('Assign role').click();
     await expect(page.getByText('Role assigned.')).toBeVisible();
     await page.reload();
-    await expect(reader.getByText('North', { exact: true })).toBeVisible();
+    await expect(reader.getByText('North', { exact: true })).toHaveCount(2);
     await expect(reader.getByText('North, South')).toBeVisible();
+    await expect(reader.getByText('South', { exact: true })).toBeVisible();
     await entry.getByText('Review assignment').click();
     await expect(warning).toHaveCount(0);
+    await expect(
+        button('South, View own table history: Gains access'),
+    ).toBeVisible();
     await button('Assign role').click();
     await expect(entry.getByText('Review removal')).toBeVisible();
     await entry.getByText('Review removal').click();
     await expect(warning).toBeVisible();
+    await expect(
+        button('South, View any table history: Loses access'),
+    ).toContainText('Needs Service entry');
     await button('Cancel').click();
     await expect(warning).toHaveCount(0);
     await page.reload();
@@ -878,6 +1080,22 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     ).toBeVisible();
     await expect(
         page.getByRole('button', { name: 'South, View floor: Has access' }),
+    ).toBeVisible();
+    await expect(
+        button('North, View own table history: Has access'),
+    ).toBeVisible();
+    await expect(
+        button('North, View any table history: No access'),
+    ).toBeVisible();
+    await expect(
+        button('South, View any table history: Grant only'),
+    ).toContainText('Needs Service entry');
+    await button('South, View own table history: No direct grant').click();
+    await expect(
+        page.getByText('“View any table history” includes assigned tables.'),
+    ).toBeVisible();
+    await expect(
+        page.getByText('Viewing history also requires Service entry.'),
     ).toBeVisible();
 });
 

@@ -22,11 +22,12 @@ use Inertia\Response;
 
 class PersonalServiceController extends Controller
 {
-    public function bills(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, BillOrders $orders, string $restaurant, string $branch): JsonResponse
+    public function bills(Request $request, PersonalServiceCookies $cookies, PersonalServiceSessions $sessions, ServiceWorkspace $workspace, BillOrders $orders, string $restaurant, string $branch, ?int $visit = null): JsonResponse
     {
         $credential = $cookies->credential($request);
         abort_unless($credential && $request->user('personal_service'), 403);
         abort_unless(hash_equals($cookies->sessionBinding($credential), (string) $request->header('X-Service-Session')), 409);
+        abort_unless($this->validBranchId($branch), 404);
         $seating = $request->routeIs('service.bills') ? SeatingInput::from($request) : null;
         $order = $request->routeIs('service.orders') ? OrderRequest::from($request) : null;
         $team = Team::query()->where('slug', $restaurant)->firstOrFail();
@@ -35,6 +36,7 @@ class PersonalServiceController extends Controller
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
                 fn (User $actor, Team $current, Branch $destination) => match (true) {
+                    $visit !== null => $workspace->history($current, $actor, $destination, $visit),
                     $request->routeIs('service.tickets') => $workspace->tickets($current, $actor, $destination, TicketSelection::from($request)),
                     $order !== null => $orders->handle($current, $actor, $destination, $order),
                     $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating),
@@ -65,7 +67,7 @@ class PersonalServiceController extends Controller
                 ]);
             }
 
-            if (! filter_var($branch, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+            if (! $this->validBranchId($branch)) {
                 return to_route('service.index', ['unavailable' => 1], 303);
             }
             $team = Team::query()->where('slug', $restaurant)->first();
@@ -87,5 +89,10 @@ class PersonalServiceController extends Controller
             return $branch === null ? to_route('service-sign-in', compact('restaurant'), 303)
                 : to_route('service.index', ['unavailable' => 1], 303);
         }
+    }
+
+    private function validBranchId(string $branch): bool
+    {
+        return filter_var($branch, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false;
     }
 }

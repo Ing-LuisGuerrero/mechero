@@ -70,6 +70,69 @@ final readonly class ServiceWorkspace
         return $branch->table_service && $this->permissions->has($restaurant, $actor, AccessPermission::ViewFloor, $branch);
     }
 
+    private function historyScope(Team $restaurant, User $actor, Branch $branch): ?AccessPermission
+    {
+        foreach ([AccessPermission::ViewAnyTableHistory, AccessPermission::ViewOwnTableHistory] as $permission) {
+            if ($this->permissions->has($restaurant, $actor, $permission, $branch)) {
+                return $permission;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed> */
+    public function history(Team $restaurant, User $actor, Branch $branch, int $visit): array
+    {
+        if (! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
+            || ! $this->canViewFloor($restaurant, $actor, $branch)
+            || ! ($scope = $this->historyScope($restaurant, $actor, $branch))) {
+            throw new AuthorizationException;
+        }
+
+        $employees = DB::table('team_members')->where('team_id', $restaurant->id)
+            ->leftJoin('users', 'users.id', '=', 'team_members.user_id')->select('team_members.id', 'users.name');
+        // Read the active assignment, opening and all saved counts from the same visit snapshot.
+        $events = DB::table('bills')
+            ->join('dining_tables as tables', 'tables.id', '=', 'bills.dining_table_id')
+            ->joinSub($employees, 'opener', 'opener.id', '=', 'bills.opened_by')
+            ->leftJoin('guest_count_changes as changes', 'changes.bill_id', '=', 'bills.id')
+            ->leftJoinSub($employees, 'editor', 'editor.id', '=', 'changes.changed_by')
+            ->where('tables.branch_id', $branch->id)->whereNotNull('tables.applied_at')
+            ->where('bills.id', $visit)->whereNull('bills.visit_ended_at')
+            ->when($scope === AccessPermission::ViewOwnTableHistory, fn ($query) => $query
+                ->whereIn('bills.waiter_id', $restaurant->memberships()->where('user_id', $actor->id)->select('id')))
+            ->orderBy('changes.id')->get(['tables.name as table_name', 'bills.opened_at', 'opener.name as opened_by',
+                'bills.guest_count', 'changes.changed_at', 'editor.name as changed_by', 'changes.previous_count', 'changes.new_count']);
+        $first = $events->first();
+        if (! $first) {
+            throw new AuthorizationException;
+        }
+
+        $changes = [];
+        foreach ($events as $event) {
+            if ($event->changed_at !== null) {
+                $changes[] = [
+                    'time' => CarbonImmutable::parse($event->changed_at, 'UTC')->toISOString(),
+                    'employee' => $event->changed_by ?? 'Former employee',
+                    'from' => $event->previous_count, 'to' => $event->new_count,
+                ];
+            }
+        }
+
+        // Seating assigns the opener as the initial waiter. The current waiter can change.
+        $opener = $first->opened_by ?? 'Former employee';
+
+        return [
+            'table' => $first->table_name, 'timeZone' => $branch->time_zone,
+            'opening' => [
+                'time' => CarbonImmutable::parse($first->opened_at, 'UTC')->toISOString(),
+                'employee' => $opener, 'waiter' => $opener, 'guests' => $first->previous_count ?? $first->guest_count,
+            ],
+            'changes' => $changes,
+        ];
+    }
+
     /**
      * @param  list<string>  $stations
      * @return list<array<string,mixed>>
@@ -137,6 +200,7 @@ final readonly class ServiceWorkspace
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
         $canUpdate = $this->permissions->has($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
         $ordering = $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
+        $history = $this->historyScope($restaurant, $actor, $branch);
         array_unshift($result['sections'], 'Mesas');
         $result['canOpen'] = $canOpen;
 
@@ -167,6 +231,9 @@ final readonly class ServiceWorkspace
                 ];
                 if ($visit->awaiting_payment) {
                     $row['visit']['awaitingPayment'] = true;
+                }
+                if ($history === AccessPermission::ViewAnyTableHistory || ($history === AccessPermission::ViewOwnTableHistory && $visit->user_id === $actor->id)) {
+                    $row['visit']['historyId'] = $visit->id;
                 }
                 if (! $visit->awaiting_payment && $canUpdate && $visit->user_id === $actor->id) {
                     $row['visit']['editableId'] = $visit->id;

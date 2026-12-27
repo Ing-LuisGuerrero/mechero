@@ -15,7 +15,7 @@ use Illuminate\Http\Response;
 
 final class TerminalSessionController extends Controller
 {
-    public function __invoke(Request $request, TerminalCookies $cookies, TerminalSessions $sessions): JsonResponse|Response
+    public function __invoke(Request $request, TerminalCookies $cookies, TerminalSessions $sessions, ?int $visit = null): JsonResponse|Response
     {
         $device = $cookies->current($request);
         abort_unless($device !== null, 403);
@@ -31,7 +31,7 @@ final class TerminalSessionController extends Controller
         }
 
         $tickets = $request->routeIs('terminal.tickets') ? TicketSelection::from($request) : null;
-        $screen = $request->isMethod('post') || $tickets ? $request->validate(['screen' => 'required|uuid'])['screen'] : null;
+        $screen = $request->isMethod('post') || $tickets || $visit !== null ? $request->validate(['screen' => 'required|uuid'])['screen'] : null;
         if ($request->routeIs('terminal.lock')) {
             $sessions->lock($restaurant, $proof, $screen);
 
@@ -43,11 +43,11 @@ final class TerminalSessionController extends Controller
         $order = $request->routeIs('terminal.orders') ? OrderRequest::from($request) : null;
         $automaticRetry = $order !== null && $request->boolean('automatic_retry');
 
-        $result = $sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry, $tickets);
-        if ($tickets) {
+        $result = $sessions->screen($restaurant, $proof, $screen, $seating, $order, $automaticRetry, $tickets, $visit);
+        if ($tickets || $visit !== null) {
             abort_if($result['actor'] === null, 409);
 
-            return response()->json($result['actor']['tickets']);
+            return response()->json($result['actor'][$tickets ? 'tickets' : 'history']);
         }
 
         return response()->json($result);

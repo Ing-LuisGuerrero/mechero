@@ -41,6 +41,8 @@ class RoleCreationController extends Controller
             'grants.bills:open.branches.*' => $branch,
             'grants.bills:update-guests.branches.*' => $branch,
             'grants.orders:take.branches.*' => $branch,
+            'grants.bills:view-own-history.branches.*' => $branch,
+            'grants.bills:view-any-history.branches.*' => $branch,
             'grants.tickets:view.branches.*' => $branch,
             'grants.tickets:view.stations' => ['sometimes', 'array'],
             'grants.tickets:view.stations.*' => ['required', 'string'],

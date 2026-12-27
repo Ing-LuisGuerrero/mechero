@@ -188,6 +188,8 @@ class EffectivePermissions
                     $this->covered($restaurant, $user, AccessPermission::OpenBill, $branch, $roles),
                     $this->covered($restaurant, $user, AccessPermission::UpdateGuestCount, $branch, $roles),
                     $this->covered($restaurant, $user, AccessPermission::TakeOrders, $branch, $roles),
+                    $this->covered($restaurant, $user, AccessPermission::ViewOwnTableHistory, $branch, $roles),
+                    $this->covered($restaurant, $user, AccessPermission::ViewAnyTableHistory, $branch, $roles),
                 ], JSON_THROW_ON_ERROR));
             }
             $available[] = $choice;

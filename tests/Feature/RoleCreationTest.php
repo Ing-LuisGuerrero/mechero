@@ -91,7 +91,7 @@ it('saves each Service grant alone across current and future branches', function
     $this->postJson($this->url, ['ticket' => $review->json('ticket')])->assertOk()->assertJsonPath('grants', $grants);
     $this->get($this->url)->assertInertia(fn ($page) => $page->has('templates', 3)->where('roles.0.template', 'custom_service')
         ->where('roles.0.grants', $grants));
-})->with(['service:access', 'floor:view', 'bills:view', 'bills:open', 'bills:update-guests', 'orders:take']);
+})->with(['service:access', 'floor:view', 'bills:view', 'bills:open', 'bills:update-guests', 'orders:take', 'bills:view-own-history', 'bills:view-any-history']);
 
 it('rejects empty, unsupported or invalid custom Service grants', function (array $grants) {
     $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])->assertUnprocessable()->assertJsonMissingPath('ticket');
@@ -102,6 +102,8 @@ it('rejects empty, unsupported or invalid custom Service grants', function (arra
     [['floor:view' => ['scope' => 'restaurant', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],
+    [['bills:view-own-history' => ['scope' => 'named_branches', 'branches' => ['1']]]],
+    [['bills:view-any-history' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],
     [['service:access' => ['scope' => 'all_branches', 'branches' => [1]]]],
 ]);
 

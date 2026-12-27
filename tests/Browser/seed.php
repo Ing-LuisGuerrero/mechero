@@ -259,6 +259,8 @@ foreach ([
     new RoleDefinition($venue->id, 'Entry', RoleTemplate::ServiceAccess, PermissionScope::AllBranches),
     new RoleDefinition($venue->id, 'Reader', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id, $south->id]]]),
     new RoleDefinition($venue->id, 'Reader', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id]]]),
+    new RoleDefinition($venue->id, 'Assigned history', RoleTemplate::CustomService, ['bills:view-own-history' => ['scope' => 'named_branches', 'branches' => [$north->id, $south->id]]]),
+    new RoleDefinition($venue->id, 'North lead', RoleTemplate::CustomService, ['bills:view-any-history' => ['scope' => 'named_branches', 'branches' => [$north->id]]]),
 ] as $definition) {
     $role = $roles->create($venue, $matrixOwner, $definition, $definition->revision(), (string) Str::uuid());
     $roles->assign($venue, $matrixOwner, $ana, $role);
@@ -267,6 +269,19 @@ $venue->createPendingBranch('patio', 'Patio');
 $venue->members()->attach(User::factory()->create(['name' => str_repeat('Alexandra ', 25).'Reyes']));
 $longRole = new RoleDefinition($venue->id, str_repeat('Floor ', 15).'Supervisor', RoleTemplate::CustomService, ['floor:view' => ['scope' => 'named_branches', 'branches' => [$north->id]]]);
 $roles->create($venue, $matrixOwner, $longRole, $longRole->revision(), (string) Str::uuid());
+
+$venue->members()->attach(User::factory()->create(['name' => 'Eva Mora']));
+$nora = User::factory()->create(['name' => 'Nora Ruiz']);
+$venue->members()->attach($nora);
+$northOnly = ['scope' => 'named_branches', 'branches' => [$north->id]];
+foreach ([
+    'Table server' => ['floor:view' => $northOnly, 'bills:view-own-history' => $northOnly],
+    'History lead' => ['service:access' => $northOnly, 'bills:view-any-history' => $northOnly],
+] as $name => $grants) {
+    $definition = new RoleDefinition($venue->id, $name, RoleTemplate::CustomService, $grants);
+    $role = $roles->create($venue, $matrixOwner, $definition, $definition->revision(), (string) Str::uuid());
+    $roles->assign($venue, $matrixOwner, $nora, $role);
+}
 
 $reader = User::factory()->create(['name' => 'Carlos Díaz', 'email' => 'queue@example.test']);
 $venue = app(CreateTeam::class)->handle($reader, 'Casa Oliva', 'casa-oliva', 'centro');

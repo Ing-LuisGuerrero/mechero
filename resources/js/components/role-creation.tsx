@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import {
+    meseroDefaults,
     PermissionList,
     permissions,
     serviceRoleGrants,
@@ -249,7 +250,7 @@ export default function RoleCreation({
                                     onClick={() => {
                                         setChoices(
                                             Object.fromEntries(
-                                                serviceRoleGrants.map((key) => [
+                                                meseroDefaults.map((key) => [
                                                     key,
                                                     choices[key] ?? {
                                                         scope: '',

@@ -61,11 +61,11 @@ final class TerminalSessions
      * @param  list<string>|null  $stations
      * @return array{branch: string, restaurant: string, actor: array<string, mixed>|null, names: list<array{name: string, selection: string}>}
      */
-    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false, ?array $stations = null): array
+    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false, ?array $stations = null, ?int $historyVisit = null): array
     {
-        abort_if(($seating || $order || $stations !== null) && ! $activity, 409);
+        abort_if(($seating || $order || $stations !== null || $historyVisit !== null) && ! $activity, 409);
 
-        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry, $stations) {
+        return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry, $stations, $historyVisit) {
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
@@ -85,6 +85,9 @@ final class TerminalSessions
                 if ($valid && $now->lt($deadline)) {
                     if ($stations !== null) {
                         return $context + ['names' => [], 'actor' => ['tickets' => $this->workspace->tickets($current, $actor, $branch, $stations)]];
+                    }
+                    if ($historyVisit !== null) {
+                        return $context + ['names' => [], 'actor' => ['history' => $this->workspace->history($current, $actor, $branch, $historyVisit)]];
                     }
                     if ($activity !== null && ! $automaticRetry) {
                         $deadline = $now->addMinutes(2)->min($absolute);

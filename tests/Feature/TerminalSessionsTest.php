@@ -74,6 +74,116 @@ it('binds ticket polling to an unlocked screen without renewing it or granting S
     expect(($this->screen)()['actor'])->toBeNull()->and(array_column(($this->screen)()['names'], 'name'))->not->toContain('Luis');
 });
 
+it('reads the entire active visit across midnight without mixing branches or reusing history at the same table', function () {
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    foreach ([$this->branch, $south] as $branch) {
+        $branch->forceFill(['table_service' => true, 'time_zone' => 'UTC'])->save();
+        $branch->tables()->create(['name' => '5'])->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    }
+    $table = $this->branch->tables()->sole();
+    $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->owner->email, 'password');
+    $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
+    $base = "https://localhost/service/{$this->team->slug}/branches";
+    $url = "$base/{$this->branch->id}/bills";
+    $other = "$base/$south->id/bills";
+    $session = $this->get("$base/{$this->branch->id}")->assertOk()->inertiaProps('session');
+    $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
+    $visit = $this->postJson($url, ['table' => $table->id, 'guests' => 2])->assertJsonPath('opened', true)->json('tables.0.visit.historyId');
+    $away = $this->postJson($other, ['table' => $south->tables()->sole()->id, 'guests' => 9])->assertJsonPath('opened', true)->json('tables.0.visit.historyId');
+    $history = "$url/$visit/history";
+    $this->getJson($history, ['X-Service-Session' => 'previous'])->assertConflict();
+    $this->getJson("$base/9223372036854775808/bills/$visit/history")->assertNotFound();
+    $this->getJson("$base/9223372036854775808/bills")->assertNotFound();
+    $this->getJson("$base/0{$this->branch->id}/bills/$visit/history")->assertNotFound();
+    $this->getJson("$url/9223372036854775808/history")->assertNotFound();
+    $this->getJson("$url/0/history")->assertNotFound();
+    $this->getJson("$url/".PHP_INT_MAX.'/history')->assertForbidden();
+    $this->getJson("$other/$visit/history")->assertForbidden();
+    $this->getJson("$url/$away/history")->assertForbidden();
+    $this->getJson("$other/$away/history")->assertOk()->assertJsonPath('opening.guests', 9)->assertJsonPath('changes', []);
+
+    $this->time = $this->time->addSeconds(30);
+    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 2, 'guests' => 4])->assertJsonPath('updated', true);
+    $this->time = $this->time->addMinute();
+    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 4, 'guests' => 3])->assertJsonPath('updated', true);
+    $table->forceFill(['is_active' => false])->save();
+    $this->getJson($url)->assertJsonPath('tables.0.visit.historyId', $visit)->assertJsonPath('tables.0.visit.inactive', true);
+    $this->getJson($history)->assertOk()->assertHeader('Cache-Control', 'no-store, private')->assertExactJson([
+        'table' => '5', 'timeZone' => 'UTC',
+        'opening' => ['time' => '2026-12-31T23:59:00.123456Z', 'employee' => 'Sonia', 'waiter' => 'Sonia', 'guests' => 2],
+        'changes' => [
+            ['time' => '2026-12-31T23:59:30.123456Z', 'employee' => 'Sonia', 'from' => 2, 'to' => 4],
+            ['time' => '2027-01-01T00:00:30.123456Z', 'employee' => 'Sonia', 'from' => 4, 'to' => 3],
+        ],
+    ]);
+    DB::table('bills')->where('id', $visit)->update(['visit_ended_at' => $this->time]);
+    $table->forceFill(['is_active' => true])->save();
+    $next = $this->postJson($url, ['table' => $table->id, 'guests' => 6])->assertJsonPath('opened', true)->json('tables.0.visit.historyId');
+    $this->getJson($history)->assertForbidden();
+    $this->getJson("$url/$next/history")->assertOk()->assertJsonPath('opening.guests', 6)->assertJsonPath('changes', []);
+    $this->assertDatabaseCount('guest_count_changes', 2);
+});
+
+it('rechecks the current assignment, role and terminal screen on every history read without extending the session', function () {
+    $this->branch->forceFill(['table_service' => true])->save();
+    $table = $this->branch->tables()->create(['name' => '5']);
+    $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+    $browser = bin2hex(random_bytes(32));
+    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+    $this->withCredentials()->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+    $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf']);
+    ($this->unlock)('first', 'Sonia', '731905');
+    $owner = ($this->screen)()['actor']['screen'];
+    $url = 'https://localhost/terminal/bills';
+    $visit = $this->postJson($url, ['screen' => $owner, 'table' => $table->id, 'guests' => 2])->assertJsonPath('actor.opened', true)->json('actor.tables.0.visit.historyId');
+    $history = "$url/$visit/history";
+    $this->getJson($history)->assertUnprocessable();
+    $this->getJson("$url/9223372036854775808/history?screen=$owner")->assertNotFound();
+    $this->getJson("$url/0/history?screen=$owner")->assertNotFound();
+    $this->getJson("$url/".PHP_INT_MAX."/history?screen=$owner")->assertForbidden();
+    $this->getJson("$history?screen=$owner")->assertOk()->assertJsonPath('opening.employee', 'Sonia');
+    $this->sessions->lock($this->team, 'first', $owner);
+    ($this->unlock)();
+    $screen = ($this->screen)()['actor']['screen'];
+    $read = fn () => $this->getJson("$history?screen=$screen");
+    $grant = function (string $permission) {
+        $definition = new RoleDefinition($this->team->id, $permission, RoleTemplate::CustomService, [
+            $permission => ['scope' => 'named_branches', 'branches' => [$this->branch->id]],
+        ]);
+        $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        $this->roles->assign($this->team, $this->owner, $this->user, $role);
+
+        return $role;
+    };
+    $grant('floor:view');
+    $grant('bills:view');
+    $read()->assertForbidden();
+    $own = $grant('bills:view-own-history');
+    $read()->assertForbidden();
+    expect(($this->screen)()['actor']['tables'][0]['visit'])->not->toHaveKey('historyId');
+    $any = $grant('bills:view-any-history');
+    $read()->assertOk();
+    $this->getJson("$history?screen=$owner")->assertConflict();
+    $this->roles->remove($this->team, $this->owner, $this->user, $any);
+    $read()->assertForbidden();
+    DB::table('bills')->where('id', $visit)->update(['waiter_id' => $this->member->id]);
+    $read()->assertOk()->assertJsonPath('opening.waiter', 'Sonia');
+    $edit = ['screen' => $screen, 'table' => $table->id, 'visit' => $visit, 'previous' => 2, 'guests' => 3];
+    $this->postJson($url, $edit)->assertForbidden();
+    $this->roles->remove($this->team, $this->owner, $this->user, $own);
+    $read()->assertForbidden();
+    $this->roles->assign($this->team, $this->owner, $this->user, $any);
+    $this->postJson($url, $edit)->assertForbidden();
+    $grant('bills:update-guests');
+    $this->postJson($url, $edit)->assertJsonPath('actor.updated', true);
+    DB::table('bills')->where('id', $visit)->update(['waiter_id' => DB::raw('opened_by')]);
+    $this->time = $this->time->addSeconds(119);
+    $read()->assertOk()->assertJsonPath('opening.waiter', 'Sonia')->assertJsonPath('changes.0.employee', 'Luis');
+    $this->time = $this->time->addSecond();
+    $read()->assertConflict();
+    $this->assertDatabaseCount('guest_count_changes', 1)->assertDatabaseHas('bills', ['id' => $visit, 'guest_count' => 3]);
+});
+
 it('corrects only the assigned open visit with a current branch grant and employee session', function () {
     $this->branch->forceFill(['table_service' => true])->save();
     $table = $this->branch->tables()->create(['name' => '5']);
