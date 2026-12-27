@@ -118,11 +118,17 @@ final readonly class EmployeeReactivations
 
             // A request may have expired or been cancelled while we waited for the restaurants.
             $offers = $pending->whereIn('restaurant_id', $restaurants->modelKeys())->orderBy('expires_at')->get();
+            $restaurants->load(['memberships' => fn ($query) => $query
+                ->join('teams', 'teams.id', '=', 'team_members.team_id')
+                ->where(fn ($query) => $query->where('team_members.user_id', $employee->id)
+                    ->orWhereColumn('team_members.user_id', 'teams.owner_id'))
+                ->select('team_members.id', 'team_id', 'user_id', 'status')]);
             $now = $this->clock->now();
             $links = [];
             foreach ($offers as $offer) {
                 $restaurant = $restaurants[$offer->restaurant_id];
-                if ($employee->can('accessAsRecipient', $offer) && $offer->currentStatus($restaurant, $now) === 'pending') {
+                if ($employee->can('accessAsRecipient', $offer)
+                    && $offer->currentStatus($restaurant, $now, $restaurant->memberships) === 'pending') {
                     $links[] = ['id' => $offer->id, 'name' => $restaurant->name];
                 }
             }

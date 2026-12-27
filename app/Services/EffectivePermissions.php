@@ -227,11 +227,19 @@ class EffectivePermissions
             ->where('status', EmploymentStatus::Active)->first();
     }
 
-    public function isActiveOwner(Team $restaurant, User $user): bool
+    /** Only supply employment read under the current restaurant lock. */
+    public function isActiveOwner(Team $restaurant, User $user, ?Membership $employment = null): bool
     {
-        return ! $restaurant->is_personal
-            && $restaurant->owner_id === $user->id
-            && $this->activeEmployment($restaurant, $user) !== null;
+        if ($restaurant->is_personal || $restaurant->owner_id !== $user->id) {
+            return false;
+        }
+        if ($employment === null) {
+            return $this->activeEmployment($restaurant, $user) !== null;
+        }
+
+        return $employment->team_id === $restaurant->id
+            && $employment->user_id === $user->id
+            && $employment->status === EmploymentStatus::Active;
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Exceptions\ReactivationAttemptConflict;
 use App\Services\EffectivePermissions;
 use Carbon\CarbonImmutable;
 use DomainException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -46,7 +47,8 @@ class EmployeeReactivation extends Model
         self::cancelUnexpired($query);
     }
 
-    public function currentStatus(Team $restaurant, CarbonImmutable $now): string
+    /** @param Collection<int, Membership>|null $memberships Both participants read under the restaurant lock. */
+    public function currentStatus(Team $restaurant, CarbonImmutable $now, ?Collection $memberships = null): string
     {
         if ($this->status !== 'pending') {
             return $this->status;
@@ -55,9 +57,16 @@ class EmployeeReactivation extends Model
             return 'expired';
         }
         if ($restaurant->id !== $this->restaurant_id || $restaurant->withdrawn_at || $restaurant->owner_id !== $this->owner_id
-            || $restaurant->owner_id === $this->employee_id
-            || ! $restaurant->owner->can('manageEmployeeReactivations', $restaurant)
-            || ! $restaurant->memberships()->whereKey($this->membership_id)->where('user_id', $this->employee_id)->where('status', EmploymentStatus::Inactive)->exists()) {
+            || $restaurant->owner_id === $this->employee_id) {
+            return 'cancelled';
+        }
+
+        $memberships ??= $restaurant->memberships()->whereIn('user_id', [$this->owner_id, $this->employee_id])->get();
+        $ownerEmployment = $memberships->firstWhere('user_id', $this->owner_id);
+        $member = $memberships->find($this->membership_id);
+        if (! $ownerEmployment || ! $restaurant->owner->can('manageEmployeeReactivations', [$restaurant, $ownerEmployment])
+            || $member?->team_id !== $restaurant->id || $member->user_id !== $this->employee_id
+            || $member->status !== EmploymentStatus::Inactive) {
             return 'cancelled';
         }
 

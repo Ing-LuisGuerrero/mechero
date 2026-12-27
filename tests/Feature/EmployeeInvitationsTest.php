@@ -219,7 +219,37 @@ describe('reactivation', function () {
         $this->assertDatabaseEmpty('reactivation_notices');
     })->with(['ownership transfer' => 'ownership', 'owner suspension' => 'employment', 'restaurant withdrawal' => 'withdrawal', 'policy denial' => 'policy']);
 
-    it('rechecks the proposing owner at each restaurant for links, delivery and acceptance', function () {
+    it('rejects a suspended owner even with an active membership for another account or restaurant', function () {
+        ($this->send)();
+        $other = app(CreateTeam::class)->handle($this->owner, 'Casa Sur');
+        $colleague = $this->restaurant->memberships()->create(['user_id' => User::factory()->create()->id, 'status' => EmploymentStatus::Active]);
+        // Keep the request pending so the listing must check the owner's employment itself.
+        $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive]);
+
+        expect($this->owner->can('manageEmployeeReactivations', [$this->restaurant, $other->memberships()->sole()]))->toBeFalse()
+            ->and($this->owner->can('manageEmployeeReactivations', [$this->restaurant, $colleague]))->toBeFalse()
+            ->and(app(EmployeeReactivations::class)->pendingFor($this->recipient))->toBe([]);
+    });
+
+    it('hides a pending request linked to another inactive employee at the same restaurant', function () {
+        ($this->send)();
+        $other = $this->restaurant->memberships()->create(['user_id' => User::factory()->create()->id, 'status' => EmploymentStatus::Inactive]);
+        EmployeeReactivation::sole()->forceFill(['membership_id' => $other->id])->save();
+
+        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', []));
+        $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'cancelled')->missing('roles'));
+    });
+
+    it('hides a pending request when the recipient is already active', function () {
+        ($this->send)();
+        $this->member->update(['status' => EmploymentStatus::Active]);
+
+        expect(EmployeeReactivation::sole()->status)->toBe('pending');
+        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', []));
+        $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'cancelled')->missing('roles'));
+    });
+
+    it('lists links without extra queries per restaurant and rechecks the owner for delivery and acceptance', function () {
         $south = app(CreateTeam::class)->handle($this->owner, 'Casa Sur');
         $member = $south->memberships()->create(['user_id' => $this->recipient->id, 'status' => EmploymentStatus::Inactive]);
         $definition = new RoleDefinition($south->id, 'Service', Template::ServiceAccess, Scope::AllBranches);
@@ -228,17 +258,28 @@ describe('reactivation', function () {
         $review = $reactivations->prepare($south, $this->owner, $member->id);
         $reactivations->manage($south, $this->owner, $member->id, ReactivationAction::Send, $review['revision'], $review['attempt'], [$role->id]);
         $southId = EmployeeReactivation::sole()->id;
+        $queriesFor = function (array $expected) use ($reactivations) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $links = $reactivations->pendingFor($this->recipient);
+            DB::disableQueryLog();
+            expect($links)->toBe($expected);
+
+            return count(DB::getQueryLog());
+        };
+        $southLink = ['id' => $southId, 'name' => 'Casa Sur'];
+        $single = $queriesFor([$southLink]);
         $this->time = $this->time->addHour();
         $revision = ($this->send)();
         $northId = EmployeeReactivation::where('restaurant_id', $this->restaurant->id)->sole()->id;
 
-        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', [
-            ['id' => $southId, 'name' => 'Casa Sur'], ['id' => $northId, 'name' => 'Casa Norte'],
-        ]));
+        $both = [$southLink, ['id' => $northId, 'name' => 'Casa Norte']];
+        expect($queriesFor($both))->toBe($single);
+        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', $both));
         Gate::before(fn (User $user, string $ability, array $arguments) => $user->is($this->owner)
             && $ability === 'manageEmployeeReactivations' && $arguments[0]->is($this->restaurant) ? false : null);
 
-        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', [['id' => $southId, 'name' => 'Casa Sur']]));
+        $this->get(route('teams.index'))->assertInertia(fn ($page) => $page->where('reactivations', [$southLink]));
         $this->get($this->url)->assertInertia(fn ($page) => $page->where('status', 'cancelled')->missing('roles'));
         $this->artisan('employees:deliver')->assertSuccessful();
         $messages = Mail::mailer()->getSymfonyTransport()->messages();
