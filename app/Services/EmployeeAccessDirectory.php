@@ -78,7 +78,7 @@ class EmployeeAccessDirectory
 
             return [
                 'closedBranchIds' => $restaurant->closedBranchIds(), 'ownerMembership' => $ownerId,
-                'canManageEmployment' => $owner,
+                'canManageEmployment' => $actor->can('manageEmployment', $restaurant),
                 'canInvite' => $restaurant->withdrawn_at === null && $actor->can('inviteEmployees', $restaurant),
                 'employees' => $employees, 'delegationTargets' => $administrators, 'assignmentTargets' => $targets,
                 'reactivationTargets' => $reactivationTargets,

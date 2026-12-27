@@ -13,6 +13,7 @@ use App\Models\User;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +26,7 @@ final readonly class EmployeeLifecycle
     private const CONFIRMATION_MINUTES = 5;
 
     public function __construct(
-        private EffectivePermissions $permissions,
+        private Gate $gate,
         private AccountConfirmation $confirmation,
         private EmploymentChanges $changes,
         private DatabaseClock $clock,
@@ -170,9 +171,7 @@ final readonly class EmployeeLifecycle
 
     private function employeeOf(Team $restaurant, User $owner, int $membership): Membership
     {
-        if ($restaurant->owner_id !== $owner->id || ! $this->permissions->activeEmployment($restaurant, $owner)) {
-            throw new AuthorizationException;
-        }
+        $this->gate->forUser($owner)->authorize('manageEmployment', $restaurant);
         $target = $restaurant->memberships()->findOrFail($membership);
         if ($target->user_id === $owner->id) {
             throw new AuthorizationException;

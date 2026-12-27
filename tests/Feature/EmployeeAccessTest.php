@@ -339,6 +339,49 @@ it('reveals only the latest change note to the current owner in the original Das
     $this->get($note)->assertExactJson(['note' => null]);
 });
 
+it('transfers note access to the new owner and rejects the former owner’s deactivation retry', function () {
+    $lifecycle = app(EmployeeLifecycle::class);
+    $team = $this->restaurant;
+    $successor = employeeAt($team);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = $lifecycle->review($team, $this->owner, EmploymentAction::Deactivate, $id, 'session')['employee'];
+    $input = new EmploymentConfirmation($review['attempt'], $review['revision'], reason: 'Private');
+    $deactivate = fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Deactivate, $id, 'session', $input);
+    $note = fn (User $actor) => $lifecycle->ownerNote($team, $actor, $id);
+    expect($deactivate())->toBeTrue()->and($note($this->owner))->toBe('Private')
+        ->and(fn () => $note($successor))->toThrow(AuthorizationException::class);
+
+    $team->fresh()->update(['owner_id' => $successor->id]);
+
+    expect(fn () => $note($this->owner))->toThrow(AuthorizationException::class)
+        ->and($deactivate)->toThrow(AuthorizationException::class)
+        ->and($note($successor))->toBe('Private');
+    $this->assertDatabaseCount('employment_changes', 1);
+});
+
+it('keeps owner notes available after withdrawal only for memberships in that restaurant', function () {
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other restaurant');
+    $other->members()->attach($this->employee);
+    $deactivate = function (Team $restaurant, string $reason): int {
+        $id = $this->permissions->activeEmployment($restaurant, $this->employee)->id;
+        $url = route('deactivation.review', [$restaurant, $id]);
+        $review = $this->dashboardAs($this->owner, $restaurant)->get($url)->assertOk()->inertiaProps('employee');
+        $this->post($url, $review + ['confirmed' => true, 'reason' => $reason])->assertSessionHasNoErrors();
+
+        return $id;
+    };
+    $foreign = $deactivate($other, 'Other note');
+    $this->get(route('owner-note', [$other, $foreign]))->assertOk()->assertExactJson(['note' => 'Other note']);
+
+    app()->forgetScopedInstances();
+    $local = $deactivate($this->restaurant, 'Local note');
+    $this->withdrawRestaurant($this->restaurant);
+    expect($this->restaurant->fresh()->withdrawn_at)->not->toBeNull();
+
+    $this->get(route('owner-note', [$this->restaurant, $local]))->assertOk()->assertExactJson(['note' => 'Local note']);
+    $this->get(route('owner-note', [$this->restaurant, $foreign]))->assertNotFound()->assertDontSee('Other note');
+});
+
 it('deactivates a personnel administrator once without affecting other restaurants or exposing the owner note', function (bool $withdrawn) {
     $role = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
@@ -400,6 +443,49 @@ it('denies personnel administrators and protects owner and foreign employments d
     $this->get($url($foreign->memberships()->first()->id))->assertNotFound();
     $this->assertDatabaseCount('employment_changes', 0);
 })->with(['deactivation', 'termination']);
+
+it('hides and denies employment changes without blocking role assignments or reactivation', function () {
+    $team = $this->restaurant;
+    $active = $this->permissions->activeEmployment($team, $this->employee);
+    $inactive = $team->memberships()->create(['user_id' => User::factory()->create()->id, 'status' => EmploymentStatus::Inactive]);
+    Gate::before(fn (User $user, string $ability) => $ability === 'manageEmployment' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get(route('employees', $team))->assertInertia(fn ($page) => $page
+        ->where('canManageEmployment', false)->has('assignmentTargets', 2)->where('reactivationTargets', [$inactive->id]));
+    $unavailable = fn ($page) => $page->component('auth/dashboard-unavailable')->missing('employee')->missing('currentTeam')->missing('dashboard');
+    foreach (['deactivation', 'termination'] as $action) {
+        $this->get(route($action.'.review', [$team, 0]))->assertForbidden()->assertInertia($unavailable);
+        $this->post(route($action.'.store', [$team, $active->id]))->assertForbidden()->assertInertia($unavailable)->assertSessionHasNoErrors();
+    }
+    $this->get(route('owner-note', [$team, $inactive->id]))->assertForbidden()->assertExactJson(['message' => 'Owner note unavailable.']);
+    $this->get(route('reactivation.edit', [$team, $inactive->id]))->assertOk();
+    $this->assertDatabaseEmpty('employment_changes');
+});
+
+it('rechecks the supplied owner’s permission for reviews, confirmations, retries and private notes', function () {
+    $this->actingAs($this->employee);
+    $lifecycle = app(EmployeeLifecycle::class);
+    $team = $this->restaurant;
+    $member = $this->permissions->activeEmployment($team, $this->employee);
+    $review = fn (EmploymentAction $action) => $lifecycle->review($team, $this->owner, $action, $member->id, 'session')['employee'];
+    $deactivation = $review(EmploymentAction::Deactivate);
+    $input = new EmploymentConfirmation($deactivation['attempt'], $deactivation['revision'], reason: 'Private');
+    $deactivate = fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Deactivate, $member->id, 'session', $input);
+    $note = fn () => $lifecycle->ownerNote($team, $this->owner, $member->id);
+    expect($deactivate())->toBeTrue()->and($note())->toBe('Private');
+    $termination = $review(EmploymentAction::Terminate);
+    $confirmation = new EmploymentConfirmation($termination['attempt'], $termination['revision'], password: 'password');
+
+    Gate::before(fn (User $user, string $ability) => $user->is($this->owner) && $ability === 'manageEmployment' ? false : null);
+
+    expect(fn () => $lifecycle->authorize($team, $this->owner, EmploymentAction::Terminate, $member->id))->toThrow(AuthorizationException::class)
+        ->and(fn () => $review(EmploymentAction::Terminate))->toThrow(AuthorizationException::class)
+        ->and(fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Terminate, $member->id, 'session', $confirmation))->toThrow(AuthorizationException::class)
+        ->and($deactivate)->toThrow(AuthorizationException::class)
+        ->and($note)->toThrow(AuthorizationException::class);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Inactive);
+    $this->assertDatabaseCount('employment_changes', 1);
+});
 
 it('rejects a reviewed employment change outside Dashboard after :dataset', function (string $change) {
     $lifecycle = app(EmployeeLifecycle::class);
@@ -1654,13 +1740,14 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-it('denies Dashboard access and role management for a personal team even to its owner', function () {
+it('denies Dashboard access and management of roles and employment for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
     expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse()
         ->and($this->owner->can('createRole', $personal))->toBeFalse()
         ->and($this->owner->can('manageRoleDelegation', $personal))->toBeFalse()
-        ->and($this->owner->can('viewRoleAssignments', $personal))->toBeFalse();
+        ->and($this->owner->can('viewRoleAssignments', $personal))->toBeFalse()
+        ->and($this->owner->can('manageEmployment', $personal))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {

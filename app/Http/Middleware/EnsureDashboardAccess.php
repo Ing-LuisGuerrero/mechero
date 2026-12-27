@@ -90,7 +90,6 @@ class EnsureDashboardAccess
             return $this->access->withAccess($restaurant, $request->user(), $write, function (User $actor, Team $current, DashboardManagement $management) use ($request, $next, $write): Response {
                 $binding = $this->access->restaurantBinding($current);
                 $request->setUserResolver(fn () => $actor);
-                $owner = $actor->id === $current->owner_id;
                 if ($request->routeIs('products.*')) {
                     $this->authorizeCatalog($request, $management);
                 }
@@ -113,6 +112,9 @@ class EnsureDashboardAccess
                 if ($request->routeIs('employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel')) {
                     $this->gate->forUser($actor)->authorize('administerInvitations', $current);
                 }
+                if ($request->routeIs('deactivation.*', 'termination.*', 'owner-note')) {
+                    $this->gate->forUser($actor)->authorize('manageEmployment', $current);
+                }
                 if ($request->routeIs('reactivation.*')) {
                     $this->gate->forUser($actor)->authorize('manageEmployeeReactivations', $current);
                 }
@@ -121,8 +123,7 @@ class EnsureDashboardAccess
                 $terminals = $this->permissions->terminalBranches($current, $actor);
                 $invitations = $actor->can('viewInvitations', $current)
                     || ($current->withdrawn_at === null && $actor->can('inviteEmployees', $current));
-                if ((! $owner && $request->routeIs('deactivation.*', 'termination.*'))
-                    || (! $terminals && $request->routeIs('terminal-management'))
+                if ((! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
                     || (! $employees && $request->routeIs('employees'))
                     || (! $roles && $request->routeIs('roles'))) {

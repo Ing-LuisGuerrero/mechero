@@ -220,7 +220,9 @@ Invitation emails link directly to the offer. Laravel keeps the review destinati
 
 ## Owners can deactivate or terminate employment
 
-Only the active owner can deactivate an active employee or terminate an active or inactive employee, including after restaurant withdrawal. Dashboard shows the restaurant, employee, state change and number of pending invitations the employee currently authorizes. Confirmation covers that action, session, restaurant, owner, employee, employment version and invitation set. A repeated attempt cannot affect a later activation.
+`TeamPolicy::manageEmployment` reserves deactivation, termination and access to private owner notes for the restaurant’s active owner, even after withdrawal. The employee profile uses this permission to show those controls. Dashboard checks it on each of these routes before looking up the target employee or validating a form. `EmployeeLifecycle` rechecks the supplied actor under the restaurant lock for reviews, confirmations, retries and note requests. Reactivation and voluntary departure have separate rules.
+
+Owners can deactivate active employees and terminate active or inactive employees. They cannot change their own employment. Dashboard shows the restaurant, employee, state change and number of pending invitations the employee currently authorizes. Confirmation covers that action, session, restaurant, owner, employee, employment version and invitation set. A repeated attempt cannot affect a later activation.
 
 Deactivation requires no extra credentials. Termination checks the current password and configured second factor in the same transaction as the change. It never grants reusable confirmation. At five minutes after verification the transaction must roll back, including any recovery code replacement. A terminated employee must accept a new invitation to return.
 
