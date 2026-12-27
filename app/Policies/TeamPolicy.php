@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
+use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\RoleSnapshot;
 use App\Models\Team;
@@ -94,6 +95,16 @@ class TeamPolicy
     public function manageEmployeeReactivations(User $actor, Team $restaurant, ?Membership $employment = null): bool
     {
         return $this->permissions->isActiveOwner($restaurant, $actor, $employment);
+    }
+
+    public function viewTerminals(User $actor, Team $restaurant, Branch $branch, ?Membership $employment = null): bool
+    {
+        return $this->permissions->hasTerminalPermission($restaurant, $actor, $branch, AccessPermission::ViewTerminals, $employment);
+    }
+
+    public function revokeTerminals(User $actor, Team $restaurant, Branch $branch, ?Membership $employment = null): bool
+    {
+        return $this->permissions->hasTerminalPermission($restaurant, $actor, $branch, AccessPermission::RevokeTerminals, $employment);
     }
 
     private function hasDashboardPermission(User $actor, Team $restaurant, AccessPermission $permission): bool

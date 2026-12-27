@@ -112,7 +112,9 @@ Each change of employment status also changes the employee’s Service version f
 
 ## A terminal authorization is separate from employee access
 
-Dashboard checks view, authorize and revoke independently for each branch. A revoke-only actor can review one device by ID without listing others. Revocation requires the reviewed device and clears its credential verifier. Authorization expires after 30 days; ended devices disappear 30 days after expiry or revocation. Renewal replaces the previous credential only when the original screen confirms.
+`TerminalAdministration` checks `TeamPolicy::viewTerminals` to list devices in a branch and `TeamPolicy::revokeTerminals` to review or revoke a device there. Both require Dashboard access. The Dashboard menu uses the same policies with the employee’s roles loaded once for all branches. A revoke-only administrator can review one device by ID without listing others, even after branch closure or restaurant withdrawal. `TerminalPairing` checks authorization separately. Renewal replaces the previous credential only when the original screen confirms.
+
+Revocation locks the account, restaurant and device in that order. It checks the original Dashboard session, restaurant name, branch label, device details and credential against the review. `ServiceTerminal::revoke` clears the verifier, detaches the browser and ends only that terminal’s employee session in the same transaction. Authorization expires after 30 days. A retry returns the expired or revoked status without changing any dates. The device disappears 30 days after expiry or revocation.
 
 `TerminalEmployees` validates device proof and current availability before returning names and opaque selection values. `TerminalSessions` verifies the selected employee’s PIN and permits a single active session on that terminal. Five consecutive failures pause that employee in that restaurant for five minutes across terminals. A capacity denial does not count as a failed PIN. Locking or switching ends the previous session before another employee can unlock.
 

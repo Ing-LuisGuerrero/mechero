@@ -198,27 +198,19 @@ class EffectivePermissions
         return $available;
     }
 
-    /** @return list<array{id: int, name: string, view: bool, revoke: bool, authorize: bool}> */
-    public function terminalBranches(Team $restaurant, User $actor): array
+    /** Only supply the employment and its assigned roles for branches read under the same restaurant lock. */
+    public function hasTerminalPermission(Team $restaurant, User $actor, Branch $branch, AccessPermission $permission, ?Membership $employment = null): bool
     {
-        if (! $this->has($restaurant, $actor, AccessPermission::AccessDashboard)) {
-            return [];
-        }
-        $owner = $restaurant->owner_id === $actor->id;
-        $roles = $this->roles($restaurant, $actor);
-        $branches = [];
-        $locations = $restaurant->branches()->orderBy('name')->orderBy('id')->get();
-        $labels = Branch::labels($locations);
-        foreach ($locations as $branch) {
-            $view = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::ViewTerminals, $branch));
-            $revoke = $owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::RevokeTerminals, $branch));
-            $authorize = ! $restaurant->withdrawn_at && ! $branch->closed_at && ($owner || $roles->contains(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AuthorizeTerminals, $branch)));
-            if ($view || $revoke || $authorize) {
-                $branches[] = ['id' => $branch->id, 'name' => $labels[$branch->id], 'view' => $view, 'revoke' => $revoke, 'authorize' => $authorize];
-            }
+        if ($employment === null) {
+            return $this->has($restaurant, $actor, AccessPermission::AccessDashboard)
+                && $this->has($restaurant, $actor, $permission, $branch);
         }
 
-        return $branches;
+        return ! $restaurant->is_personal && $branch->restaurant_id === $restaurant->id
+            && $employment->team_id === $restaurant->id && $employment->user_id === $actor->id
+            && $employment->status === EmploymentStatus::Active
+            && $this->covered($restaurant, $actor, AccessPermission::AccessDashboard, null, $employment->assignedRoles)
+            && $this->covered($restaurant, $actor, $permission, $branch, $employment->assignedRoles);
     }
 
     public function activeEmployment(Team $restaurant, User $user): ?Membership

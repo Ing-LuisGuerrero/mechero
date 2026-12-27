@@ -118,7 +118,7 @@ final class TerminalPairing
             $device = $this->source($pair, $branch) ?? new ServiceTerminal;
             $device->forceFill(['browser_hash' => $browser, 'generation' => $code, 'credential_hash' => $pair->provisional_hash,
                 'branch_id' => $branch->id, 'name' => $pair->name, 'authorized_at' => $this->clock->now()])->save();
-            DB::table('terminal_employee_sessions')->where('terminal_id', $device->id)->delete();
+            $device->endEmployeeSession();
             $query->delete();
             abort_unless($this->live($pair), 409);
         });

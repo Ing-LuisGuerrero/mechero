@@ -12,9 +12,12 @@ use App\Services\DatabaseClock;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use App\Services\ServicePinStore;
+use App\Services\TerminalAdministration;
 use App\Services\TerminalSessions;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
@@ -456,6 +459,47 @@ it('requires the selected employee’s own PIN and shares a pause without affect
         ->and(fn () => ($this->screen)('first', $old['screen']))->toThrow(HttpException::class);
     $this->sessions->lock($this->team, 'first', ($this->screen)()['actor']['screen']);
     expect(($this->screen)()['actor'])->toBeNull()->and(($this->screen)('second')['actor']['name'])->toBe('Luis');
+});
+
+it('detaches only the revoked browser and ends only its employee session', function () {
+    $first = ServiceTerminal::where('name', 'first')->sole();
+    $first->forceFill(['browser_hash' => hash('sha256', 'browser'), 'generation' => 'original'])->save();
+    expect(($this->unlock)())->toBeTrue()->and(($this->unlock)('second'))->toBeTrue();
+    $other = ($this->screen)('second')['actor']['screen'];
+
+    $target = route('terminals.revoke', [$this->team, $this->branch->id, $first->id]);
+    $revision = $this->dashboardAs($this->owner, $this->team)->getJson($target.'/revocation')->assertOk()->json('revision');
+    $this->deleteJson($target, ['confirmed' => true, 'revision' => $revision])->assertOk()->assertJsonPath('status', 'revoked');
+
+    $this->assertDatabaseMissing('terminal_employee_sessions', ['terminal_id' => $first->id]);
+    expect($first->refresh()->browser_hash)->toBeNull()->and($first->credential_hash)->toBeNull()
+        ->and(fn () => ($this->screen)())->toThrow(HttpException::class)
+        ->and(($this->screen)('second')['actor']['screen'])->toBe($other);
+});
+
+it('rolls back terminal revocation when ending the employee session fails', function () {
+    $device = ServiceTerminal::where('name', 'first')->sole();
+    $device->forceFill(['browser_hash' => hash('sha256', 'browser'), 'generation' => 'original'])->save();
+    expect(($this->unlock)())->toBeTrue();
+    $session = DB::table('terminal_employee_sessions')->sole();
+    $terminals = app(TerminalAdministration::class);
+    $revoke = fn (?Closure $confirm = null) => $terminals->revocation($this->team, $this->owner, $this->branch->id, $device->id, 'session', $confirm);
+    $revision = $revoke()['revision'];
+    $confirm = fn () => $revoke(fn () => $revision);
+
+    Schema::create('session_holds', function (Blueprint $table) {
+        $table->foreignId('terminal_id')->constrained('terminal_employee_sessions', 'terminal_id')->restrictOnDelete();
+    });
+    DB::table('session_holds')->insert(['terminal_id' => $device->id]);
+    expect($confirm)->toThrow(QueryException::class);
+    Schema::drop('session_holds');
+
+    expect($device->refresh()->revoked_at)->toBeNull()
+        ->and($device->browser_hash)->toBe(hash('sha256', 'browser'))
+        ->and($device->credential_hash)->toBe(hash('sha256', 'first'))
+        ->and(DB::table('terminal_employee_sessions')->sole())->toEqual($session);
+    expect($confirm()['status'])->toBe('revoked');
+    $this->assertDatabaseEmpty('terminal_employee_sessions');
 });
 
 it('ends at exactly two idle minutes, even with polling, and never reuses a previous selection', function () {

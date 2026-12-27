@@ -4,6 +4,8 @@ use App\Data\OrderInput;
 use App\Data\Seating;
 use App\Enums\OrderAction;
 use App\Models\Team;
+use App\Models\User;
+use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Illuminate\Contracts\Console\Kernel;
@@ -24,6 +26,13 @@ echo DB::scalar('SELECT pg_backend_pid()').PHP_EOL;
 try {
     if ($action === 'renew') {
         app(TerminalPairing::class)->complete(...$args);
+    } elseif ($action === 'revoke') {
+        [$restaurant, $owner, $branch, $terminal, $binding, $revision] = $args;
+        try {
+            app(TerminalAdministration::class)->revocation(Team::findOrFail($restaurant), User::findOrFail($owner), $branch, $terminal, $binding, fn () => $revision);
+        } catch (DomainException) {
+            exit('stale');
+        }
     } else {
         [$restaurant, $proof, $selection, $pin, $key] = $args;
         config(['auth.service_pin_keys' => $key]);

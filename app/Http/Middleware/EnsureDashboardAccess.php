@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\DashboardAccess;
 use App\Services\DashboardManagement;
 use App\Services\EffectivePermissions;
+use App\Services\TerminalAdministration;
 use App\Tenancy\RestaurantContext;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -25,6 +26,7 @@ class EnsureDashboardAccess
         private DashboardAccess $access,
         private RestaurantContext $context,
         private EffectivePermissions $permissions,
+        private TerminalAdministration $terminals,
         private Gate $gate,
     ) {}
 
@@ -120,7 +122,7 @@ class EnsureDashboardAccess
                 }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
-                $terminals = $this->permissions->terminalBranches($current, $actor);
+                $terminals = $request->routeIs('terminals.*') ? [] : $this->terminals->branches($current, $actor);
                 $invitations = $actor->can('viewInvitations', $current)
                     || ($current->withdrawn_at === null && $actor->can('inviteEmployees', $current));
                 if ((! $terminals && $request->routeIs('terminal-management'))

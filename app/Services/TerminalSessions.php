@@ -51,7 +51,7 @@ final class TerminalSessions
         DB::transaction(function () use ($restaurant, $credential, $screen) {
             [, $device] = $this->employees->context($restaurant, $credential, true);
             abort_unless($device->screen_version === $screen, 409);
-            DB::table('terminal_employee_sessions')->where('terminal_id', $device->id)->delete();
+            $device->endEmployeeSession();
         });
     }
 

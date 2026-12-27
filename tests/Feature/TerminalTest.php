@@ -11,9 +11,13 @@ use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\RoleAdministration;
+use App\Services\TerminalAdministration;
 use App\Services\TerminalEmployees;
 use App\Services\TerminalPairing;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -37,10 +41,11 @@ beforeEach(function () {
     $this->employee = User::factory()->create();
     $this->restaurant->memberships()->create(['user_id' => $this->employee->id]);
     $this->roles = app(RoleAdministration::class);
-    $this->grant = function (AccessPermission $permission) {
+    $this->grant = function (AccessPermission $permission, bool $dashboard = true) {
         $definition = new RoleDefinition($this->restaurant->id, 'Terminal', RoleTemplate::TerminalAdministrator, PermissionScope::NamedBranches, [$this->north->id]);
+        $grants = $dashboard ? [AccessPermission::AccessDashboard->value, $permission->value] : [$permission->value];
         $role = RoleSnapshot::create(['restaurant_id' => $this->restaurant->id, 'template' => $definition->template, 'name' => $definition->name,
-            'grants' => array_intersect_key($definition->grants, array_flip([AccessPermission::AccessDashboard->value, $permission->value])),
+            'grants' => array_intersect_key($definition->grants, array_flip($grants)),
             'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => $definition->revision()]);
         $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
 
@@ -163,6 +168,88 @@ it('lists only the authorized branch and distinguishes duplicate names without r
     $this->withHeader('X-Dashboard-Context', 'stale')->getJson($this->url)->assertForbidden();
 });
 
+it('shows terminal permissions for new and closed branches without extra queries per branch', function () {
+    $definition = new RoleDefinition($this->restaurant->id, 'Manager', RoleTemplate::TerminalAdministrator, PermissionScope::AllBranches);
+    $role = $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $this->south->forceFill(['closed_at' => $this->time])->save();
+    $this->dashboardAs($this->employee, $this->restaurant);
+    $menu = function () {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $branches = $this->get(route('terminal-management', $this->restaurant))->assertOk()->inertiaProps('dashboard.terminalBranches');
+        DB::disableQueryLog();
+
+        return [array_column($branches, null, 'id'), count(DB::getQueryLog())];
+    };
+    [, $queries] = $menu();
+    $east = $this->restaurant->createPendingBranch('east', 'East');
+    [$branches, $queriesAfter] = $menu();
+
+    expect($queriesAfter)->toBe($queries)
+        ->and($branches[$this->south->id])->toMatchArray(['view' => true, 'revoke' => true, 'authorize' => false])
+        ->and($branches[$east->id])->toMatchArray(['view' => true, 'revoke' => true, 'authorize' => true]);
+});
+
+it('resolves the restaurant, branch permission and device before validating a revocation', function () {
+    ($this->grant)(AccessPermission::RevokeTerminals);
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other')->branches()->sole();
+    $foreign = route('terminals.index', [$this->restaurant, $other->id]);
+    $south = route('terminals.index', [$this->restaurant, $this->south->id]);
+    $device = ($this->terminal)($this->south);
+
+    $this->dashboardAs($this->employee, $this->restaurant);
+    $this->getJson($foreign)->assertNotFound();
+    $this->deleteJson($foreign.'/'.$device->id)->assertNotFound();
+    $this->deleteJson($south.'/'.$this->device->id)->assertForbidden()->assertExactJson(['message' => 'Terminal request denied.']);
+    $this->getJson($this->url.'/'.$device->id.'/revocation')->assertNotFound();
+    $this->deleteJson($this->url.'/'.$device->id)->assertNotFound();
+    $this->deleteJson($this->target)->assertUnprocessable()->assertJsonValidationErrors(['confirmed', 'revision']);
+    expect($device->refresh()->revoked_at)->toBeNull()->and($this->device->refresh()->revoked_at)->toBeNull();
+});
+
+it('rechecks the supplied administrator outside HTTP after losing :dataset', function (string $change) {
+    $dashboard = ($this->grant)(AccessPermission::AccessDashboard);
+    ($this->grant)(AccessPermission::ViewTerminals, dashboard: false);
+    ($this->grant)(AccessPermission::RevokeTerminals, dashboard: false);
+    $this->actingAs($this->owner);
+    $terminals = app(TerminalAdministration::class);
+    $list = fn () => $terminals->forBranch($this->restaurant, $this->employee, $this->north->id);
+    $revoke = fn (?Closure $confirm = null) => $terminals->revocation($this->restaurant, $this->employee, $this->north->id, $this->device->id, 'session', $confirm);
+    expect(array_column($list(), 'id'))->toBe([$this->device->id]);
+    $revision = $revoke()['revision'];
+
+    match ($change) {
+        'Dashboard access' => $this->roles->remove($this->restaurant, $this->owner, $this->employee, $dashboard),
+        'email verification' => $this->employee->fresh()->forceFill(['email_verified_at' => null])->save(),
+    };
+
+    expect($list)->toThrow(AuthorizationException::class)
+        ->and($revoke)->toThrow(AuthorizationException::class)
+        ->and(fn () => $revoke(fn () => $revision))->toThrow(AuthorizationException::class)
+        ->and($this->device->refresh()->credential_hash)->toBe(hash('sha256', $this->proof));
+})->with(['Dashboard access', 'email verification']);
+
+it('checks the branch policy independently for listing, reviewing and confirming a revocation', function () {
+    ($this->grant)(AccessPermission::ViewTerminals);
+    ($this->grant)(AccessPermission::RevokeTerminals);
+    $this->dashboardAs($this->employee, $this->restaurant);
+    $page = route('terminal-management', $this->restaurant);
+    $deny = fn (string $action) => Gate::before(fn (User $user, string $ability, array $arguments) => $ability === $action
+        && $user->is($this->employee) && $arguments[1]->is($this->north) ? false : null);
+
+    $deny('viewTerminals');
+    $this->get($page)->assertOk()->assertInertia(fn ($page) => $page->has('dashboard.terminalBranches', 1)
+        ->where('dashboard.terminalBranches.0.view', false)->where('dashboard.terminalBranches.0.revoke', true));
+    $this->getJson($this->url)->assertForbidden();
+    $revision = $this->getJson($this->target.'/revocation')->assertOk()->json('revision');
+    $deny('revokeTerminals');
+    $this->get($page)->assertForbidden();
+    $this->getJson($this->target.'/revocation')->assertForbidden();
+    $this->deleteJson($this->target, ['confirmed' => true, 'revision' => $revision])->assertForbidden();
+    expect($this->device->refresh()->revoked_at)->toBeNull();
+});
+
 it('allows pairing without list permission and rechecks the administrator’s branch authority at completion', function () {
     $role = ($this->grant)(AccessPermission::AuthorizeTerminals);
     $this->dashboardAs($this->employee, $this->restaurant)->withHeader('Origin', secure_url('/'));
@@ -192,12 +279,25 @@ it('lets a revoke-only administrator confirm one device even after closure and w
     $this->deleteJson($this->target, ['revision' => $review])->assertUnprocessable();
     $data = ['confirmed' => true, 'revision' => $review];
     $this->deleteJson($this->url.'/'.$other->id, $data)->assertConflict();
-    $this->deleteJson($this->target, $data)->assertJsonPath('status', 'revoked');
+    $revoked = $this->deleteJson($this->target, $data)->assertOk()->assertJsonPath('status', 'revoked')->assertJsonMissingPath('revision')->json();
     $this->time = $this->time->addMinute();
-    $this->deleteJson($this->target, $data)->assertJsonPath('status', 'revoked');
+    $this->getJson($this->target.'/revocation')->assertOk()->assertExactJson($revoked);
+    $this->deleteJson($this->target, $data)->assertOk()->assertExactJson($revoked);
+    $this->deleteJson($this->target)->assertOk()->assertExactJson($revoked);
     expect($this->device->refresh()->credential_hash)->toBeNull()
         ->and($this->device->revoked_at->equalTo($this->time->subMinute()))->toBeTrue()
         ->and($other->refresh()->credential_hash)->not->toBeNull();
+});
+
+it('requires a fresh revocation review when another branch makes the reviewed label ambiguous', function () {
+    $this->dashboardAs($this->owner, $this->restaurant);
+    $review = $this->getJson($this->target.'/revocation')->assertOk()->assertJsonPath('branch.name', 'North')->json('revision');
+    $this->restaurant->createPendingBranch('market', 'North');
+    $this->deleteJson($this->target, ['confirmed' => true, 'revision' => $review])->assertConflict();
+    expect($this->device->refresh()->credential_hash)->toBe(hash('sha256', $this->proof));
+
+    $fresh = $this->getJson($this->target.'/revocation')->assertOk()->assertJsonPath('branch.name', 'North /north')->json('revision');
+    $this->deleteJson($this->target, ['confirmed' => true, 'revision' => $fresh])->assertOk()->assertJsonPath('status', 'revoked');
 });
 
 it('rejects a stale revocation after renewal, session replacement or scope loss', function () {
@@ -221,8 +321,11 @@ it('expires devices after thirty days without extending authorization on reads',
     $this->time = $this->time->addDays(30)->subMicrosecond();
     $this->dashboardAs($this->owner, $this->restaurant)->getJson($this->url)->assertJsonPath('terminals.0.status', 'authorized');
     $this->time = $this->time->addMicrosecond();
-    $this->getJson($this->target.'/revocation')->assertJsonPath('status', 'expired')->assertJsonMissingPath('revision');
+    $expired = $this->getJson($this->target.'/revocation')->assertOk()->assertJsonPath('status', 'expired')->assertJsonMissingPath('revision')->json();
+    $this->deleteJson($this->target)->assertOk()->assertExactJson($expired);
+    expect($this->device->refresh()->revoked_at)->toBeNull();
     $this->time = $this->time->addDays(30);
     $this->dashboardAs($this->owner, $this->restaurant)->getJson($this->url)->assertJsonCount(0, 'terminals');
     $this->getJson($this->target.'/revocation')->assertNotFound();
+    $this->deleteJson($this->target)->assertNotFound();
 });

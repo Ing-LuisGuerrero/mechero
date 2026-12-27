@@ -19,6 +19,7 @@ use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
 use App\Services\ServicePinStore;
+use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Illuminate\Support\Facades\DB;
@@ -249,32 +250,55 @@ it('rejects a correct PIN on a second terminal when the fifth failure commits fi
     $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 5]);
 });
 
-it('rejects a competing renewal after :dataset commits first', function (string $change) {
-    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north']);
+function approvedTerminalRenewal(Team $restaurant, User $owner): array
+{
+    $branch = $restaurant->branches()->create(['name' => 'North', 'slug' => 'north']);
     $browser = hash('sha256', 'screen');
     $device = ServiceTerminal::forceCreate(['browser_hash' => $browser, 'name' => 'Desk', 'branch_id' => $branch->id,
         'generation' => 'original', 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
     $pairing = app(TerminalPairing::class);
     $stage = $pairing->start($browser);
-    $revision = app(DashboardAccess::class)->withAccess($this->team, $this->owner, true, function ($actor, $restaurant) use ($browser, $pairing, $stage, $branch) {
+    $revision = app(DashboardAccess::class)->withAccess($restaurant, $owner, true, function ($actor, $restaurant) use ($browser, $pairing, $stage, $branch) {
         $review = fn ($confirmation) => $pairing->review($restaurant, $actor, $branch->id, $stage['code'], 'Desk', $confirmation);
         $revision = $review([])['revision'];
         $review(['identifier' => $pairing->pending($browser)['identifier'], 'password' => 'password', 'revision' => $revision]);
 
         return $revision;
     }, true);
+
+    return [$device, ['browser' => $browser, 'code' => $stage['code'], 'revision' => $revision, 'proof' => $stage['proof']]];
+}
+
+it('rejects a competing renewal after :dataset commits first', function (string $change) {
+    [$device, $renewal] = approvedTerminalRenewal($this->team, $this->owner);
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
-    $args = [$browser, $stage['code'], $revision, $stage['proof']];
-    $worker->setInput(json_encode([$this->schema, 'renew', $args], JSON_THROW_ON_ERROR));
-    $result = afterLockedChange($this->team, $worker, function () use ($pairing, $args, $device, $change) {
+    $worker->setInput(json_encode([$this->schema, 'renew', $renewal], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange($this->team, $worker, function () use ($renewal, $device, $change) {
         if ($change === 'renewal') {
-            $pairing->complete(...$args);
+            app(TerminalPairing::class)->complete(...$renewal);
         } else {
-            $device->forceFill(['browser_hash' => null, 'credential_hash' => null, 'revoked_at' => now()])->save();
+            $target = route('terminals.revoke', [$this->team, $device->branch_id, $device->id]);
+            $revision = $this->dashboardAs($this->owner, $this->team)->getJson($target.'/revocation')->assertOk()->json('revision');
+            $this->deleteJson($target, ['confirmed' => true, 'revision' => $revision])->assertOk()->assertJsonPath('status', 'revoked');
         }
     });
-    expect($result)->toBe('denied')->and(ServiceTerminal::sole()->credential_hash)->toBe($change === 'renewal' ? hash('sha256', $stage['proof']) : null);
+    expect($result)->toBe('denied')->and(ServiceTerminal::sole()->credential_hash)->toBe($change === 'renewal' ? hash('sha256', $renewal['proof']) : null);
 })->with(['renewal', 'revocation']);
+
+it('rejects a waiting revocation when renewal rotates the terminal credential first', function () {
+    [$device, $renewal] = approvedTerminalRenewal($this->team, $this->owner);
+    $binding = app(DashboardAccess::class)->restaurantBinding($this->team);
+    $revision = app(TerminalAdministration::class)->revocation($this->team, $this->owner, $device->branch_id, $device->id, $binding)['revision'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $args = [$this->team->id, $this->owner->id, $device->branch_id, $device->id, $binding, $revision];
+    $worker->setInput(json_encode([$this->schema, 'revoke', $args], JSON_THROW_ON_ERROR));
+
+    $result = afterLockedChange($this->team, $worker, fn () => app(TerminalPairing::class)->complete(...$renewal));
+
+    expect($result)->toBe('stale')->and($device->refresh()->revoked_at)->toBeNull()
+        ->and($device->browser_hash)->toBe($renewal['browser'])
+        ->and($device->credential_hash)->toBe(hash('sha256', $renewal['proof']));
+});
 
 it('rechecks a waiting invitation response after :dataset commits', function (string $change, string $status) {
     $actor = $this->owner;

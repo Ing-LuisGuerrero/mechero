@@ -6,6 +6,7 @@ use App\Enums\EmploymentStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ use Illuminate\Support\Str;
  * @property-read User $user
  */
 #[Fillable(['team_id', 'user_id', 'status'])]
-#[Hidden(['service_employment_version'])]
+#[Hidden(['service_employment_version', 'assignedRoles'])]
 class Membership extends Pivot
 {
     /**
@@ -119,6 +120,12 @@ class Membership extends Pivot
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** @return BelongsToMany<RoleSnapshot, $this> */
+    public function assignedRoles(): BelongsToMany
+    {
+        return $this->belongsToMany(RoleSnapshot::class, 'role_assignments', 'membership_id', 'role_snapshot_id');
     }
 
     /**
