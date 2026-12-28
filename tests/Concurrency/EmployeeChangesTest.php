@@ -23,7 +23,10 @@ use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Events\RecoveryCodeReplaced;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -67,10 +70,10 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
     return afterLockedChange($restaurant, $worker, $first);
 }
 
-function afterLockedChange(Team|Membership|Closure $record, Process $worker, Closure $first): string
+function afterLockedChange(Team|Membership|Closure $record, Process $worker, Closure $first, ?string $waitingOn = null): string
 {
     try {
-        DB::transaction(function () use ($record, $worker, $first) {
+        DB::transaction(function () use ($record, $worker, $first, $waitingOn) {
             if ($record instanceof Closure) {
                 $record();
             } else {
@@ -81,6 +84,9 @@ function afterLockedChange(Team|Membership|Closure $record, Process $worker, Clo
             while ($worker->isRunning() && hrtime(true) < $deadline) {
                 $pid = (int) $worker->getOutput();
                 if ($pid && DB::scalar('SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))', [$pid])) {
+                    if ($waitingOn !== null) {
+                        expect(DB::scalar('SELECT query FROM pg_stat_activity WHERE pid = ?', [$pid]))->toContain($waitingOn);
+                    }
                     $first();
 
                     return;
@@ -249,6 +255,48 @@ it('rejects a correct PIN on a second terminal when the fifth failure commits fi
     $this->assertDatabaseEmpty('terminal_employee_sessions');
     $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 5]);
 });
+
+it('leaves no usable approval when :dataset wins the race in the same browser', function (bool $confirmFirst) {
+    // Both posts otherwise contend on the traffic counter before they reach the approval.
+    config(['session.driver' => 'database', 'terminal' => []]);
+    $login = $this->post('https://localhost/login', ['email' => $this->owner->email, 'password' => 'password'])->assertRedirect();
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['single-use']))])->save();
+    $cookie = $login->getCookie(config('session.cookie'), decrypt: false);
+    $binding = app(DashboardAccess::class)->restaurantBinding($this->team);
+    $this->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
+        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => csrf_token(), 'X-Dashboard-Context' => $binding]);
+    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north']);
+    $url = "https://localhost/{$this->team->slug}/branches/{$branch->id}/terminals";
+    $pairing = app(TerminalPairing::class);
+    $browser = hash('sha256', 'screen');
+    $stage = $pairing->start($browser);
+    $data = ['name' => 'Desk', 'code' => $stage['code']];
+    $revision = $this->postJson("$url/pair", $data)->assertOk()->assertJsonPath('requires_mfa', true)->json('revision');
+    $confirm = ["$url/confirm", $data + ['revision' => $revision, 'identifier' => $pairing->pending($browser)['identifier'],
+        'password' => 'password', 'recovery_code' => 'single-use', 'confirmed' => true]];
+    $enter = ['https://localhost/terminal/enter', ['confirmed' => true]];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $args = [...($confirmFirst ? $enter : $confirm), $cookie->getValue(), csrf_token(), $binding];
+    $worker->setInput(json_encode([$this->schema, 'post', $args], JSON_THROW_ON_ERROR));
+
+    if ($confirmFirst) {
+        Event::fake([RecoveryCodeReplaced::class]);
+        $result = afterLockedChange(fn () => $this->postJson(...$confirm)->assertOk(), $worker,
+            fn () => expect($pairing->pending($browser)['review']['revision'])->toBe($revision), waitingOn: 'terminal_approval_sessions');
+        Event::assertDispatchedOnce(RecoveryCodeReplaced::class);
+        $codes = $this->owner->fresh()->recoveryCodes();
+        expect($codes)->toHaveCount(1)->and($codes[0])->toBeString()->not->toBeEmpty()->not->toBe('single-use');
+    } else {
+        // The other tab has already authenticated when it waits for the restaurant.
+        $result = afterLockedChange($this->team, $worker, fn () => $this->postJson(...$enter)->assertNoContent(), waitingOn: 'teams');
+        expect($this->owner->fresh()->recoveryCodes())->toBe(['single-use']);
+    }
+
+    expect(json_decode($result, true, flags: JSON_THROW_ON_ERROR))->toBe(['status' => $confirmFirst ? 204 : 409, 'replacements' => 0]);
+    expect(fn () => $pairing->complete($browser, $stage['code'], $revision, $stage['proof']))->toThrow(HttpException::class);
+    $this->assertDatabaseEmpty('service_terminals');
+})->with(['entering terminal mode' => false, 'confirmation' => true]);
 
 function approvedTerminalRenewal(Team $restaurant, User $owner): array
 {

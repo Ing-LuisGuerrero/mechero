@@ -45,7 +45,7 @@ it('keeps local HTTP terminal mode and pairing cookies separate from HTTPS', fun
     $this->postJson("$url/leave", ['confirmed' => true])->assertNoContent()->assertCookieExpired('mechero_terminal_mode_local');
 });
 
-it('ends only this profile’s sessions and incomplete sign-ins even with different people in each area', function () {
+it('ends only this profile’s sessions and incomplete sign-ins on :dataset', function (string $action) {
     auth()->guard('web')->forgetUser();
     $this->post('https://localhost/login', ['email' => $this->account->email, 'password' => 'password'])->assertRedirect();
     $this->assertAuthenticatedAs($this->account, 'web');
@@ -59,12 +59,15 @@ it('ends only this profile’s sessions and incomplete sign-ins even with differ
         '__Host-mechero_personal_service_pending' => $service->beginPasswordLogin($employee->email, 'password')['credential'],
         '__Host-mechero_personal_service_passkey' => $service->challengePasskeyLogin()['credential'],
     ]);
-    $response = $this->postJson("$this->url/enter", ['confirmed' => true])->assertNoContent();
+    if ($action === 'leave') {
+        $this->withCookie(SelectBrowserMode::COOKIE, bin2hex(random_bytes(32)));
+    }
+    $response = $this->postJson("$this->url/$action", ['confirmed' => true])->assertNoContent();
     $this->assertGuest('web');
     expect(session()->getId())->not->toBe($browser);
     $mode = $response->getCookie(SelectBrowserMode::COOKIE);
     expect($mode->isSecure())->toBeTrue()->and($mode->isHttpOnly())->toBeTrue()->and($mode->getDomain())->toBeNull()
-        ->and($mode->getPath())->toBe('/')->and($mode->getSameSite())->toBe('lax');
+        ->and($mode->getPath())->toBe('/')->and($mode->getSameSite())->toBe('lax')->and($mode->isCleared())->toBe($action === 'leave');
     foreach (['', '_pending', '_passkey'] as $suffix) {
         $response->assertCookieExpired("__Host-mechero_personal_service{$suffix}");
     }
@@ -74,19 +77,26 @@ it('ends only this profile’s sessions and incomplete sign-ins even with differ
     }
     expect($service->authenticatedUser($otherService)->id)->toBe($employee->id);
     $this->assertDatabaseEmpty('service_terminals');
-});
+})->with(['entering terminal mode' => 'enter', 'leaving after a delayed sign-in response' => 'leave']);
 
-it('cancels an unfinished Fortify sign-in when entering terminal mode', function () {
+it('cancels the pending Fortify challenge in the browser session on :dataset', function (string $action) {
     auth()->guard('web')->forgetUser();
     $user = User::factory()->withTwoFactor()->create();
-    $this->post('https://localhost/login', ['email' => $user->email, 'password' => 'password'])->assertRedirectToRoute('two-factor.login');
+    $challenge = $this->post('https://localhost/login', ['email' => $user->email, 'password' => 'password'])->assertRedirectToRoute('two-factor.login');
     $attempt = session('login.attempt');
     $this->assertDatabaseHas('account_login_attempts', ['id' => $attempt]);
-    $this->withHeader('X-CSRF-TOKEN', csrf_token())->postJson("$this->url/enter", ['confirmed' => true])
+    $cookie = $challenge->getCookie(config('session.cookie'), decrypt: false);
+    $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())->withHeader('X-CSRF-TOKEN', csrf_token());
+    session()->flush();
+    if ($action === 'leave') {
+        $this->withCookie(SelectBrowserMode::COOKIE, bin2hex(random_bytes(32)));
+    }
+
+    $this->postJson("$this->url/$action", ['confirmed' => true])
         ->assertNoContent()->assertSessionMissing('login');
     $this->assertDatabaseMissing('account_login_attempts', ['id' => $attempt]);
     $this->assertGuest();
-});
+})->with(['entering terminal mode' => 'enter', 'leaving after a delayed challenge response' => 'leave']);
 
 it('rejects personal pages, partial payloads and writes before resolving a restaurant or user in terminal mode', function () {
     $this->withCookie(SelectBrowserMode::COOKIE, bin2hex(random_bytes(32)));

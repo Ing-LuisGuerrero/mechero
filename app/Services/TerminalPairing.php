@@ -17,6 +17,8 @@ use stdClass;
 
 final class TerminalPairing
 {
+    private const int PAIRING_MINUTES = 5;
+
     public function __construct(private DatabaseClock $clock, private EffectivePermissions $permissions, private AccountSecondFactor $factor) {}
 
     /** @return array{code: string, proof: string}|null Only the winning start sets a provisional cookie. */
@@ -32,7 +34,7 @@ final class TerminalPairing
                 'browser_hash' => $browser, 'code' => $code, 'provisional_hash' => hash('sha256', $proof),
                 'source_generation' => ServiceTerminal::where('browser_hash', $browser)->value('generation'),
                 'identifier' => (string) random_int(100000, 999999),
-                'expires_at' => $now->addMinutes(5)->format('Y-m-d H:i:s.u'),
+                'expires_at' => $now->addMinutes(self::PAIRING_MINUTES)->format('Y-m-d H:i:s.u'),
             ]);
 
             return $created ? compact('code', 'proof') : null;
@@ -42,6 +44,17 @@ final class TerminalPairing
     public function cancel(string $browser, string $code): void
     {
         DB::table('terminal_pairings')->where('browser_hash', $browser)->where('code', $code)->delete();
+    }
+
+    public function endApprovalSession(#[SensitiveParameter] string $sessionId): void
+    {
+        $sessionHash = hash('sha256', $sessionId);
+        DB::transaction(function () use ($sessionHash) {
+            // Wait for any confirmation already holding the session before deleting its approval.
+            $until = $this->clock->now()->addMinutes(self::PAIRING_MINUTES);
+            $this->lockApprovalSession($sessionHash, $until->format('Y-m-d H:i:s.u'), signingOut: true);
+            DB::table('terminal_pairings')->where('approval_browser_hash', $sessionHash)->delete();
+        });
     }
 
     /** @return array<string, mixed>|null */
@@ -69,15 +82,20 @@ final class TerminalPairing
         $branch = $restaurant->branches()->whereNull('closed_at')->sharedLock()->findOrFail($branchId);
         $this->authorize($restaurant, $actor, $branch);
         $pair = DB::table('terminal_pairings')->where('code', $code)->lockForUpdate()->first();
-        abort_unless($pair && $this->live($pair) && ! $pair->revision, 409);
+        abort_unless($pair && ! $pair->revision, 409);
         $this->source($pair, $branch);
-        $browser = hash('sha256', session()->getId());
-        $revision = $this->revision($restaurant, $actor, $browser, $branch, $pair, $name);
+        // Sign-out only deletes approved pairings. Lock the session while this one is still
+        // unapproved, before issuing a revision or consuming a recovery code.
+        $sessionHash = hash('sha256', session()->getId());
+        $this->lockApprovalSession($sessionHash, $pair->expires_at);
+        abort_unless($this->live($pair), 409);
+        $revision = $this->revision($restaurant, $actor, $sessionHash, $branch, $pair, $name);
         if (! $confirmation) {
             return ['revision' => $revision, 'requires_mfa' => $actor->hasEnabledTwoFactorAuthentication(),
                 'name' => $name, 'restaurant' => $restaurant->name, 'branch' => $branch->label(), 'code' => $code];
         }
         abort_unless(hash_equals($revision, (string) $confirmation['revision']) && hash_equals($pair->identifier, (string) $confirmation['identifier']), 409);
+
         $key = 'terminal-confirmation:'.$actor->id;
         abort_if(RateLimiter::tooManyAttempts($key, 5), 429);
         try {
@@ -89,9 +107,9 @@ final class TerminalPairing
             RateLimiter::hit($key);
             abort(422, 'Check your account credentials.');
         }
-        $until = $this->clock->now()->addMinutes(5);
+        $until = $this->clock->now()->addMinutes(self::PAIRING_MINUTES);
         DB::table('terminal_pairings')->where('code', $code)->update([
-            'branch_id' => $branch->id, 'approved_by' => $actor->id, 'approval_browser_hash' => $browser, 'name' => $name,
+            'branch_id' => $branch->id, 'approved_by' => $actor->id, 'approval_browser_hash' => $sessionHash, 'name' => $name,
             'revision' => $revision, 'confirmed_until' => $until->format('Y-m-d H:i:s.u'),
         ]);
         abort_unless($this->live($pair), 409);
@@ -122,6 +140,18 @@ final class TerminalPairing
             $query->delete();
             abort_unless($this->live($pair), 409);
         });
+    }
+
+    private function lockApprovalSession(string $sessionHash, string $expiresAt, bool $signingOut = false): void
+    {
+        // Neither an older pairing nor a sign-out that waited for this row may shorten
+        // the deadline of a review issued in another tab. A closed session cannot reopen.
+        $locked = DB::affectingStatement('INSERT INTO terminal_approval_sessions (session_hash, expires_at, signed_out) VALUES (?, ?, ?)
+            ON CONFLICT (session_hash) DO UPDATE SET signed_out = excluded.signed_out,
+                expires_at = CASE WHEN excluded.expires_at > terminal_approval_sessions.expires_at
+                    THEN excluded.expires_at ELSE terminal_approval_sessions.expires_at END
+            WHERE excluded.signed_out OR NOT terminal_approval_sessions.signed_out', [$sessionHash, $expiresAt, $signingOut]);
+        abort_unless($locked === 1, 409);
     }
 
     private function source(stdClass $pair, Branch $branch): ?ServiceTerminal

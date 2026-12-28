@@ -3,12 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AreaCookiePurpose;
+use App\Exceptions\TerminalRevocationRequired;
 use App\Http\Middleware\SelectBrowserMode;
 use App\Http\PersonalServiceCookies;
 use App\Http\TerminalCookies;
-use App\Models\ServiceTerminal;
-use App\Services\DatabaseClock;
-use App\Services\PersonalServiceSessions;
+use App\Services\SwitchTerminalMode;
 use App\Services\TerminalPairing;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -18,7 +17,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response as Page;
 use Symfony\Component\HttpFoundation\Cookie;
@@ -58,34 +56,26 @@ final class TerminalModeController extends Controller
         return $response;
     }
 
-    public function switchMode(
-        Request $request,
-        PersonalServiceSessions $service, PersonalServiceCookies $serviceCookies, DatabaseClock $clock,
-    ): Response {
+    public function switchMode(Request $request, SwitchTerminalMode $switchMode, PersonalServiceCookies $serviceCookies): Response
+    {
         $request->validate(['confirmed' => 'accepted']);
+        try {
+            $switchMode->handle(
+                Auth::guard('web'),
+                leavingBrowser: $request->attributes->get('terminalBrowser'),
+                serviceSession: $serviceCookies->credential($request),
+                pendingLogin: $serviceCookies->credential($request, AreaCookiePurpose::PendingLogin),
+                passkeyChallenge: $serviceCookies->credential($request, AreaCookiePurpose::PasskeyChallenge),
+            );
+        } catch (TerminalRevocationRequired $error) {
+            abort(409, $error->getMessage());
+        }
+
         $enter = $request->routeIs('terminal.enter');
         $response = response()->noContent();
-        // Repeat cleanup on exit so a delayed personal login response cannot sign someone back in.
-        DB::transaction(function () use ($request, $response, $service, $serviceCookies, $clock) {
-            if ($browser = $request->attributes->get('terminalBrowser')) {
-                DB::table('terminal_pairings')->where('browser_hash', $browser)->delete();
-                $device = ServiceTerminal::where('browser_hash', $browser)->lockForUpdate()->first();
-                abort_if($device && $device->status($clock->now()) === 'authorized', 409, 'Revoke the terminal in Dashboard first.');
-            }
-            if ($attempt = $request->session()->get('login.attempt')) {
-                DB::table('account_login_attempts')->where('id', $attempt)->delete();
-            }
-            $service->cancelReplacedProofs($serviceCookies->credential($request, AreaCookiePurpose::PendingLogin),
-                $serviceCookies->credential($request, AreaCookiePurpose::PasskeyChallenge));
-            if ($credential = $serviceCookies->credential($request)) {
-                $service->end($credential);
-            }
-            foreach (AreaCookiePurpose::cases() as $purpose) {
-                $response->withCookie($serviceCookies->forget($request, $purpose));
-            }
-            Auth::guard('web')->logoutCurrentDevice();
-            $request->session()->invalidate();
-        });
+        foreach (AreaCookiePurpose::cases() as $purpose) {
+            $response->withCookie($serviceCookies->forget($request, $purpose));
+        }
 
         return $response->withCookie(Cookie::create(SelectBrowserMode::cookieName($request), $enter ? bin2hex(random_bytes(32)) : '',
             expire: $enter ? now()->addDays(400) : 1, secure: $request->isSecure(), httpOnly: true, sameSite: 'lax'));

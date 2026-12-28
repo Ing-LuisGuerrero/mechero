@@ -13,13 +13,13 @@ use App\Http\Responses\RegisterResponse;
 use App\Http\Responses\TwoFactorLoginResponse;
 use App\Models\PersonalServiceLoginAttempt;
 use App\Models\User;
+use App\Services\TerminalPairing;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -75,7 +75,7 @@ class FortifyServiceProvider extends ServiceProvider
         });
         Event::listen([Logout::class, CurrentDeviceLogout::class], static function (Logout|CurrentDeviceLogout $event): void {
             if ($event->guard === 'web' && request()->hasSession()) {
-                DB::table('terminal_pairings')->where('approval_browser_hash', hash('sha256', request()->session()->getId()))->delete();
+                app(TerminalPairing::class)->endApprovalSession(request()->session()->getId());
             }
         });
         Event::listen(TwoFactorAuthenticationChallenged::class, [CoordinateAccountSecurity::class, 'challenged']);

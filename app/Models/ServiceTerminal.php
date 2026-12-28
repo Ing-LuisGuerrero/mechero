@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Exceptions\TerminalRevocationRequired;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
@@ -47,6 +48,13 @@ class ServiceTerminal extends Model
     public function visibleAt(CarbonImmutable $now): bool
     {
         return ($this->revoked_at ?? $this->expiresAt())->addDays(30)->gt($now);
+    }
+
+    public function ensureCanLeaveMode(CarbonImmutable $now): void
+    {
+        if ($this->status($now) === 'authorized') {
+            throw new TerminalRevocationRequired('Revoke the terminal in Dashboard first.');
+        }
     }
 
     public function revoke(CarbonImmutable $now): void

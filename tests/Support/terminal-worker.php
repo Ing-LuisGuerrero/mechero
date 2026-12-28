@@ -9,7 +9,11 @@ use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Laravel\Fortify\Events\RecoveryCodeReplaced;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 require __DIR__.'/../../vendor/autoload.php';
@@ -23,6 +27,22 @@ config(['database.connections.pgsql.search_path' => $schema]);
 DB::purge();
 DB::statement("SET lock_timeout = '10s'");
 echo DB::scalar('SELECT pg_backend_pid()').PHP_EOL;
+if ($action === 'post') {
+    config(['session.driver' => 'database', 'terminal' => []]);
+    // A recovery code replacement fires an event even if the request later rolls back.
+    $replacements = 0;
+    Event::listen(RecoveryCodeReplaced::class, static function () use (&$replacements): void {
+        $replacements++;
+    });
+    [$url, $data, $cookie, $csrf, $binding] = $args;
+    $request = Request::create($url, 'POST', $data, [config('session.cookie') => $cookie], server: [
+        'HTTP_ORIGIN' => 'https://localhost', 'HTTP_X_CSRF_TOKEN' => $csrf, 'HTTP_X_DASHBOARD_CONTEXT' => $binding,
+    ]);
+    $kernel = $app->make(HttpKernel::class);
+    $response = $kernel->handle($request);
+    $kernel->terminate($request, $response);
+    exit(json_encode(['status' => $response->getStatusCode(), 'replacements' => $replacements], JSON_THROW_ON_ERROR));
+}
 try {
     if ($action === 'renew') {
         app(TerminalPairing::class)->complete(...$args);
