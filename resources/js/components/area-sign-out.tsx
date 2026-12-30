@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
     accountLoggedOut,
-    concealService as conceal,
+    concealService,
     notifyServiceTabs,
     useAccountLogout,
     useServiceLoginLock,
@@ -20,6 +20,7 @@ type Props =
           session: string;
           revision: string;
           refreshFloor?: () => void;
+          setChecking?: (checking: boolean) => void;
       };
 
 export default function AreaSignOut(props: Props) {
@@ -62,12 +63,14 @@ function ServiceSignOut({
     session,
     revision,
     refreshFloor,
-}: {
-    session: string;
-    revision: string;
-    refreshFloor?: () => void;
-}) {
+    setChecking,
+}: Extract<Props, { area: 'service' }>) {
     const lock = useServiceLoginLock();
+
+    function conceal(hidden: boolean) {
+        concealService(hidden);
+        setChecking?.(hidden);
+    }
 
     function leave() {
         conceal(true);
@@ -191,9 +194,9 @@ function ServiceSignOut({
             document.removeEventListener('visibilitychange', resume);
             for (const name of events)
                 window.removeEventListener(name, activity, true);
-            conceal(false);
+            concealService(false);
         };
-    }, [session, revision, refreshFloor]);
+    }, [session, revision, refreshFloor, setChecking]);
 
     async function signOut() {
         setPending(true);

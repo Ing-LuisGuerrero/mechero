@@ -1,6 +1,6 @@
 import {
-    useEffect,
     useId,
+    useLayoutEffect,
     useRef,
     useState,
     type PointerEvent,
@@ -24,6 +24,7 @@ export default function HoldButton({
     children,
     className,
     disabled,
+    payload,
     duration = 800,
     variant = 'default',
     onConfirm,
@@ -31,6 +32,7 @@ export default function HoldButton({
     children: ReactNode;
     className: string;
     disabled?: boolean;
+    payload?: string;
     duration?: number;
     variant?: 'default' | 'outline';
     onConfirm: () => void;
@@ -47,7 +49,7 @@ export default function HoldButton({
         hold.current = null;
         setArmed(null);
     }
-    useEffect(() => {
+    useLayoutEffect(() => {
         window.addEventListener('blur', cancel);
         document.addEventListener('visibilitychange', cancel);
         return () => {
@@ -55,7 +57,7 @@ export default function HoldButton({
             window.removeEventListener('blur', cancel);
             document.removeEventListener('visibilitychange', cancel);
         };
-    }, []);
+    }, [disabled, payload]);
 
     return (
         <Button

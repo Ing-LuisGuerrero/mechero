@@ -167,6 +167,277 @@ function isOrder(command: Command): command is OrderCommand {
     );
 }
 
+// A review identifies the contents of a round or checkout, not its price.
+// An item retry keeps its original operation, even if the line has moved on.
+function identity(intent: Operation | Command) {
+    if ('operation' in intent) return `retry:${intent.operation}`;
+    if ('review' in intent) return `${intent.action}:${intent.review}`;
+    if ('line' in intent)
+        return `${intent.action}:${intent.line}:${intent.version}`;
+    if (intent.action === 'add') return `add:${intent.product}`;
+    return intent.action;
+}
+
+export type BillAction = {
+    id: string;
+    intent: Operation | Command;
+    label: string;
+    hold?: number;
+    disabled?: boolean;
+};
+
+const hold: Partial<Record<Operation['action'], number>> = {
+    send: 800,
+    'request-payment': 800,
+    discard: 1200,
+    remove: 1200,
+    cancel: 1200,
+};
+
+function action(
+    intent: Operation | Command,
+    label: string,
+    evidence = '',
+): BillAction {
+    return {
+        id: `${identity(intent)}:${evidence}`,
+        intent,
+        label,
+        hold: hold[intent.action],
+    };
+}
+
+function canDiscard(orders: Orders, review: string) {
+    return (
+        orders.canOrder &&
+        !orders.awaitingPayment &&
+        orders.draft.length > 0 &&
+        orders.checkoutReview === review
+    );
+}
+
+function recoveryAction(command: Command, orders?: Orders) {
+    if (command.action === 'cancel')
+        return action({ action: 'view' }, 'Check bill', identity(command));
+    if (isRead(command)) return action(command, 'Reload bill', 'reload');
+    if (!orders || (isOrder(command) && !orders.canOrder)) return;
+    if (command.action === 'discard' && !canDiscard(orders, command.review))
+        return;
+    const labels = {
+        add: 'Retry add',
+        edit: 'Retry edit',
+        remove: 'Retry removal',
+        send: 'Retry send',
+        discard: 'Retry discard',
+        'request-payment': 'Retry bill request',
+        'resume-ordering': 'Retry resume',
+    };
+    return action(command, labels[command.action], 'retry');
+}
+
+// The parent keys this state by session, branch and visit. Only the target
+// and its evidence need to distinguish decisions within that lifetime.
+export function billActions(
+    state: BillState,
+    visit: Visit,
+    table: string,
+    canViewDetails: boolean,
+) {
+    const { snapshot, order, proposal } = state;
+    const stale =
+        !!snapshot &&
+        (snapshot.canViewDetails !== canViewDetails ||
+            snapshot.orders.canOrder !== visit.canOrder ||
+            !matchesVisit(snapshot.verifiedThrough, visit));
+    const orders = snapshot?.orders;
+    const task = state.read ?? state.transition ?? order;
+    const failed = task?.status === 'failed' ? task.command : undefined;
+    const recovery =
+        failed && (!stale || isRead(failed))
+            ? recoveryAction(stale ? { action: 'view' } : failed, orders)
+            : undefined;
+    const reconnect =
+        recovery &&
+        failed &&
+        (isRead(failed) || failed.action === 'add' || failed.action === 'edit');
+    const tableChanged =
+        orders?.cancellationReview !== undefined &&
+        (orders.guests !== visit.guests || orders.tableName !== table);
+    const issue =
+        state.review && tableChanged ? 'bill-changed' : state.receipt.issue;
+    const reviewChanges = issue === 'bill-changed';
+    const confirming = !!state.review && !reviewChanges;
+    const cancellation =
+        confirming && orders?.cancellationReview
+            ? {
+                  id: `cancel:${orders.cancellationReview}`,
+                  review: orders.cancellationReview,
+                  hold: hold.cancel,
+              }
+            : undefined;
+
+    const original = proposal && 'line' in proposal ? proposal.line : undefined;
+    const saved = orders?.canOrder
+        ? orders.draft.find((line) => line.id === original?.id)
+        : undefined;
+    const conflict =
+        saved &&
+        proposal &&
+        'line' in proposal &&
+        (proposal.kind !== 'edit' || proposal.line.version !== saved.version)
+            ? proposal.kind === 'remove'
+                ? action(
+                      {
+                          action: 'remove',
+                          line: saved.id,
+                          version: saved.version,
+                      },
+                      `Remove ${saved.quantity} × ${saved.name}`,
+                  )
+                : action(
+                      {
+                          action: 'edit',
+                          line: saved.id,
+                          version: saved.version,
+                          ...proposal.dish,
+                      },
+                      'Use proposed change',
+                  )
+            : undefined;
+    // The comparison becomes actionable only after leaving the editor.
+    // Until then, its version identifies the request to review the change.
+    const editor =
+        orders?.canOrder &&
+        (proposal?.kind === 'add' || proposal?.kind === 'edit')
+            ? {
+                  id:
+                      recovery?.id ??
+                      (conflict
+                          ? `review:${conflict.id}`
+                          : proposal.kind === 'add'
+                            ? `add:${proposal.product.id}`
+                            : `done:${proposal.line.id}`),
+                  review: !!conflict && !order,
+              }
+            : undefined;
+
+    const footer: BillAction[] = [];
+    if (orders && !conflict && !cancellation) {
+        const review = orders.checkoutReview;
+        if (reviewChanges) {
+            footer.push(
+                action(
+                    { action: 'view' },
+                    'Review changes',
+                    orders.cancellationReview ?? review ?? orders.review,
+                ),
+            );
+        } else {
+            if (orders.canOrder && orders.draft.length) {
+                footer.push({
+                    ...action(
+                        { action: 'send', review: orders.review },
+                        'Send to preparation',
+                    ),
+                    disabled: orders.draft.some((line) => !line.available),
+                });
+            }
+            if (orders.cancellationReview) {
+                footer.push(
+                    action(
+                        { action: 'review-bill' },
+                        'Cancel bill',
+                        orders.cancellationReview,
+                    ),
+                );
+            } else if (review) {
+                if (orders.awaitingPayment)
+                    footer.push(
+                        action(
+                            { action: 'resume-ordering', review },
+                            'Resume ordering',
+                        ),
+                    );
+                else if (!confirming)
+                    footer.push(
+                        action(
+                            { action: 'review-bill' },
+                            'Guest requested bill',
+                            review,
+                        ),
+                    );
+                else if (!orders.draft.length)
+                    footer.push(
+                        action(
+                            { action: 'request-payment', review },
+                            'Confirm bill request',
+                        ),
+                    );
+                else if (canDiscard(orders, review))
+                    footer.push(
+                        action(
+                            { action: 'discard', review },
+                            'Discard unsent items',
+                        ),
+                    );
+            }
+        }
+    }
+    // Never replace the evidence on an old gesture with the current version.
+    // The menu and line controls supply a payload, not a signed review.
+    function permits(intent: Operation | Command) {
+        if (task && task.status !== 'failed') return false;
+        if (recovery) return recovery.intent === intent;
+        if (intent.action === 'view') return true;
+        if (stale || !orders) return false;
+        if (intent.action === 'cancel')
+            return intent.review === cancellation?.review;
+        if ('review' in intent || intent.action === 'review-bill')
+            return footer.some(
+                (choice) => choice.intent === intent && !choice.disabled,
+            );
+        if (conflict) return conflict.intent === intent;
+        if (
+            !orders.canOrder ||
+            confirming ||
+            reviewChanges ||
+            'operation' in intent
+        )
+            return false;
+        return intent.action === 'add'
+            ? orders.menu.some((product) => product.id === intent.product)
+            : orders.draft.some(
+                  (line) =>
+                      line.id === intent.line &&
+                      line.version === intent.version,
+              );
+    }
+    return {
+        stale,
+        task,
+        recovery,
+        reconnect,
+        permits,
+        tableChanged,
+        issue,
+        reviewChanges,
+        confirming,
+        cancellation,
+        original,
+        saved,
+        conflict: editor ? undefined : conflict,
+        editor,
+        // The first menu opens directly from the floor. Regaining access to
+        // ordering on this visit replaces controls such as Resume ordering.
+        menuGuard: {
+            identity: visit.canOrder ? 'menu' : 'locked',
+            guardOnMount: false,
+        },
+        footer,
+        footerId: footer.map((choice) => choice.id).join('|'),
+    };
+}
+
 // Only an item receipt can advance the editor's baseline. Keep any input
 // typed since autosave sent the command, including its unnormalized note.
 function savedProposal(
@@ -213,39 +484,62 @@ function receive(state: BillState, reply: Reply): BillState {
 
     if (isRead(command)) {
         if (state.read?.command !== command) return state;
-        const resumed = orders.canOrder && !state.snapshot?.orders.canOrder;
+        const prior = state.snapshot?.orders;
+        const resumed = orders.canOrder && !prior?.canOrder;
         const checking =
             command.action === 'review-bill' &&
             !receipt.issue &&
             !orders.awaitingPayment;
-        // Only an explicit check opens a review. A refresh may keep the
-        // purpose of an unresolved order, never authorize a new confirmation.
-        const review = checking
-            ? (orders.cancellationReview ?? orders.checkoutReview ?? undefined)
-            : state.order && state.review === orders.checkoutReview
+        // A read can disprove a discard, never confirm it. A send still needs
+        // its original receipt, even when the draft is now empty.
+        const expiredDiscard =
+            state.order?.command.action === 'discard' &&
+            !canDiscard(orders, state.order.command.review);
+        const current =
+            orders.cancellationReview ?? orders.checkoutReview ?? undefined;
+        const keepReview =
+            !state.transition &&
+            (reply.refresh || !!state.order) &&
+            state.review === current;
+        // Entering a payment pause replaces the entire set of actions. Within
+        // the same phase, even an unchanged total can hide a new decision.
+        const samePhase = prior?.awaitingPayment === orders.awaitingPayment;
+        const expected = prior?.awaitingPayment
+            ? prior.checkoutReview
+            : reply.refresh && !state.order
               ? state.review
               : undefined;
+        const changed =
+            expiredDiscard || (samePhase && !!expected && expected !== current);
         return {
             ...next,
             read: undefined,
-            review,
+            review: !changed && (checking || keepReview) ? current : undefined,
             transition:
                 state.transition?.command.action !== 'cancel' &&
                 state.transition?.command.review === orders.checkoutReview
                     ? state.transition
                     : undefined,
-            order:
-                state.order?.command.action === 'discard' &&
-                !orders.awaitingPayment &&
-                !orders.checkoutReview
-                    ? undefined
-                    : state.order,
-            panel: resumed ? 'menu' : state.panel,
-            receipt:
-                reply.refresh && !state.receipt.issue ? state.receipt : receipt,
+            order: expiredDiscard ? undefined : state.order,
+            panel: changed ? 'ticket' : resumed ? 'menu' : state.panel,
+            receipt: changed
+                ? { issue: 'bill-changed' }
+                : reply.refresh &&
+                    (!state.receipt.issue ||
+                        (samePhase && state.receipt.issue === 'bill-changed'))
+                  ? state.receipt
+                  : receipt,
         };
     }
 
+    // A payment pause rejects unrelated writes before looking up receipts.
+    // Only a rejected Resume disputed the paused review itself.
+    if (
+        orders.awaitingPayment &&
+        command.action !== 'resume-ordering' &&
+        receipt.issue === 'bill-changed'
+    )
+        next.receipt = {};
     if (isOrder(command)) {
         if (state.order?.command !== command) return state;
         if (receipt.issue === 'changed') {
@@ -261,7 +555,9 @@ function receive(state: BillState, reply: Reply): BillState {
         // A payment rejection happens before receipt lookup. It cannot settle
         // an earlier attempt whose response was lost.
         const paused =
-            state.order.status === 'reconnecting' && orders.awaitingPayment;
+            command.action !== 'discard' &&
+            state.order.status === 'reconnecting' &&
+            orders.awaitingPayment;
         const checkout =
             state.review &&
             state.review === state.snapshot?.orders.checkoutReview &&

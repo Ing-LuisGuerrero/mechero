@@ -6,6 +6,7 @@ use App\Data\OrderInput;
 use App\Enums\BillCancellationReason;
 use App\Enums\OrderAction;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -13,6 +14,12 @@ final class OrderRequest
 {
     public static function from(Request $request): OrderInput
     {
+        $originalNote = $request->input('note');
+        if (is_string($originalNote)) {
+            $note = Str::trim($originalNote);
+            $request->merge(['note' => $note === '' ? null : $note]);
+        }
+
         $data = $request->validate([
             'bill' => 'required|integer:strict|min:1',
             'action' => ['required', Rule::enum(OrderAction::class)],
@@ -28,7 +35,7 @@ final class OrderRequest
         $data['action'] = OrderAction::from($data['action']);
         if ($data['action'] === OrderAction::Cancel) {
             $data['reason'] = BillCancellationReason::from($data['reason']);
-            if (! $data['reason']->acceptsNote($data['note'] ?? null)) {
+            if (! $data['reason']->acceptsNote($originalNote)) {
                 throw ValidationException::withMessages(['note' => 'Enter a note with visible text and no null characters.']);
             }
         }

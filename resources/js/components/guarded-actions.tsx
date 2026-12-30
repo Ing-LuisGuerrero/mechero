@@ -1,33 +1,50 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
-// Start each replacement set of actions disabled, even when a floor update
-// remounts the ticket. A repeated tap must not activate the new control.
+// Replace only the controls, never their editor. Busy interrupts a gesture
+// without starting another delay for the same decision.
 export default function GuardedActions({
     children,
-    guarded,
+    identity,
+    guardOnMount = true,
     busy = false,
     className,
 }: {
     children: ReactNode;
-    guarded: boolean;
+    identity: string;
+    guardOnMount?: boolean;
     busy?: boolean;
     className: string;
 }) {
-    const [settling, setSettling] = useState(guarded);
+    const [ready, setReady] = useState(guardOnMount ? undefined : identity);
     const pressed = useRef<HTMLButtonElement | null>(null);
-    useEffect(() => {
-        if (!settling) return;
-        const timer = window.setTimeout(() => setSettling(false), 500);
+    useLayoutEffect(() => {
+        if (ready === identity) return;
+        setReady(undefined);
+        const timer = window.setTimeout(() => setReady(identity), 500);
         return () => window.clearTimeout(timer);
-    }, [settling]);
+    }, [identity, ready]);
+    useLayoutEffect(() => {
+        const interrupt = () => {
+            pressed.current = null;
+        };
+        window.addEventListener('blur', interrupt);
+        document.addEventListener('visibilitychange', interrupt);
+        return () => {
+            interrupt();
+            window.removeEventListener('blur', interrupt);
+            document.removeEventListener('visibilitychange', interrupt);
+        };
+    }, [identity, busy]);
     return (
         <fieldset
+            key={busy ? 'busy' : identity}
             className={className}
-            disabled={busy || settling}
+            disabled={busy || ready !== identity}
             onPointerDownCapture={(event) => {
-                pressed.current = (event.target as Element).closest(
-                    'button:enabled',
-                );
+                pressed.current =
+                    event.isPrimary && event.button === 0
+                        ? (event.target as Element).closest('button:enabled')
+                        : null;
             }}
             onPointerCancelCapture={() => {
                 pressed.current = null;

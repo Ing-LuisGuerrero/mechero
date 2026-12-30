@@ -54,6 +54,21 @@ beforeEach(function () {
 
         return $this->sessions->unlock($this->team, $key, $names[$name], $pin);
     };
+    $this->openOwnerVisit = function () {
+        $this->branch->forceFill(['table_service' => true])->save();
+        $table = $this->branch->tables()->create(['name' => '5']);
+        $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+        $browser = bin2hex(random_bytes(32));
+        ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+        $this->withCredentials()->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+        $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf']);
+        ($this->unlock)('first', 'Sonia', '731905');
+        $screen = ($this->screen)()['actor']['screen'];
+        $visit = $this->postJson('https://localhost/terminal/bills', compact('screen') + ['table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])
+            ->assertJsonPath('actor.opened', true)->json('actor.tables.0.visit.historyId');
+
+        return [$screen, $visit, $table];
+    };
 });
 
 it('binds ticket polling to an unlocked screen without renewing it or granting Service entry', function () {
@@ -132,18 +147,28 @@ it('reads the entire active visit across midnight without mixing branches or reu
     $this->assertDatabaseCount('guest_count_changes', 2);
 });
 
+it('rejects null characters anywhere in a terminal cancellation note before trimming', function () {
+    [$screen, $bill] = ($this->openOwnerVisit)();
+    $this->team->forceFill(['currency' => 'MXN'])->save();
+    $product = $this->team->products()->create(['name' => 'Water', 'category_id' => $this->team->categories()->create(['name' => 'Drinks'])->id, 'price' => '10', 'currency' => 'MXN']);
+    $product->publish($product->draftRevision());
+    $orders = 'https://localhost/terminal/orders';
+    $review = $this->postJson($orders, compact('screen', 'bill') + [
+        'action' => 'add', 'operation' => (string) Str::uuid(), 'product' => $product->id, 'quantity' => 1, 'note' => '  No ice ',
+    ])->assertOk()->json('actor.orders.cancellationReview');
+    $cancel = compact('screen', 'bill', 'review') + ['action' => 'cancel', 'reason' => 'other'];
+    foreach (["Patio\0", "\0Patio", "Pa\0tio"] as $note) {
+        $this->postJson($orders, $cancel + compact('note'))->assertUnprocessable()->assertJsonValidationErrors('note');
+    }
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $bill, 'visit_ended_at' => null])
+        ->assertDatabaseHas('order_lines', ['bill_id' => $bill, 'round_id' => null, 'note' => 'No ice']);
+    $this->postJson($orders, $cancel + ['note' => ' Patio '])->assertJsonPath('actor.orders.cancelled', true);
+    $this->assertDatabaseHas('bill_cancellations', ['bill_id' => $bill, 'note' => 'Patio']);
+});
+
 it('rechecks the current assignment, role and terminal screen on every history read without extending the session', function () {
-    $this->branch->forceFill(['table_service' => true])->save();
-    $table = $this->branch->tables()->create(['name' => '5']);
-    $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
-    $browser = bin2hex(random_bytes(32));
-    ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
-    $this->withCredentials()->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
-    $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf']);
-    ($this->unlock)('first', 'Sonia', '731905');
-    $owner = ($this->screen)()['actor']['screen'];
+    [$owner, $visit, $table] = ($this->openOwnerVisit)();
     $url = 'https://localhost/terminal/bills';
-    $visit = $this->postJson($url, ['screen' => $owner, 'table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])->assertJsonPath('actor.opened', true)->json('actor.tables.0.visit.historyId');
     $history = "$url/$visit/history";
     $this->getJson($history)->assertUnprocessable();
     $this->getJson("$url/9223372036854775808/history?screen=$owner")->assertNotFound();

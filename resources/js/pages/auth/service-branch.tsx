@@ -22,6 +22,7 @@ export default function ServiceBranch({
     }) {
     const { url } = usePage();
     const [floor, setFloor] = useState<Floor>(workspace);
+    const [checking, setChecking] = useState(true);
     const generation = useRef(0);
     const invalidated = useRef(0);
     const refreshFloor = useCallback(async () => {
@@ -187,7 +188,7 @@ export default function ServiceBranch({
                 {...floor}
                 personalSession={session}
                 saveSeating={saveSeating}
-                orderRequest={orderRequest}
+                orderRequest={checking ? undefined : orderRequest}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">
@@ -200,6 +201,7 @@ export default function ServiceBranch({
                     session={session}
                     revision={revision}
                     refreshFloor={refreshFloor}
+                    setChecking={setChecking}
                 />
             </ServiceWorkspace>
         </>

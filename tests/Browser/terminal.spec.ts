@@ -552,10 +552,10 @@ async function checkExhaustedAutosave(page: Page) {
     await note.fill('No');
     await expect(drawer.getByText('Reconnecting…')).toBeVisible();
     await note.fill('No onion');
-    await expect(drawer.getByText('Retry', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Retry edit', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(note).toHaveValue('No onion');
-    await click('Retry');
+    await click('Retry edit');
     await click('Done · 240.00');
     await expect(page.getByText('No onion', { exact: true })).toBeVisible();
     expect(edits).toHaveLength(5);
@@ -631,13 +631,13 @@ async function checkOrders(terminal: Page, personal: Page) {
     await expect(dialog).toBeVisible();
     adding.resolve();
     await expect(dialog.getByText('Reconnecting…')).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    await expect(button(personal, 'Retry add')).toBeEnabled();
     expect(attempts).toHaveLength(3);
     await expect(dialog.getByLabel('Note (optional)')).toHaveValue('No onion');
     await expect(dialog.getByLabel('Quantity', { exact: true })).toHaveValue(
         '2',
     );
-    await click(personal, 'Retry');
+    await click(personal, 'Retry add');
     await expect(dialog).toBeHidden();
     expect(attempts).toHaveLength(4);
     expect(new Set(attempts).size).toBe(1);
@@ -659,9 +659,7 @@ async function checkOrders(terminal: Page, personal: Page) {
     await interrupted.promise;
     await personal.context().setOffline(true);
     try {
-        await expect(
-            personal.getByRole('button', { name: 'Retry', exact: true }),
-        ).toBeVisible();
+        await expect(button(personal, 'Retry edit')).toBeVisible();
     } finally {
         await personal.context().setOffline(false);
     }
@@ -889,7 +887,7 @@ async function checkOrders(terminal: Page, personal: Page) {
         { times: 3 },
     );
     await click(terminal, 'Quick add Water');
-    const retry = terminal.getByRole('button', { name: 'Retry', exact: true });
+    const retry = button(terminal, 'Retry add');
     await expect(retry).toBeEnabled();
     expect(Date.now() - deniedAt).toBeGreaterThanOrEqual(1000);
     expect(waterAttempts).toHaveLength(2);
@@ -1784,6 +1782,22 @@ test('an owner cancels only the reviewed visit, including a waiter’s draft, in
         const note = owner.getByLabel('Note (required)');
         await note.fill('Moved');
         await expect(confirm).toBeEnabled();
+        await confirm.press('Enter');
+        await expect(confirm).toHaveAccessibleDescription(
+            'Press again to confirm',
+        );
+        // An input update can change the submitted note without blurring the button.
+        await note.evaluate((input: HTMLInputElement) => {
+            input.setRangeText(
+                ' to the patio',
+                input.value.length,
+                input.value.length,
+            );
+            input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        });
+        await expect(note).toHaveValue('Moved to the patio');
+        await expect(confirm).toBeFocused();
+        await expect(confirm).toHaveAccessibleDescription('Hold to confirm');
         await note.fill(' \u200b\u2800\u2066 ');
         await expect(confirm).toBeDisabled();
         await note.fill('Moved\0 to the patio');
@@ -1902,12 +1916,12 @@ test('checking an uncertain cancellation can retry the read but requires a fresh
     await confirm.press('Enter');
     await confirm.press('Enter');
     await expect(button(page, 'Check bill')).toBeEnabled();
-    await expect(button(page, 'Retry')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Retry/ })).toHaveCount(0);
     await button(page, 'Check bill').click();
     await expect(page.getByRole('alert')).toContainText(
         'Could not load the bill',
     );
-    await button(page, 'Retry').click();
+    await button(page, 'Reload bill').click();
     await expect(button(page, 'Cancel bill')).toBeEnabled();
     await expect(confirm).toHaveCount(0);
     await button(page, 'Cancel bill').click();
@@ -2370,11 +2384,11 @@ test('an unconfirmed add keeps its operation through a failed bill refresh after
     await expect(page.getByRole('alert')).toContainText(
         'Could not load the bill',
     );
-    await button(page, 'Retry').click();
+    await button(page, 'Reload bill').click();
     await expect(note).toHaveValue('Extra cheese');
     await expect(note).not.toBeEditable();
     expect(writes).toHaveLength(1);
-    await button(page, 'Retry').click();
+    await button(page, 'Retry add').click();
     await expect(page.getByRole('dialog')).toBeHidden();
     expect(writes).toHaveLength(2);
     expect(writes[1].postDataJSON()).toEqual(writes[0].postDataJSON());
@@ -2398,6 +2412,45 @@ async function loseWriteReplies(page: Page, loss: 'before' | 'after') {
     return writes;
 }
 
+test('reconnecting can replay an edit with its original ID but cannot remove the item', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Agate');
+    await button(page, 'Open menu · Agate').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    for (const [action, retry, result] of [
+        ['Increase Water', 'Retry edit', '2 × Water'],
+        ['Remove Water', 'Retry removal', 'Unsent · 0'],
+    ]) {
+        const writes: Request[] = [];
+        await page.route('**/orders', async (route) => {
+            writes.push(route.request());
+            if (writes.length > 3) return route.continue();
+            if (writes.length === 3) await context.setOffline(true);
+            await route.abort('internetdisconnected');
+        });
+        await button(page, action).click();
+        const recover = button(page, retry);
+        await expect(recover).toBeEnabled();
+        await context.setOffline(false);
+        if (action === 'Remove Water') {
+            await recover.press('Enter');
+            await expect(recover).toHaveAccessibleDescription(
+                'Press again to confirm',
+            );
+            expect(writes).toHaveLength(3);
+            await recover.press('Enter');
+        }
+        await expect(page.getByText(result)).toBeVisible();
+        expect(writes.map((r) => r.postDataJSON())).toEqual(
+            Array(4).fill(writes[0].postDataJSON()),
+        );
+        await page.unrouteAll({ behavior: 'wait' });
+    }
+});
+
 for (const [action, loss, table] of [
     ['Increase', 'before', 'Pine'],
     ['Remove', 'before', 'Maple'],
@@ -2416,7 +2469,10 @@ for (const [action, loss, table] of [
         await reviewOrder(page);
         const writes = await loseWriteReplies(page, loss);
         await button(page, `${action} Burger`).click();
-        const retry = button(page, 'Retry');
+        const retry = button(
+            page,
+            action === 'Remove' ? 'Retry removal' : 'Retry edit',
+        );
         await expect(retry).toBeVisible();
         await correctGuests(peer, table, '3', '4');
         const view = page.waitForResponse('**/orders');
@@ -2427,7 +2483,13 @@ for (const [action, loss, table] of [
             page.getByRole('button', { name: /Send to preparation/ }),
         ).toHaveCount(0);
         expect(writes).toHaveLength(3);
-        await retry.click();
+        if (action === 'Remove') {
+            await retry.click();
+            await expect(retry).toHaveAccessibleDescription('Hold to confirm');
+            expect(writes).toHaveLength(3);
+            await retry.press('Enter');
+            await retry.press('Enter');
+        } else await retry.click();
         await expect(button(page, 'Back to menu')).toBeEnabled();
         const result = action === 'Remove' ? 'Unsent · 0' : '2 × Burger';
         await expect(page.getByText(result)).toBeVisible();
@@ -2481,7 +2543,7 @@ test('a waiter without bill details recovers the send receipt and routing warnin
         await peer.goto(page.url());
         const writes = await loseWriteReplies(page, 'after');
         await hold(page, 'Send to preparation · 120.00');
-        const retry = button(page, 'Retry');
+        const retry = button(page, 'Retry send');
         await expect(retry).toBeEnabled();
         await correctGuests(peer, 'Cedar', '3', '4');
         const view = page.waitForResponse('**/orders');
@@ -2491,7 +2553,7 @@ test('a waiter without bill details recovers the send receipt and routing warnin
         expect(bill.rounds).toBeUndefined();
         await expect(retry).toBeEnabled();
         expect(writes).toHaveLength(3);
-        await retry.click();
+        await hold(page, 'Retry send');
         await expect(page.getByText(/Round 1 was already sent/)).toContainText(
             'Kitchen is inactive. Sent Burger to General preparation.',
         );
@@ -2531,7 +2593,7 @@ test('a vanished removal cannot hide a conflict on the next line', async ({
     ).toBeVisible();
     await button(peer, 'Remove Burger').click();
     await expect(peer.getByText('Unsent · 1')).toBeVisible();
-    await button(page, 'Use proposed change').click();
+    await button(page, 'Remove 2 × Burger').click({ delay: 1300 });
     await expect(
         page.getByText(/removed or sent on another device/),
     ).toBeVisible();
@@ -2546,8 +2608,17 @@ test('a vanished removal cannot hide a conflict on the next line', async ({
     await expect(page.getByText('Proposed: Remove item')).toBeVisible();
     await button(peer, 'Increase Water').click();
     await expect(peer.getByText('3 × Water')).toBeVisible();
-    await button(page, 'Use proposed change').click();
+    const remove = button(page, 'Remove 2 × Water');
+    await expect(remove).toBeEnabled();
+    const box = (await remove.boundingBox())!;
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    await remove.click({ delay: 1300 });
     await expect(page.getByText('Saved: 3 · No note')).toBeVisible();
+    await page.clock.runFor(179);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.clock.runFor(321);
     await button(page, 'Keep saved').click();
     await expect(page.getByText('3 × Water')).toBeVisible();
     await expect(page.getByText('Unsent · 1')).toBeVisible();
@@ -2566,6 +2637,253 @@ async function requestPayment(tab: Page) {
     await hold(tab, 'Confirm bill request');
     await expect(button(tab, 'Resume ordering')).toBeEnabled();
 }
+
+test.describe('A replacement action requires a fresh gesture', () => {
+    test.use({
+        hasTouch: true,
+        reducedMotion: 'reduce',
+        viewport: { width: 375, height: 812 },
+    });
+
+    test('two taps on a shared terminal cannot resume a newer bill request at the same total', async ({
+        page,
+        browser,
+        baseURL,
+    }) => {
+        const peer = await browser.newPage({
+            baseURL,
+            ignoreHTTPSErrors: true,
+        });
+        await openService(page, peer);
+        await startOwnerVisit(peer, 'Topaz');
+        await sendFirstRound(peer, 'Topaz');
+        await requestPayment(peer);
+        await unlock(page, 'Inés Luna', '731905');
+        await button(page, 'View bill details · Topaz').click();
+        const resume = button(page, 'Resume ordering');
+        await expect(resume).toBeEnabled();
+        const now = Date.now();
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(now + 1000);
+        await button(peer, 'Resume ordering').click();
+        await reviewOrder(peer);
+        await requestPayment(peer);
+        const requests: Request[] = [];
+        page.on('request', (r) => {
+            if (r.url().endsWith('/orders')) requests.push(r);
+        });
+        const box = (await resume.boundingBox())!;
+        const tap = () =>
+            page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        await tap();
+        await expect(page.getByText(/This bill changed/)).toBeVisible();
+        await page.clock.runFor(180);
+        await tap();
+        await page.clock.runFor(319);
+        const review = button(page, 'Review changes');
+        await expect(review).toBeDisabled();
+        await page.clock.runFor(1);
+        await expect(review).toBeEnabled();
+        await expect(page.getByText('MXN 120.00')).toBeVisible();
+        expect(requests).toHaveLength(1);
+        await peer.reload();
+        await expect(button(peer, 'View bill details · Topaz')).toBeVisible();
+        await review.tap();
+        await expect(resume).toBeDisabled();
+        await page.clock.runFor(500);
+        await resume.tap();
+        await expect(page.getByLabel('Search menu')).toBeVisible();
+        expect(requests.map((r) => r.postDataJSON().action)).toEqual([
+            'resume-ordering',
+            'view',
+            'resume-ordering',
+        ]);
+        expect(requests[2].postDataJSON().review).not.toBe(
+            requests[0].postDataJSON().review,
+        );
+        await peer.close();
+    });
+
+    test('a poll that replaces a paused bill request invalidates a pending Resume at the same total', async ({
+        page,
+        context,
+    }) => {
+        await page.clock.install();
+        await startOwnerVisit(page, 'Ruby');
+        await sendFirstRound(page, 'Ruby');
+        await requestPayment(page);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(peer, 'View bill details · Ruby').click();
+        const writes = await loseWriteReplies(page, 'before');
+        const resume = button(page, 'Resume ordering');
+        await resume.tap();
+        await expect(button(page, 'Retry resume')).toBeEnabled();
+        await button(peer, 'Resume ordering').click();
+        await reviewOrder(peer);
+        await requestPayment(peer);
+
+        const check = page.waitForResponse('**/orders');
+        await page.clock.fastForward(15000);
+        expect((await (await check).json()).awaitingPayment).toBe(true);
+        const review = button(page, 'Review changes');
+        await expect(review).toBeEnabled();
+        await expect(button(page, 'Retry resume')).toHaveCount(0);
+        await expect(resume).toHaveCount(0);
+        await expect(page.getByText('MXN 120.00')).toBeVisible();
+        await review.tap();
+        await expect(resume).toBeEnabled();
+        expect(writes).toHaveLength(3);
+        await resume.tap();
+        await expect(page.getByLabel('Search menu')).toBeVisible();
+        expect(writes[3].postDataJSON().review).not.toBe(
+            writes[0].postDataJSON().review,
+        );
+    });
+
+    for (const [loss, table] of [
+        ['before', 'Orchid'],
+        ['after', 'Marigold'],
+    ] as const) {
+        test(`reloading a bill after losing discard replies ${loss} commit cannot discard again`, async ({
+            page,
+            context,
+        }) => {
+            await startOwnerVisit(page, table);
+            await sendFirstRound(page, table);
+            const peer = await context.newPage();
+            await peer.goto(page.url());
+            await button(page, 'Back to menu').click();
+            await button(page, 'Quick add Water').click();
+            await reviewOrder(page);
+            await button(page, 'Guest requested bill').click();
+            const writes = await loseWriteReplies(page, loss);
+            const discard = button(page, 'Discard unsent items');
+            await expect(discard).toBeEnabled();
+            await discard.press('Enter');
+            await discard.press('Enter');
+            const recovery = page.getByRole('alert').getByRole('button');
+            await expect(recovery).toHaveAccessibleName('Retry discard');
+            await expect(recovery).toBeEnabled();
+            await correctGuests(peer, table, '3', '4');
+            await page.route(
+                '**/orders',
+                (route) => route.fulfill({ status: 503 }),
+                { times: 1 },
+            );
+            await refreshFloor(page);
+            await expect(
+                page.getByText('Could not load the bill.'),
+            ).toBeVisible();
+            await expect(recovery).toHaveAccessibleName('Reload bill');
+            await expect(recovery).toBeEnabled();
+            const now = Date.now();
+            await page.clock.install({ time: now });
+            await page.clock.pauseAt(now + 1000);
+            const box = (await recovery.boundingBox())!;
+            const tap = () =>
+                page.touchscreen.tap(
+                    box.x + box.width / 2,
+                    box.y + box.height / 2,
+                );
+            const reload = page.waitForResponse('**/orders');
+            await tap();
+            expect((await (await reload).json()).guests).toBe(4);
+            await expect(
+                page.getByText('Could not load the bill.'),
+            ).toBeHidden();
+            const retry = button(page, 'Retry discard');
+            if (loss === 'after') {
+                await expect(page.getByText(/This bill changed/)).toBeVisible();
+                await expect(recovery).toHaveCount(0);
+                await page.clock.runFor(500);
+                await button(page, 'Review changes').tap();
+                await expect(page.getByText('Unsent · 0')).toBeVisible();
+                await expect(button(page, 'Confirm bill request')).toHaveCount(
+                    0,
+                );
+            } else {
+                await page.clock.runFor(179);
+                await tap();
+                await expect(retry).toBeDisabled();
+                await page.clock.runFor(321);
+                await retry.tap();
+                await expect(retry).toHaveAccessibleDescription(
+                    'Hold to confirm',
+                );
+            }
+            expect(writes).toHaveLength(3);
+            await page.clock.resume();
+            await button(peer, `Open menu · ${table}`).click();
+            await reviewOrder(peer);
+            await expect(
+                peer.getByText(loss === 'before' ? '1 × Water' : 'Unsent · 0'),
+            ).toBeVisible();
+            if (loss === 'before') {
+                await retry.press('Enter');
+                await expect(retry).toHaveAccessibleDescription(
+                    'Press again to confirm',
+                );
+                await retry.press('Enter');
+                await expect(
+                    page.getByText('Review the confirmed total'),
+                ).toBeVisible();
+                expect(writes[3].postDataJSON()).toEqual(
+                    writes[0].postDataJSON(),
+                );
+            }
+            await expect(page.getByText('MXN 120.00')).toBeVisible();
+        });
+    }
+
+    test('a repeated conflict reveals the new quantity and requires a new removal hold', async ({
+        page,
+        context,
+    }) => {
+        await startOwnerVisit(page, 'Opal');
+        await button(page, 'Open menu · Opal').click();
+        await button(page, 'Quick add Water').click();
+        await reviewOrder(page);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(peer, 'Open menu · Opal').click();
+        await reviewOrder(peer);
+        await button(peer, 'Edit Water').click();
+        await button(peer, 'Add note').click();
+        await peer
+            .getByLabel('Note (optional)')
+            .fill('WITHOUT LIME. '.repeat(71));
+        await button(peer, 'Increase quantity').click();
+        await button(peer, 'Done · 20.00').click();
+        await button(page, 'Remove Water').click();
+        await expect(page.getByText(/^Saved: 2/)).toBeVisible();
+        await button(peer, 'Increase Water').click();
+        await expect(peer.getByText('3 × Water')).toBeVisible();
+        const choice = button(page, 'Remove 2 × Water');
+        await choice.scrollIntoViewIfNeeded();
+        await expect(
+            page.getByText(/Water changed on another device/),
+        ).not.toBeInViewport();
+        await choice.click({ delay: 1300 });
+        await expect(page.getByText(/^Saved: 3/)).toBeVisible();
+        await expect(
+            page.getByText(/Water changed on another device/),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(
+            page.getByRole('heading', {
+                name: 'Water changed on another device',
+            }),
+        ).toBeFocused();
+        const remove = button(page, 'Remove 3 × Water');
+        await expect(remove).toBeDisabled();
+        await remove.tap();
+        await expect(remove).toHaveAccessibleDescription('Hold to confirm');
+        await remove.click({ delay: 1300 });
+        await expect(page.getByText('Unsent · 0')).toBeVisible();
+        await button(peer, 'Refresh bill').click();
+        await expect(peer.getByText('Unsent · 0')).toBeVisible();
+    });
+});
 
 for (const [action, table, total] of [
     ['Send to preparation · 10.00', 'Dahlia', '130.00'],
@@ -2586,7 +2904,13 @@ for (const [action, table, total] of [
         await expect(resolve).toBeEnabled();
         await resolve.press('Enter');
         await resolve.press('Enter');
-        await button(page, 'Retry').click();
+        const retry = button(
+            page,
+            action.startsWith('Send') ? 'Retry send' : 'Retry discard',
+        );
+        await expect(retry).toBeEnabled();
+        await retry.press('Enter');
+        await retry.press('Enter');
         await expect(button(page, 'Confirm bill request')).toBeEnabled();
         await expect(page.getByText(`MXN ${total}`)).toBeVisible();
         expect(writes.map((write) => write.postDataJSON())).toEqual(
@@ -2659,6 +2983,203 @@ test('a long ticket reveals each send result without moving on a poll', async ({
     await hold(page, 'Send to preparation · 200.00');
     await expect(page.getByText('Round 1 sent.')).toBeInViewport({ ratio: 1 });
     await expect(page.getByText('MXN 200.00')).toBeVisible();
+});
+
+test('the total review and payment pause come into view even at the end of a long ticket', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await startOwnerVisit(page, 'Ivory');
+    await button(page, 'Open menu · Ivory').click();
+    for (let i = 0; i < 15; i++) await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    await hold(page, 'Send to preparation · 150.00');
+    await button(page, 'Back to menu').click();
+    await button(page, 'Quick add Burger').click();
+    await reviewOrder(page);
+    await button(page, 'Guest requested bill').click();
+    const last = page.getByText('1 × Water').last();
+    const discard = button(page, 'Discard unsent items');
+    await expect(discard).toBeEnabled();
+    await last.scrollIntoViewIfNeeded();
+    await expect(page.getByText('You have unsent items')).not.toBeInViewport();
+    await discard.click({ delay: 1300 });
+    await expect(page.getByText('Review the confirmed total')).toBeFocused();
+    await expect(page.getByText(/Confirming pauses orders/)).toBeInViewport({
+        ratio: 1,
+    });
+    await last.scrollIntoViewIfNeeded();
+    await hold(page, 'Confirm bill request');
+    await expect(
+        page.getByRole('heading', { name: 'Awaiting payment' }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('MXN 150.00')).toBeInViewport({ ratio: 1 });
+});
+
+for (const [target, table] of [
+    ['ticket row', 'Quartz'],
+    ['expanded note', 'Jasper'],
+]) {
+    test(`a passive bill check preserves the ${target} after one or two guest corrections`, async ({
+        page,
+        context,
+    }) => {
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.clock.install();
+        await startOwnerVisit(page, table);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(page, `Open menu · ${table}`).click();
+        const editing = target === 'expanded note';
+        const row = button(page, 'Edit Burger');
+        const note = page.getByLabel('Note (optional)');
+        if (!editing) {
+            for (let i = 0; i < 5; i++)
+                await button(page, 'Quick add Water').click();
+        }
+        await button(page, 'Quick add Burger').click();
+        await reviewOrder(page);
+        if (editing) {
+            await row.click();
+            await button(page, 'Add note').click();
+            const saved = page.waitForResponse('**/orders');
+            await note.fill('No onions');
+            await (await saved).finished();
+            await expect(button(page, 'Done · 120.00')).toBeEnabled();
+            await note.evaluate((el: HTMLTextAreaElement) =>
+                el.setSelectionRange(3, 7),
+            );
+        } else {
+            await row.focus();
+            await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        }
+        const control = editing ? note : row;
+        const position = await control.boundingBox();
+        const requests: string[] = [];
+        const release = Promise.withResolvers<void>();
+        await page.route('**/orders', async (route) => {
+            requests.push(route.request().postDataJSON().action);
+            await release.promise;
+            await route.continue();
+        });
+        await correctGuests(peer, table, '3');
+        const poll = page.waitForResponse('**/bills');
+        await page.clock.fastForward(15000);
+        await (await poll).finished();
+        await expect(control).toBeFocused();
+        expect(await control.boundingBox()).toEqual(position);
+        expect(requests).toEqual([]);
+        await correctGuests(peer, table, '4', '5');
+        try {
+            await page.clock.fastForward(15000);
+            await expect.poll(() => requests).toEqual(['view']);
+            await expect(control).toBeHidden();
+        } finally {
+            release.resolve();
+        }
+        await expect(control).toBeVisible();
+        await expect(control).toBeFocused();
+        expect(await control.boundingBox()).toEqual(position);
+        if (editing) {
+            await expect(note).toHaveValue('No onions');
+            await expect(note).toHaveJSProperty('selectionStart', 3);
+            await expect(note).toHaveJSProperty('selectionEnd', 7);
+        }
+        expect(requests).toEqual(['view']);
+    });
+}
+
+test('a pending note saves once after personal Service verifies the same session', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await startOwnerVisit(page, 'Linden');
+    await button(page, 'Open menu · Linden').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    await button(page, 'Edit Water').click();
+    await button(page, 'Add note').click();
+    const note = page.getByLabel('Note (optional)');
+    await note.focus();
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    const orders: Request[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/orders')) orders.push(request);
+    });
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/service-auth/session',
+        async (route) => {
+            await release.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await note.fill('Mint only');
+    await note.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(1, 5),
+    );
+    try {
+        await refreshFloor(page);
+        await expect(note).toBeHidden();
+        await page.clock.runFor(800);
+        expect(orders).toHaveLength(0);
+    } finally {
+        release.resolve();
+    }
+    await expect(note).toBeVisible();
+    await page.clock.runFor(1000);
+    await expect(button(page, 'Done · 10.00')).toBeEnabled();
+    await expect(note).toBeFocused();
+    await expect(note).toHaveJSProperty('selectionStart', 1);
+    await expect(note).toHaveJSProperty('selectionEnd', 5);
+    expect(orders.map((request) => request.postDataJSON())).toEqual([
+        expect.objectContaining({ action: 'edit', note: 'Mint only' }),
+    ]);
+});
+
+test('a passive check interrupts a pending save when the edited item changed elsewhere', async ({
+    page,
+    context,
+}) => {
+    await page.clock.install();
+    await startOwnerVisit(page, 'Hazel');
+    await button(page, 'Open menu · Hazel').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    await button(page, 'Edit Water').click();
+    const note = page.getByLabel('Note (optional)');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Hazel').click();
+    await reviewOrder(peer);
+    await button(peer, 'Increase Water').click();
+    await expect(peer.getByText('2 × Water')).toBeVisible();
+    await returnToTables(peer);
+    await correctGuests(peer, 'Hazel', '3', '4');
+
+    const actions: string[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/orders'))
+            actions.push(request.postDataJSON().action);
+    });
+    const poll = await holdFloorRead(page, () => page.clock.fastForward(15000));
+    await poll.read();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    await note.fill('No ice');
+    const delivered = poll.deliver();
+    const review = button(page, 'Review changes');
+    await expect(review).toBeVisible();
+    await page.clock.runFor(600);
+    await delivered;
+    await expect(note).toHaveValue('No ice');
+    await expect(note).not.toBeFocused();
+    await review.click();
+    await expect(page.getByText('Saved: 2 · No note')).toBeVisible();
+    await expect(page.getByText('Proposed: 1 · No ice')).toBeVisible();
+    expect(actions).toEqual(['view']);
 });
 
 test.describe('Restoring a product after payment', () => {
@@ -2794,6 +3315,11 @@ for (const [change, table] of [
         await page.getByLabel('Note (optional)').fill(note);
         await button(page, 'Review changes').click();
         await expect(page.getByText(`Proposed: 1 · ${note}`)).toBeVisible();
+        await expect(
+            page.getByRole('heading', {
+                name: 'Burger changed on another device',
+            }),
+        ).toBeFocused();
         const actions: string[] = [];
         page.on('request', (request) => {
             if (request.url().endsWith('/orders'))
@@ -2849,7 +3375,7 @@ test('retrying an unconfirmed add after payment does not duplicate an item sent 
     await expect(note).toHaveValue('Extra cheese');
     await expect(note).not.toBeEditable();
     expect(writes).toHaveLength(2);
-    await button(page, 'Retry').click();
+    await button(page, 'Retry add').click();
     await expect(page.getByRole('dialog')).toBeHidden();
     expect(writes.map((write) => write.postDataJSON())).toEqual(
         Array(3).fill(writes[0].postDataJSON()),
@@ -3093,7 +3619,7 @@ test('a terminal retries only the bill read after a payment pause interrupts an 
         'Could not load the bill',
     );
     await expect(page.getByRole('dialog')).toBeHidden();
-    await button(page, 'Retry').click();
+    await button(page, 'Reload bill').click();
     await expect(button(page, 'Resume ordering')).toBeEnabled();
     await expect(page.getByLabel('Search menu')).toBeHidden();
     await button(page, 'Resume ordering').click();
@@ -3573,7 +4099,7 @@ for (const [first, table] of [
             .getByLabel('Table details')
             .or(page.locator('section[data-workspace] header'));
         await expect(guests.filter({ hasText: '7 guests' })).toBeVisible();
-        await expect(button(page, 'Retry')).toHaveCount(0);
+        await expect(button(page, 'Reload bill')).toHaveCount(0);
         expect(reads.length).toBeLessThanOrEqual(1);
         for (const read of reads)
             expect(read.postDataJSON()).toMatchObject({
@@ -3919,8 +4445,8 @@ test('leaving a failed conflict resolution does not replay the uncertain change'
         if (writes === 1) await route.fetch();
         await route.abort();
     });
-    await click(page, 'Use proposed change');
-    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+    await button(page, 'Remove 2 × Burger').click({ delay: 1300 });
+    await expect(button(page, 'Retry removal')).toBeVisible();
     await expect(
         page.getByRole('button', { name: 'Tables', exact: true }),
     ).toBeEnabled();

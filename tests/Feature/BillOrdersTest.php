@@ -64,7 +64,7 @@ it('keeps the visit and draft open until Other has a visible explanation that ca
     $draft = ($this->add)($this->burger);
     $cancel = ['reason' => 'other', 'review' => $draft->json('cancellationReview')];
     ($this->order)('cancel', ['reason' => 'duplicate-seating', 'note' => "Moved\0 to the patio"] + $cancel)->assertJsonValidationErrors('note');
-    foreach (["\u{2066}", "\u{fff9}", "\u{2066}\0Patio", "Moved\0 to the patio"] as $note) {
+    foreach (["\u{2066}", "\u{fff9}", "\u{2066}\0Patio", "Moved\0 to the patio", "\0Patio", "Patio\0"] as $note) {
         ($this->order)('cancel', $cancel + compact('note'))->assertUnprocessable()->assertJsonValidationErrors('note');
         expect(fn () => new OrderInput($this->bill, OrderAction::Cancel, note: $note, review: $cancel['review'], reason: BillCancellationReason::Other))
             ->toThrow(InvalidArgumentException::class);
@@ -73,7 +73,7 @@ it('keeps the visit and draft open until Other has a visible explanation that ca
         ->assertDatabaseHas('order_lines', ['id' => $draft->json('draft.0.id'), 'bill_id' => $this->bill, 'round_id' => null]);
 
     $note = "Moved to \u{fff9}\u{2066}Patio\u{2069}";
-    ($this->order)('cancel', $cancel + compact('note'))->assertJsonPath('cancelled', true);
+    ($this->order)('cancel', $cancel + ['note' => "  $note\n"])->assertJsonPath('cancelled', true);
     $this->assertDatabaseHas('bill_cancellations', ['bill_id' => $this->bill, 'note' => $note]);
 });
 
