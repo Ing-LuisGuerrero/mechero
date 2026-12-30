@@ -16,7 +16,7 @@ import {
     useEffect,
     useEffectEvent,
     useLayoutEffect,
-    useReducer,
+    type Dispatch,
     useRef,
     useState,
     type FocusEvent,
@@ -36,10 +36,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useServiceFocus } from '@/hooks/use-service-focus';
 import {
-    billActions,
-    billReducer,
+    type billActions,
+    type BillState,
+    type BillEvent,
     cancellationReasons,
-    initialBill,
     matchesVisit,
     offerKey,
     type BillAction,
@@ -51,12 +51,16 @@ import {
     type Orders,
     type Product,
     type RowActions,
-    type Visit,
+    type Bill,
 } from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
 import { randomUuid } from '@/lib/uuid';
 
-type RunningRequest = { controller: AbortController; canRetry: boolean };
+type RunningRequest = {
+    controller: AbortController;
+    canRetry: boolean;
+    reading: boolean;
+};
 
 async function requestWithRetries(
     request: OrderRequest,
@@ -215,13 +219,13 @@ function Catalog({
                             : 'No published products.'}
                     </p>
                 )}
-                {products.map((p, position) => {
+                {products.map((p) => {
                     const count = quantities.get(p.id);
                     const choice = quick?.get(p.id);
                     const offer = offerKey(p, orders.currency);
                     return (
                         <GuardedActions
-                            key={position}
+                            key={p.id}
                             identity={offer}
                             guardOnMount={false}
                             className="contents"
@@ -778,7 +782,11 @@ function CancellationReview({
     const { error, choice } = decision;
     const other = reason === 'other';
     const noteInput = useRef<HTMLInputElement>(null);
+    const attention = useRef('');
     useLayoutEffect(() => {
+        const event = other ? JSON.stringify([error, rejected]) : '';
+        if (event === attention.current) return;
+        attention.current = event;
         if (rejected && error)
             noteInput.current?.focus({ preventScroll: true });
         noteInput.current?.scrollIntoView({ block: 'nearest' });
@@ -904,6 +912,9 @@ function CancellationReview({
 }
 
 export default function BillOrders({
+    state,
+    dispatch,
+    actions,
     inactive,
     visit,
     canViewDetails,
@@ -915,8 +926,11 @@ export default function BillOrders({
     close,
     children,
 }: {
+    state: BillState;
+    dispatch: Dispatch<BillEvent>;
+    actions: ReturnType<typeof billActions>;
     inactive: boolean;
-    visit: Visit;
+    visit: Bill;
     canViewDetails: boolean;
     bill: number;
     table: string;
@@ -927,12 +941,8 @@ export default function BillOrders({
     children: ReactNode;
 }) {
     const { guests } = visit;
-    const [state, dispatch] = useReducer(billReducer, initialBill);
     const paused = !transport;
     const request = seatingPending ? undefined : transport;
-    useLayoutEffect(() => {
-        if (paused) dispatch({ type: 'suspend' });
-    }, [paused]);
     const { snapshot, order, proposal, filters, panel, invalidCancellation } =
         state;
     const {
@@ -943,7 +953,6 @@ export default function BillOrders({
         recovery,
         reconnect,
         permits,
-        tableChanged,
         issue,
         reviewChanges,
         confirming,
@@ -956,7 +965,7 @@ export default function BillOrders({
         menuGuard,
         footer,
         footerId,
-    } = billActions(state, visit, table, canViewDetails);
+    } = actions;
     const authorized = useRef<typeof permits | null>(null);
     useLayoutEffect(() => {
         authorized.current = request ? permits : null;
@@ -967,10 +976,11 @@ export default function BillOrders({
     useLayoutEffect(() => {
         if (
             snapshot &&
-            snapshot.verifiedThrough.seatingVersion < visit.seatingVersion
+            (snapshot.verifiedThrough.seatingVersion < visit.seatingVersion ||
+                (state.review && snapshot.orders.tableName !== table))
         )
-            dispatch({ type: 'floor-advanced', visit });
-    }, [snapshot, visit]);
+            dispatch({ type: 'floor-advanced', visit, table });
+    }, [dispatch, snapshot, visit, table, state.review]);
     const orders = snapshot?.orders;
     const busy = !request || (!!task && task.status !== 'failed');
     const reconnecting = task?.status === 'reconnecting';
@@ -979,6 +989,14 @@ export default function BillOrders({
     const { receipt } = state;
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<RunningRequest | null>(null);
+    useLayoutEffect(() => {
+        if (!paused) return;
+        if (running.current?.reading) {
+            running.current.controller.abort();
+            running.current = null;
+        }
+        dispatch({ type: 'suspend' });
+    }, [dispatch, paused]);
     useLayoutEffect(() => {
         // Wait for the receipt, but never repeat a write across a payment pause.
         if ((stale || !request) && running.current)
@@ -1018,7 +1036,8 @@ export default function BillOrders({
     const receiptNotice = useRef<HTMLParagraphElement>(null);
     const problem = useRef<HTMLHeadingElement>(null);
     const instructions = useRef<HTMLHeadingElement>(null);
-    const focus = useServiceFocus(paused || stale);
+    const heading = useRef<HTMLHeadingElement>(null);
+    const focus = useServiceFocus(paused || stale, heading);
     const revealed = useRef<string | typeof receipt>(undefined);
     // Activity preserves the scroll containers underneath a passive read.
     // Give a newly required decision priority over the previous focus target.
@@ -1087,10 +1106,15 @@ export default function BillOrders({
     }
     async function run(command: Command, automatic: boolean) {
         if (!request) return;
-        const active = { controller: new AbortController(), canRetry: true };
+        const reading =
+            command.action === 'review-bill' || command.action === 'view';
+        const active = {
+            controller: new AbortController(),
+            canRetry: true,
+            reading,
+        };
         running.current = active;
-        const checking = command.action === 'review-bill';
-        const operation = checking ? { action: 'view' as const } : command;
+        const operation = reading ? { action: 'view' as const } : command;
         dispatch({ type: 'sending', command });
         try {
             const response = await requestWithRetries(
@@ -1111,20 +1135,6 @@ export default function BillOrders({
                 !matchesVisit(next, visit)
             )
                 throw new Error('Stale bill read');
-            // A floor refresh can show the new name or count before the ticket catches up.
-            const reviewedTable =
-                tableChanged &&
-                next.cancellationReview !== undefined &&
-                next.tableName === table &&
-                next.guests === guests &&
-                next.review === orders?.review;
-            const changed =
-                (checking ||
-                    (reviewChanges &&
-                        operation.action === 'view' &&
-                        !reviewedTable)) &&
-                (next.checkoutReview !== orders?.checkoutReview ||
-                    next.cancellationReview !== cancellationReview);
             dispatch({
                 type: 'received',
                 command,
@@ -1132,7 +1142,7 @@ export default function BillOrders({
                 orders: next,
                 canViewDetails,
                 receipt: {
-                    issue: changed ? 'bill-changed' : issue,
+                    issue,
                     sent,
                     alreadySent,
                     warnings,
@@ -1242,7 +1252,11 @@ export default function BillOrders({
                 {backToMenu ? 'Menu' : 'Tables'}
             </Button>
             <div className="ml-auto flex min-w-0 items-baseline gap-x-2">
-                <h2 className="max-h-[3lh] overflow-y-auto text-right text-lg leading-tight font-bold tracking-tight wrap-anywhere">
+                <h2
+                    ref={heading}
+                    tabIndex={-1}
+                    className="max-h-[3lh] overflow-y-auto text-right text-lg leading-tight font-bold tracking-tight wrap-anywhere"
+                >
                     Table {table}
                 </h2>
                 {catalog && (
@@ -1470,29 +1484,25 @@ export default function BillOrders({
                                                         start a round.
                                                     </p>
                                                 )}
-                                                {orders.draft.map(
-                                                    (item, position) => (
-                                                        <DraftItem
-                                                            key={position}
-                                                            item={item}
-                                                            notice={
-                                                                receipt.changedLine ===
-                                                                    item.id &&
-                                                                notice
-                                                            }
-                                                            canOrder={
-                                                                orders.canOrder
-                                                            }
-                                                            actions={work?.rows.get(
-                                                                item.id,
-                                                            )}
-                                                            edit={() =>
-                                                                edit(item)
-                                                            }
-                                                            apply={apply}
-                                                        />
-                                                    ),
-                                                )}
+                                                {orders.draft.map((item) => (
+                                                    <DraftItem
+                                                        key={item.id}
+                                                        item={item}
+                                                        notice={
+                                                            receipt.changedLine ===
+                                                                item.id &&
+                                                            notice
+                                                        }
+                                                        canOrder={
+                                                            orders.canOrder
+                                                        }
+                                                        actions={work?.rows.get(
+                                                            item.id,
+                                                        )}
+                                                        edit={() => edit(item)}
+                                                        apply={apply}
+                                                    />
+                                                ))}
                                             </fieldset>
                                         )}
                                         {!orders.canOrder &&

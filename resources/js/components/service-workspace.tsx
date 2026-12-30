@@ -2,6 +2,7 @@ import { ChefHat, LayoutGrid } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import AppLogo from '@/components/app-logo';
+import { ServiceActions } from '@/components/guarded-actions';
 import Preparation, { type StationAccess } from '@/components/preparation';
 import ServiceFloor, { type FloorProps } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
@@ -81,6 +82,19 @@ export default function ServiceWorkspace({
     return (
         <div
             data-service-workspace
+            onKeyDownCapture={(event) => {
+                // React capture also covers the access dialog and portalled drawers.
+                if (!event.repeat || event.nativeEvent.isComposing) return;
+                const target = event.target;
+                if (
+                    (target instanceof HTMLButtonElement &&
+                        (event.key === 'Enter' || event.key === ' ')) ||
+                    (target instanceof HTMLInputElement &&
+                        target.form &&
+                        event.key === 'Enter')
+                )
+                    event.preventDefault();
+            }}
             className="@container/service flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden"
         >
             {accessCheck &&
@@ -163,7 +177,7 @@ export default function ServiceWorkspace({
                         ))}
                     </nav>
                     <main className="flex min-h-0 flex-1 flex-col md:col-span-full">
-                        {active.content}
+                        <ServiceActions>{active.content}</ServiceActions>
                     </main>
                 </>
             ) : (

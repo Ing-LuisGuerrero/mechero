@@ -132,7 +132,9 @@ export default function ServiceBranch({
         const result = await post('bills', party, signal);
         signal.throwIfAborted();
         applyFloor(result, current);
-        return result.updated ?? result.opened;
+        return (result.updated ?? result.opened)
+            ? ('confirmed' as const)
+            : ('rejected' as const);
     }
     const orderRequest: OrderRequest = async (data, signal) => {
         // Even a read started before cancellation can see the next visit.

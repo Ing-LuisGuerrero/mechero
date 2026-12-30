@@ -93,9 +93,10 @@ export function useTerminalScreen() {
                 active?.generation === generation.current &&
                 !active.signal.aborted
             ) {
-                if (!billRequest || !active.cancelling) return;
+                if (!billRequest || !active.cancelling)
+                    return 'not-sent' as const;
                 const bill = 'visit' in activity ? activity.visit : order?.bill;
-                if (bill === active.cancelling) return;
+                if (bill === active.cancelling) return 'not-sent' as const;
             }
             const current = ++generation.current;
             const started = Date.now();
@@ -128,6 +129,30 @@ export function useTerminalScreen() {
                 }
                 if (!result.ok) throw result;
                 const next: Screen = await result.json();
+                // A return invalidates reads, not the receipt of a write already
+                // sent. Reconcile only newer seating for the same actor. Never
+                // renew the access deadline from a superseded response.
+                if (
+                    billRequest &&
+                    order?.action !== 'view' &&
+                    next.actor?.screen === activity.screen &&
+                    (document.hidden || current !== generation.current)
+                ) {
+                    setAccess((active) =>
+                        active &&
+                        active.screen.actor?.screen === activity.screen
+                            ? {
+                                  ...active,
+                                  screen: mergeSeating(active.screen, next),
+                              }
+                            : active,
+                    );
+                    return (
+                        next.actor.orders ??
+                        next.actor.updated ??
+                        next.actor.opened
+                    );
+                }
                 if (document.hidden) return;
                 if (current !== generation.current) {
                     if (
@@ -135,8 +160,7 @@ export function useTerminalScreen() {
                         Date.now() >= deadline.current
                     )
                         return;
-                    // An earlier poll can see a later visit. A late receipt can
-                    // confirm its own cancellation. Neither can renew a session.
+                    // An earlier poll can see a later bill without renewing access.
                     if (!billRequest)
                         setAccess((active) =>
                             active?.status === 'verified'
@@ -146,12 +170,6 @@ export function useTerminalScreen() {
                                   }
                                 : active,
                         );
-                    else if (
-                        next.actor?.screen === activity.screen &&
-                        next.actor.orders &&
-                        'cancelled' in next.actor.orders
-                    )
-                        return next.actor.orders;
                     return;
                 }
                 window.clearTimeout(expiry.current);
@@ -353,8 +371,12 @@ export function useTerminalScreen() {
     }
 
     async function saveSeating(party: Seating, signal: AbortSignal) {
-        if (!version || writing.current || document.hidden) throw new Error();
-        return (await check({ screen: version, ...party, signal })) === true;
+        if (!version || writing.current || document.hidden)
+            return 'not-sent' as const;
+        const result = await check({ screen: version, ...party, signal });
+        if (result === 'not-sent') return result;
+        if (typeof result !== 'boolean') return 'unconfirmed' as const;
+        return result ? ('confirmed' as const) : ('rejected' as const);
     }
 
     const orderRequest: OrderRequest = async (

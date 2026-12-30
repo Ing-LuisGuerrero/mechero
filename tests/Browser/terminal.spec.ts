@@ -2642,6 +2642,169 @@ async function requestPayment(tab: Page) {
     await expect(button(tab, 'Resume ordering')).toBeEnabled();
 }
 
+test('reloading a failed payment review requires acknowledging the latest note at the same total', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Bellflower');
+    await sendFirstRound(page, 'Bellflower');
+    await button(page, 'Guest requested bill').click();
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Bellflower').click();
+    await button(peer, 'Quick add Water').click();
+    await reviewOrder(peer);
+    async function editNote(value: string) {
+        await button(peer, 'Edit Water').click();
+        await peer.getByLabel('Note (optional)').fill(value);
+        await button(peer, 'Done · 10.00').click();
+        await expect(peer.getByText(value, { exact: true })).toBeVisible();
+    }
+    await editNote('No ice');
+    await hold(page, 'Confirm bill request');
+    await expect(page.getByText('No ice', { exact: true })).toBeVisible();
+    const review = button(page, 'Review changes');
+    await page.route(
+        '**/orders',
+        (route) => {
+            expect(route.request().postDataJSON().action).toBe('view');
+            return route.fulfill({ status: 503 });
+        },
+        { times: 1 },
+    );
+    await review.click();
+    await expect(button(page, 'Reload bill')).toBeEnabled();
+    await editNote('With lime');
+    await button(page, 'Reload bill').click();
+    await expect(page.getByText('With lime', { exact: true })).toBeVisible();
+    await expect(page.getByText('MXN 120.00')).toBeVisible();
+    const send = button(page, 'Send to preparation · 10.00');
+    await expect(send).toHaveCount(0);
+    await review.click();
+    await expect(send).toBeEnabled();
+});
+
+test('returning to the original guest count across polls cannot restore a cancellation reason or confirmation', async ({
+    page,
+    context,
+}) => {
+    await page.clock.install();
+    await startOwnerVisit(page, 'Laurel');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const confirm = await reviewCancellation(page, 'Laurel');
+    const other = page.getByLabel('Other', { exact: true });
+    const note = page.getByLabel('Note (required)');
+    await other.check();
+    await note.fill('Moved outside');
+    await confirm.press('Enter');
+    await expect(confirm).toHaveAccessibleDescription('Press again to confirm');
+    const ticket = page.getByRole('complementary');
+    await expect(ticket).toContainText('2 guests');
+    for (const count of ['7', '2']) {
+        await correctGuests(peer, 'Laurel', count);
+        await page.clock.fastForward(15000);
+        await expect(ticket).toContainText(`${count} guests`);
+        await expect(ticket).toContainText('This bill changed');
+        await expect(confirm).toHaveCount(0);
+    }
+    await button(page, 'Review changes').click();
+    await button(page, 'Cancel bill').click();
+    await expect(other).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+    await other.check();
+    await expect(note).toHaveValue('');
+    await note.fill('Moved upstairs');
+    await expect(confirm).toBeEnabled();
+    await confirm.press('Enter');
+    await expect(confirm).toHaveAccessibleDescription('Press again to confirm');
+    await confirm.press('Enter');
+    await expect(page.getByText(/cancelled · Table Laurel/)).toBeVisible();
+});
+
+test('a rejected cancellation after a free round requires another review for newly added items', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Hyacinth');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const confirm = await reviewCancellation(page, 'Hyacinth');
+    sql(`INSERT INTO products(restaurant_id, name, category_id, currency, price, published)
+        SELECT restaurant_id, 'Bread', category_id, currency, 0,
+            json_set(published, '$.name', 'Bread', '$.price', '0.00')
+        FROM products WHERE name='Burger' AND restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`);
+    try {
+        await button(peer, 'Open menu · Hyacinth').click();
+        await button(peer, 'Quick add Bread').click();
+        await reviewOrder(peer);
+        await hold(peer, 'Send to preparation · 0.00');
+        await expect(peer.getByText('Unsent · 0')).toBeVisible();
+    } finally {
+        sql(
+            `UPDATE products SET published=NULL WHERE name='Bread' AND restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`,
+        );
+    }
+    await confirm.press('Enter');
+    await confirm.press('Enter');
+    const review = button(page, 'Review changes');
+    await expect(review).toBeEnabled();
+    await expect(page.getByText('1 × Bread')).toBeVisible();
+    await button(peer, 'Back to menu').click();
+    await button(peer, 'Quick add Water').click();
+    await reviewOrder(peer);
+    await expect(peer.getByText('1 × Water')).toBeVisible();
+    await review.click();
+    await expect(page.getByText('1 × Water')).toBeVisible();
+    const send = button(page, 'Send to preparation · 10.00');
+    await expect(send).toHaveCount(0);
+    await review.click();
+    await expect(send).toBeEnabled();
+});
+
+test('a removal press stays with its Water note when a preceding duplicate disappears', async ({
+    page,
+    context,
+}) => {
+    await page.clock.install();
+    await startOwnerVisit(page, 'Magnolia');
+    await button(page, 'Open menu · Magnolia').click();
+    for (const note of ['No ice', 'With lime', 'Extra ice']) {
+        await page.getByRole('button', { name: /Drinks .*Water/ }).click();
+        await page.getByLabel('Note (optional)').fill(note);
+        await button(page, 'Add to unsent · 10.00').click();
+    }
+    await reviewOrder(page);
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Magnolia').click();
+    await reviewOrder(peer);
+    const remove = button(page, 'Remove Water');
+    const pressed = await remove.nth(1).elementHandle();
+    await remove.nth(1).hover();
+    await page.mouse.down();
+    await button(peer, 'Remove Water').first().click();
+    await expect(peer.getByText('No ice', { exact: true })).toHaveCount(0);
+    await returnToTables(peer);
+    await correctGuests(peer, 'Magnolia', '3', '4');
+    await page.clock.fastForward(15000);
+    await expect(remove).toHaveCount(2);
+    await expect(remove.last()).toBeEnabled();
+    const actions: string[] = [];
+    page.on('request', (r) => {
+        if (r.url().endsWith('/orders')) actions.push(r.postDataJSON().action);
+    });
+    await page.mouse.up();
+    await button(page, 'Refresh bill').click();
+    await expect(page.getByText('With lime', { exact: true })).toBeVisible();
+    await expect(page.getByText('Extra ice', { exact: true })).toBeVisible();
+    expect(actions).toEqual(['view']);
+    // The pressed control should move with its line, not become Extra ice.
+    expect(
+        await remove.first().evaluate((el, old) => el === old, pressed),
+    ).toBe(true);
+});
+
 test('an interrupted Space cannot arm cancellation on release', async ({
     page,
 }) => {
@@ -2674,6 +2837,13 @@ test('choosing Other reveals the required note below a long cancellation review'
     await expect(confirm).toBeDisabled();
     await note.fill('Duplicate visit');
     await expect(confirm).toBeEnabled();
+    const title = page.getByRole('heading', { name: 'Cancel bill?' });
+    await title.scrollIntoViewIfNeeded();
+    await expect(note).not.toBeInViewport();
+    await Promise.all([page.waitForResponse('**/orders'), refreshFloor(page)]);
+    await expect(confirm).toBeEnabled();
+    await expect(title).toBeInViewport();
+    await expect(note).not.toBeInViewport();
     await confirm.focus();
     await page.keyboard.down('Space');
     await note.evaluate((input: HTMLInputElement) => {
@@ -2746,6 +2916,49 @@ test.describe('A replacement action requires a fresh gesture', () => {
         });
     }
 
+    test('removing the last row protects the item scrolled under the same tap', async ({
+        page,
+    }) => {
+        await startOwnerVisit(page, 'Redwood');
+        await button(page, 'Open menu · Redwood').click();
+        for (let i = 0; i < 10; i++)
+            await button(page, 'Quick add Water').click();
+        await button(page, 'Quick add Burger').click();
+        await reviewOrder(page);
+        const last = button(page, 'Remove Burger');
+        await last.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+        const box = (await last.boundingBox())!;
+        const point = { x: box.x + box.width / 2, y: box.y + 10 };
+        const tap = () => page.touchscreen.tap(point.x, point.y);
+        const removals: Request[] = [];
+        page.on('request', (request) => {
+            if (
+                request.url().endsWith('/orders') &&
+                request.postDataJSON().action === 'remove'
+            )
+                removals.push(request);
+        });
+        const now = Date.now();
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(now + 1000);
+        await tap();
+        await expect(last).toHaveCount(0);
+        const water = button(page, 'Remove Water').last();
+        const replacement = (await water.boundingBox())!;
+        expect(point.y).toBeGreaterThan(replacement.y);
+        expect(point.y).toBeLessThan(replacement.y + replacement.height);
+        await page.clock.runFor(180);
+        await tap();
+        await page.clock.runFor(319);
+        expect(removals).toHaveLength(1);
+        await expect(water).toBeDisabled();
+        await expect(button(page, 'Remove Water')).toHaveCount(10);
+        await page.clock.runFor(1);
+        await expect(water).toBeEnabled();
+        await tap();
+        await expect(button(page, 'Remove Water')).toHaveCount(9);
+    });
+
     test('a new search result cannot inherit a Quick add tap', async ({
         page,
     }) => {
@@ -2772,7 +2985,11 @@ test.describe('A replacement action requires a fresh gesture', () => {
         await search.fill('Water');
         await expect(search).toBeFocused();
         expect(await second.boundingBox()).toEqual(box);
-        await page.clock.runFor(180);
+        await page.clock.runFor(80);
+        await search.fill('Waterx');
+        await expect(second).toHaveCount(0);
+        await search.fill('Water');
+        await page.clock.runFor(100);
         await page.touchscreen.tap(
             box.x + box.width / 2,
             box.y + box.height / 2,
@@ -3337,6 +3554,103 @@ for (const [target, table] of [
         expect(requests).toEqual(['view']);
     });
 }
+
+test('held Enter after Check again cannot submit the guest form', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Jasper Cove');
+    await button(page, 'Open menu · Jasper Cove').press('Shift+Enter');
+    const guest = page.getByLabel('Guest count', { exact: true });
+    await guest.fill('6');
+    await page.route('**/bills', (route) => route.fulfill({ status: 503 }), {
+        times: 1,
+    });
+    await refreshFloor(page);
+    const check = button(page, 'Check again');
+    await expect(check).toBeEnabled();
+    await check.focus();
+    await page.keyboard.down('Enter');
+    await expect(guest).toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(button(page, 'Save')).toBeEnabled();
+    await guest.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('abandoning Remove before a return does not restore destructive focus', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Elmwood');
+    await button(page, 'Open menu · Elmwood').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    const remove = button(page, 'Remove Water');
+    await remove.focus();
+    await page.getByText('Unsent · 1').click();
+    await expect(remove).not.toBeFocused();
+    await Promise.all([page.waitForResponse('**/orders'), refreshFloor(page)]);
+    await expect(remove).toBeEnabled();
+    await expect(remove).not.toBeFocused();
+    await page.keyboard.press('Enter');
+    await button(page, 'Refresh bill').click();
+    await expect(remove).toBeEnabled();
+});
+
+test('a moved line recovers edit focus after its temporary guard expires', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Sycamore');
+    await button(page, 'Open menu · Sycamore').click();
+    await button(page, 'Quick add Burger').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Sycamore').click();
+    await reviewOrder(peer);
+    await button(peer, 'Remove Burger').click();
+    await expect(button(peer, 'Remove Burger')).toHaveCount(0);
+    const edit = button(page, 'Edit Water');
+    await edit.focus();
+    await refreshFloor(page);
+    await expect(button(page, 'Remove Burger')).toHaveCount(0);
+    await expect(edit).toBeFocused();
+});
+
+test('ticket recovery gates the guest draft until Reload bill succeeds', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Hemlock');
+    await button(page, 'Open menu · Hemlock').click();
+    await reviewOrder(page);
+    await page.getByLabel('Table details').click();
+    await button(page, 'Update guest count').click();
+    const guest = page.getByRole('spinbutton');
+    await guest.fill('8');
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/orders',
+        async (route) => {
+            await release.promise;
+            await route.fulfill({ status: 503 });
+        },
+        { times: 1 },
+    );
+    await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
+    try {
+        await expect(guest).toBeHidden();
+    } finally {
+        release.resolve();
+    }
+    await button(page, 'Reload bill').click();
+    await expect(guest).toHaveValue('8');
+    await button(page, 'Save').click();
+    await expect(page.getByLabel('Table details')).toContainText('8 guests');
+    await button(page, 'Cancel bill').click();
+    await expect(page.getByLabel('Opened by mistake')).toBeVisible();
+});
 
 test('a hidden guest edit ignores Escape until both the session and floor are verified', async ({
     page,
@@ -4581,6 +4895,79 @@ test('a held Enter cannot open the replacement visit when focus returns to the f
     await expect(page.getByLabel('Search menu')).toHaveCount(0);
     await page.keyboard.press('Enter');
     await expect(page.getByLabel('Search menu')).toBeVisible();
+});
+
+test('a terminal reconciles a confirmed guest save after a return read saw the old count', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, owner);
+    await startOwnerVisit(owner, 'Juniper Bay');
+    await unlock(page, 'Inés Luna', '731905');
+    const menu = button(page, 'Open menu · Juniper Bay');
+    await menu.press('Shift+Enter');
+    await page.getByRole('spinbutton').fill('5');
+    const release = Promise.withResolvers<void>();
+    const writes: Request[] = [];
+    await page.route('**/bills', async (route) => {
+        writes.push(route.request());
+        await release.promise;
+        await route.continue();
+    });
+    await Promise.all([
+        page.waitForRequest('**/bills'),
+        button(page, 'Save').click(),
+    ]);
+    await Promise.all([
+        page.waitForResponse('**/terminal/screen'),
+        refreshFloor(page),
+    ]);
+    await expect(page.locator('body')).toHaveJSProperty('inert', false);
+    release.resolve();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(
+        page.getByRole('listitem').filter({ has: menu }),
+    ).toContainText('5 guests');
+    expect(writes).toHaveLength(1);
+    await owner.close();
+});
+
+test('a second terminal return supersedes a pending ticket read without manual reload', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, owner);
+    await startOwnerVisit(owner, 'Maple Bay');
+    await unlock(page, 'Inés Luna', '731905');
+    await button(page, 'Open menu · Maple Bay').click();
+    const search = page.getByLabel('Search menu');
+    await search.fill('Water');
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/orders',
+        async (route) => {
+            await release.promise;
+            await route.fulfill({ status: 503 });
+        },
+        { times: 1 },
+    );
+    await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
+    await Promise.all([
+        page.waitForResponse('**/terminal/screen'),
+        refreshFloor(page),
+    ]);
+    try {
+        await expect(search).toBeVisible();
+    } finally {
+        release.resolve();
+    }
+    await expect(search).toHaveValue('Water');
+    await expect(button(page, 'Reload bill')).toHaveCount(0);
+    await owner.close();
 });
 
 async function holdGuestCorrection(page: Page) {

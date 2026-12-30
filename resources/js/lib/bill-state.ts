@@ -51,21 +51,24 @@ type Cancellation = {
 };
 type Item = Change | ({ action: 'add'; product: number } & Dish);
 type ItemCommand = Item & { operation: string };
-type Read = { action: 'view' } | { action: 'review-bill' };
+type Evidence = { facts: string; cancellation?: string };
+type Read =
+    | { action: 'view'; acknowledge?: Evidence }
+    | { action: 'review-bill'; displayed: Evidence };
 type RoundCommand = { action: 'send' | 'discard'; review: string };
-type VisitCommand =
+type BillCommand =
     | Cancellation
     | { action: 'request-payment' | 'resume-ordering'; review: string };
 type OrderCommand = ItemCommand | RoundCommand;
-type Operation = Item | RoundCommand | VisitCommand | Read;
-export type Command = OrderCommand | VisitCommand | Read;
-export type Visit = {
+type Operation = Item | RoundCommand | BillCommand | Read;
+export type Command = OrderCommand | BillCommand | Read;
+export type Bill = {
     canOrder: boolean;
     seatingVersion: number;
     guests: number;
     awaitingPayment: boolean;
 };
-export type Orders = Visit & {
+export type Orders = Bill & {
     tableName: string;
     checkoutReview?: string | null;
     cancellationReview?: string;
@@ -84,14 +87,14 @@ type Receipt = {
 };
 export type OrderResult = (Orders & Receipt) | { cancelled: true };
 export type OrderRequest = (
-    operation: (OrderCommand | VisitCommand | { action: 'view' }) & {
+    operation: (OrderCommand | BillCommand | { action: 'view' }) & {
         bill: number;
     },
     signal: AbortSignal,
     automaticRetry: boolean,
 ) => Promise<OrderResult>;
 
-export function matchesVisit(ticket: Visit, visit: Visit) {
+export function matchesVisit(ticket: Bill, visit: Bill) {
     // A single guest correction leaves the draft and checkout state alone.
     // A gap can hide a complete request/resume cycle, even at the same total.
     return (
@@ -121,21 +124,23 @@ type Snapshot = {
     canViewDetails: boolean;
     generation: number;
     // Consecutive floor updates can advance without changing the signed ticket.
-    verifiedThrough: Visit;
+    verifiedThrough: Bill;
 };
-type BillState = {
+export type BillState = {
+    bill?: number;
     generation: number;
     snapshot?: Snapshot;
     receipt: Receipt & { changedLine?: number };
     panel: 'menu' | 'ticket';
     // The signed review the waiter chose to resolve, including through retries.
     review?: string;
+    reviewRequired?: boolean;
     cancellation: CancellationForm;
     invalidCancellation?: Cancellation;
     // One request runs at a time. A read or a payment transition can run
     // while an earlier order still needs its own receipt.
     read?: Transmission<Read>;
-    transition?: Transmission<VisitCommand>;
+    transition?: Transmission<BillCommand>;
     order?: Transmission<OrderCommand> & { draft?: Line[] };
     proposal?: Proposal;
     filters: { category: string; search: string };
@@ -158,10 +163,11 @@ type Reply = {
     receipt: Receipt;
     refresh: boolean;
 };
-type BillEvent =
+export type BillEvent =
+    | { type: 'select'; bill?: number }
     | { type: 'sending' | 'reconnecting' | 'failed'; command: Command }
     | Reply
-    | { type: 'floor-advanced'; visit: Visit }
+    | { type: 'floor-advanced'; visit: Bill; table: string }
     | { type: 'suspend' }
     | { type: 'change-cancellation'; form: CancellationForm }
     | { type: 'invalid-cancellation'; command: Cancellation }
@@ -238,7 +244,7 @@ function canDiscard(orders: Orders, review: string) {
     );
 }
 
-function recoveryAction(command: OrderCommand | VisitCommand, orders: Orders) {
+function recoveryAction(command: OrderCommand | BillCommand, orders: Orders) {
     if (command.action === 'cancel')
         return action({ action: 'view' }, 'Check bill', identity(command));
     if (isOrder(command) && !orders.canOrder) return;
@@ -261,6 +267,27 @@ export type RowActions = {
     increase?: BillAction;
     remove: BillAction;
 };
+
+function evidence(
+    ticket: Orders,
+    table = ticket.tableName,
+    guests = ticket.guests,
+): Evidence {
+    // A newer floor can already show the corrected count or name. In that
+    // case the old cancellation token no longer describes the displayed facts.
+    return {
+        facts: JSON.stringify([
+            ticket.review,
+            ticket.checkoutReview,
+            ticket.awaitingPayment,
+            ticket.cancellationReview && [table, guests],
+        ]),
+        cancellation:
+            table === ticket.tableName && guests === ticket.guests
+                ? ticket.cancellationReview
+                : undefined,
+    };
+}
 
 // Only one layer can supply commands. In particular, neither a pending item
 // nor its editor can offer a write through a bill review.
@@ -297,7 +324,7 @@ type BillLayer =
 // and its evidence need to distinguish decisions within that lifetime.
 export function billActions(
     state: BillState,
-    visit: Visit,
+    visit: Bill,
     table: string,
     canViewDetails: boolean,
 ) {
@@ -315,7 +342,9 @@ export function billActions(
         orders?.cancellationReview !== undefined &&
         (orders.guests !== visit.guests || orders.tableName !== table);
     const issue =
-        state.review && tableChanged ? 'bill-changed' : state.receipt.issue;
+        state.reviewRequired || (state.review && tableChanged)
+            ? 'bill-changed'
+            : state.receipt.issue;
     const original = proposal && 'line' in proposal ? proposal.line : undefined;
     const saved = orders?.canOrder
         ? orders.draft.find((line) => line.id === original?.id)
@@ -334,13 +363,14 @@ export function billActions(
     function decide(ticket: Orders): BillLayer {
         const { canOrder, checkoutReview: review, cancellationReview } = ticket;
         if (issue === 'bill-changed') {
+            const acknowledge = evidence(ticket, table, visit.guests);
             return {
                 kind: 'review',
                 choice: offer(
                     action(
-                        { action: 'view' },
+                        { action: 'view', acknowledge },
                         'Review changes',
-                        cancellationReview ?? review ?? ticket.review,
+                        JSON.stringify(acknowledge),
                     ),
                 ),
             };
@@ -536,9 +566,16 @@ export function billActions(
             footer.push(
                 offer(
                     action(
-                        { action: 'review-bill' },
+                        {
+                            action: 'review-bill',
+                            displayed: evidence(ticket, table, visit.guests),
+                        },
                         'Cancel bill',
-                        cancellationReview,
+                        JSON.stringify([
+                            cancellationReview,
+                            table,
+                            visit.guests,
+                        ]),
                     ),
                 ),
             );
@@ -556,7 +593,10 @@ export function billActions(
                 footer.push(
                     offer(
                         action(
-                            { action: 'review-bill' },
+                            {
+                                action: 'review-bill',
+                                displayed: evidence(ticket),
+                            },
                             'Guest requested bill',
                             review,
                         ),
@@ -598,7 +638,9 @@ export function billActions(
                   kind: 'read',
                   failed: !!failedRead,
                   choice: action(
-                      !stale && failedRead ? failedRead : { action: 'view' },
+                      !stale && failedRead?.action === 'review-bill'
+                          ? failedRead
+                          : { action: 'view' },
                       'Reload bill',
                       failedRead ? 'reload' : 'load',
                   ),
@@ -641,7 +683,8 @@ export function billActions(
         recovery,
         reconnect,
         permits,
-        tableChanged,
+        canEditGuests:
+            decision.kind === 'work' && !decision.confirming && !task,
         issue,
         reviewChanges: layer?.kind === 'review',
         confirming:
@@ -743,14 +786,26 @@ function receive(state: BillState, reply: Reply): BillState {
                 : reply.refresh && !state.order
                   ? state.review
                   : undefined);
+        const displayed =
+            command.action === 'view' ? command.acknowledge : command.displayed;
         const changed =
-            expiredDiscard || (samePhase && !!expected && expected !== current);
+            expiredDiscard ||
+            (samePhase && !!expected && expected !== current) ||
+            (displayed &&
+                (displayed.facts !== evidence(orders).facts ||
+                    (displayed.cancellation &&
+                        displayed.cancellation !==
+                            orders.cancellationReview))) ||
+            (state.reviewRequired &&
+                !(command.action === 'view' && command.acknowledge));
         return {
             ...next,
+            reviewRequired: !!changed,
             read: undefined,
-            cancellation: keepReview
-                ? state.cancellation
-                : initialBill.cancellation,
+            cancellation:
+                keepReview && !changed
+                    ? state.cancellation
+                    : initialBill.cancellation,
             review: !changed && (checking || keepReview) ? current : undefined,
             transition:
                 state.transition?.command.action !== 'cancel' &&
@@ -759,13 +814,8 @@ function receive(state: BillState, reply: Reply): BillState {
                     : undefined,
             order: expiredDiscard ? undefined : state.order,
             panel: changed ? 'ticket' : resumed ? 'menu' : state.panel,
-            receipt: changed
-                ? { issue: 'bill-changed' }
-                : reply.refresh &&
-                    (!state.receipt.issue ||
-                        (samePhase && state.receipt.issue === 'bill-changed'))
-                  ? state.receipt
-                  : receipt,
+            receipt:
+                reply.refresh && !state.receipt.issue ? state.receipt : receipt,
         };
     }
 
@@ -777,6 +827,7 @@ function receive(state: BillState, reply: Reply): BillState {
         receipt.issue === 'bill-changed'
     )
         next.receipt = {};
+    next.reviewRequired = next.receipt.issue === 'bill-changed';
     if (isOrder(command)) {
         if (state.order?.command !== command) return state;
         if (receipt.issue === 'changed') {
@@ -830,6 +881,8 @@ function receive(state: BillState, reply: Reply): BillState {
 
 export function billReducer(state: BillState, event: BillEvent): BillState {
     switch (event.type) {
+        case 'select':
+            return { ...initialBill, bill: event.bill };
         case 'sending':
         case 'reconnecting':
         case 'failed': {
@@ -861,17 +914,35 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         case 'received':
             return receive(state, event);
         case 'suspend':
-            return { ...state, generation: state.generation + 1 };
-        case 'floor-advanced': {
-            const { snapshot } = state;
-            if (
-                !snapshot ||
-                !matchesVisit(snapshot.verifiedThrough, event.visit)
-            )
-                return state;
             return {
                 ...state,
-                snapshot: { ...snapshot, verifiedThrough: event.visit },
+                read: undefined,
+                generation: state.generation + 1,
+            };
+        case 'floor-advanced': {
+            const { snapshot } = state;
+            if (!snapshot) return state;
+            const invalid =
+                state.review &&
+                snapshot.orders.cancellationReview &&
+                (event.table !== snapshot.orders.tableName ||
+                    event.visit.guests !== snapshot.orders.guests);
+            const advance =
+                snapshot.verifiedThrough.seatingVersion <
+                    event.visit.seatingVersion &&
+                matchesVisit(snapshot.verifiedThrough, event.visit);
+            if (!advance && !invalid) return state;
+            return {
+                ...state,
+                ...(invalid && {
+                    reviewRequired: true,
+                    review: undefined,
+                    cancellation: initialBill.cancellation,
+                    invalidCancellation: undefined,
+                }),
+                snapshot: advance
+                    ? { ...snapshot, verifiedThrough: event.visit }
+                    : snapshot,
             };
         }
         case 'change-cancellation':
