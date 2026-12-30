@@ -34,7 +34,8 @@ function actionList(viewport: HTMLElement) {
     function measure(compare: boolean) {
         const now = performance.now();
         if (!rows.size) {
-            emptySince ??= now;
+            // A hidden list has not shown the user an empty position.
+            if (viewport.getClientRects().length) emptySince ??= now;
             viewport.removeEventListener('scroll', baseline);
             viewport.removeEventListener('pointerdown', baseline, true);
             return;

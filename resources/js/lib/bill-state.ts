@@ -135,6 +135,7 @@ export type BillState = {
     // The signed review the waiter chose to resolve, including through retries.
     review?: string;
     reviewRequired?: boolean;
+    interruptedReview?: Evidence;
     cancellation: CancellationForm;
     invalidCancellation?: Cancellation;
     // One request runs at a time. A read or a payment transition can run
@@ -787,7 +788,9 @@ function receive(state: BillState, reply: Reply): BillState {
                   ? state.review
                   : undefined);
         const displayed =
-            command.action === 'view' ? command.acknowledge : command.displayed;
+            command.action === 'view'
+                ? (command.acknowledge ?? state.interruptedReview)
+                : command.displayed;
         const changed =
             expiredDiscard ||
             (samePhase && !!expected && expected !== current) ||
@@ -801,6 +804,7 @@ function receive(state: BillState, reply: Reply): BillState {
         return {
             ...next,
             reviewRequired: !!changed,
+            interruptedReview: undefined,
             read: undefined,
             cancellation:
                 keepReview && !changed
@@ -916,6 +920,11 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         case 'suspend':
             return {
                 ...state,
+                // Preserve the comparison, never permission to confirm on return.
+                interruptedReview:
+                    state.read?.command.action === 'review-bill'
+                        ? state.read.command.displayed
+                        : state.interruptedReview,
                 read: undefined,
                 generation: state.generation + 1,
             };

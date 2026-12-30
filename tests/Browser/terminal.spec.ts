@@ -2642,6 +2642,54 @@ async function requestPayment(tab: Page) {
     await expect(button(tab, 'Resume ordering')).toBeEnabled();
 }
 
+for (const [action, table] of [
+    ['Guest requested bill', 'Coral Reef'],
+    ['Cancel bill', 'Coral Bay'],
+]) {
+    test(`an interrupted ${action} review still requires acknowledging a new line`, async ({
+        page,
+        context,
+    }) => {
+        await startOwnerVisit(page, table);
+        if (action === 'Guest requested bill')
+            await sendFirstRound(page, table);
+        else {
+            await button(page, `Open menu · ${table}`).click();
+            await reviewOrder(page);
+        }
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(peer, `Open menu · ${table}`).click();
+        await button(peer, 'Quick add Water').click();
+        await reviewOrder(peer);
+        await expect(peer.getByText('1 × Water')).toBeVisible();
+        const release = Promise.withResolvers<void>();
+        await page.route(
+            '**/orders',
+            async (route) => {
+                const response = await route.fetch();
+                await release.promise;
+                await route.fulfill({ response });
+            },
+            { times: 1 },
+        );
+        await Promise.all([
+            page.waitForRequest('**/orders'),
+            button(page, action).click(),
+        ]);
+        try {
+            await refreshFloor(page);
+            await expect(page.getByText('1 × Water')).toBeVisible();
+        } finally {
+            release.resolve();
+        }
+        const send = button(page, 'Send to preparation · 10.00');
+        await expect(send).toHaveCount(0);
+        await button(page, 'Review changes').click();
+        await expect(send).toBeEnabled();
+    });
+}
+
 test('reloading a failed payment review requires acknowledging the latest note at the same total', async ({
     page,
     context,
@@ -3597,21 +3645,80 @@ test('abandoning Remove before a return does not restore destructive focus', asy
     await expect(remove).toBeEnabled();
 });
 
-test('a moved line recovers edit focus after its temporary guard expires', async ({
-    page,
-    context,
-}) => {
-    await startOwnerVisit(page, 'Sycamore');
-    await button(page, 'Open menu · Sycamore').click();
+async function moveWaterToFirstRow(page: Page, table: string) {
+    await startOwnerVisit(page, table);
+    await button(page, `Open menu · ${table}`).click();
     await button(page, 'Quick add Burger').click();
     await button(page, 'Quick add Water').click();
     await reviewOrder(page);
-    const peer = await context.newPage();
+    const peer = await page.context().newPage();
     await peer.goto(page.url());
-    await button(peer, 'Open menu · Sycamore').click();
+    await button(peer, `Open menu · ${table}`).click();
     await reviewOrder(peer);
     await button(peer, 'Remove Burger').click();
     await expect(button(peer, 'Remove Burger')).toHaveCount(0);
+}
+
+test('a slow return protects a replacement for 500 ms from reveal', async ({
+    page,
+}) => {
+    await moveWaterToFirstRow(page, 'Fairview');
+    const burger = button(page, 'Remove Burger');
+    const water = button(page, 'Remove Water');
+    const box = (await burger.boundingBox())!;
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/orders',
+        async (route) => {
+            await release.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
+    await page.clock.runFor(750);
+    release.resolve();
+    await expect(water).toBeVisible();
+    expect(await water.boundingBox()).toEqual(box);
+    const click = () =>
+        page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.clock.runFor(499);
+    await expect(water).toBeDisabled();
+    await click();
+    await page.clock.runFor(1);
+    await expect(water).toBeEnabled();
+    await click();
+    await expect(page.getByText('Unsent · 0')).toBeVisible();
+});
+
+test('moving to the Service header cancels deferred removal focus', async ({
+    page,
+}) => {
+    await moveWaterToFirstRow(page, 'Rosehill');
+    const water = button(page, 'Remove Water');
+    await water.focus();
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    await refreshFloor(page);
+    await expect(button(page, 'Remove Burger')).toHaveCount(0);
+    await expect(water).toBeDisabled();
+    await page.getByRole('heading', { name: 'Inés Luna' }).click();
+    await page.keyboard.press('Tab');
+    const branch = page.getByRole('link', { name: 'Switch branch' });
+    await expect(branch).toBeFocused();
+    await page.clock.runFor(600);
+    await expect(water).toBeEnabled();
+    await expect(branch).toBeFocused();
+});
+
+test('a moved line recovers edit focus after its temporary guard expires', async ({
+    page,
+}) => {
+    await moveWaterToFirstRow(page, 'Sycamore');
     const edit = button(page, 'Edit Water');
     await edit.focus();
     await refreshFloor(page);
@@ -4895,6 +5002,59 @@ test('a held Enter cannot open the replacement visit when focus returns to the f
     await expect(page.getByLabel('Search menu')).toHaveCount(0);
     await page.keyboard.press('Enter');
     await expect(page.getByLabel('Search menu')).toBeVisible();
+});
+
+test('a superseded guest save denial rechecks the original terminal employee', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, owner);
+    await startOwnerVisit(owner, 'Prairie');
+    await unlock(page, 'Inés Luna', '731905');
+    await button(page, 'Open menu · Prairie').press('Shift+Enter');
+    const guest = page.getByRole('spinbutton');
+    await guest.fill('5');
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/bills',
+        async (route) => {
+            await release.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await Promise.all([
+        page.waitForRequest('**/bills'),
+        button(page, 'Save').click(),
+    ]);
+    await Promise.all([
+        page.waitForResponse('**/terminal/screen'),
+        refreshFloor(page),
+    ]);
+    await expect(page.locator('body')).toHaveJSProperty('inert', false);
+    const other = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+        storageState: await page.context().storageState(),
+    });
+    await other.goto('/terminal/service');
+    await button(other, 'Switch employee').click();
+    await unlock(other, 'Ana López', '385107');
+    await expect(
+        other.getByRole('heading', { name: 'Ana López' }),
+    ).toBeVisible();
+    const response = page.waitForResponse('**/bills');
+    release.resolve();
+    expect((await response).status()).toBe(409);
+    await expect(guest).toBeHidden();
+    await expect(
+        page.getByRole('heading', { name: 'Ana López' }),
+    ).toBeVisible();
+    await expect(page.locator('input#guests')).toHaveCount(0);
+    await other.close();
+    await owner.close();
 });
 
 test('a terminal reconciles a confirmed guest save after a return read saw the old count', async ({

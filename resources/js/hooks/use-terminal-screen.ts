@@ -46,6 +46,15 @@ const changed = 'mechero-terminal-change';
 export function useTerminalScreen() {
     const [access, setAccess] = useState<Access>();
     const screen = access?.screen;
+    const version =
+        access?.status === 'verified' ? screen?.actor?.screen : undefined;
+    const verified = useRef<string>(undefined);
+    useLayoutEffect(() => {
+        verified.current = version;
+        return () => {
+            verified.current = undefined;
+        };
+    }, [version]);
     const [error, setError] = useState('');
     const [pending, setPending] = useState('');
     const [retry, setRetry] = useState('');
@@ -206,7 +215,18 @@ export function useTerminalScreen() {
                 );
             } catch (error) {
                 if (billRequest) {
+                    const denied =
+                        result && [401, 403, 409, 419].includes(result.status);
+                    // A return can supersede a read, but a rejected write still
+                    // invalidates the same employee's verified screen.
                     if (
+                        denied &&
+                        order?.action !== 'view' &&
+                        verified.current === activity.screen
+                    ) {
+                        hide('checking');
+                        void check();
+                    } else if (
                         current === generation.current &&
                         !activity.signal.aborted
                     ) {
@@ -222,11 +242,7 @@ export function useTerminalScreen() {
                             throw error;
                         }
                         opening.current = undefined;
-                        if (
-                            result &&
-                            [401, 403, 409, 419].includes(result.status)
-                        )
-                            hide('checking');
+                        if (denied) hide('checking');
                         void check();
                     }
                     throw error;
@@ -249,8 +265,6 @@ export function useTerminalScreen() {
         [hide],
     );
 
-    const version =
-        access?.status === 'verified' ? screen?.actor?.screen : undefined;
     const pause = useCallback(() => flushSync(() => hide('checking')), [hide]);
     const resume = useCallback(() => {
         pause();

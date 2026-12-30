@@ -40,17 +40,26 @@ export function useServiceFocus(
             return;
         }
         const selection = restore.current?.selection;
-        let cancelled = false;
+        const pending = new AbortController();
         const observer = new MutationObserver(resume);
+        function stop() {
+            pending.abort();
+            observer.disconnect();
+        }
+        function abandon() {
+            stop();
+            last.current = undefined;
+            restore.current = null;
+        }
         function resume() {
-            if (cancelled) return;
+            if (pending.signal.aborted) return;
             if (
                 control?.isConnected &&
                 control.matches(':disabled') &&
                 restore.current
             )
                 return;
-            observer.disconnect();
+            stop();
             if (!restore.current) return;
             restore.current = null;
             last.current = undefined;
@@ -74,11 +83,17 @@ export function useServiceFocus(
         });
         // List guards measure the committed layout before the next input task.
         // Do not briefly focus a button that is about to become disabled.
-        queueMicrotask(resume);
-        return () => {
-            cancelled = true;
-            observer.disconnect();
-        };
+        queueMicrotask(() => {
+            resume();
+            // While a guard delays focus, navigation anywhere takes priority.
+            if (pending.signal.aborted) return;
+            for (const event of ['pointerdown', 'keydown', 'focusin'])
+                document.addEventListener(event, abandon, {
+                    capture: true,
+                    signal: pending.signal,
+                });
+        });
+        return stop;
     }, [paused, fallback]);
 
     return {
@@ -88,12 +103,6 @@ export function useServiceFocus(
             const active = document.activeElement;
             if (!(target instanceof Element && active?.contains(target)))
                 last.current = undefined;
-        },
-        onKeyDownCapture() {
-            if (!paused && restore.current) {
-                last.current = undefined;
-                restore.current = null;
-            }
         },
         onFocusCapture({ target }: FocusEvent<HTMLElement>) {
             if (!paused && !restore.current)
