@@ -8,6 +8,7 @@ import ServiceWorkspace, {
 } from '@/components/service-workspace';
 import { Button } from '@/components/ui/button';
 import type { OrderRequest } from '@/lib/bill-state';
+import type { AccessCheck } from '@/lib/browser-mode';
 import { type Floor, withNewerSeating } from '@/lib/service-seating';
 import { index } from '@/routes/service';
 
@@ -22,42 +23,59 @@ export default function ServiceBranch({
     }) {
     const { url } = usePage();
     const [floor, setFloor] = useState<Floor>(workspace);
-    const [checking, setChecking] = useState(true);
+    const [accessCheck, setAccessCheck] = useState<AccessCheck | undefined>(
+        'checking',
+    );
     const generation = useRef(0);
     const invalidated = useRef(0);
-    const refreshFloor = useCallback(async () => {
-        if (document.hidden) return;
-        const current = ++generation.current;
-        try {
-            const response = await fetch(`${window.location.pathname}/bills`, {
-                cache: 'no-store',
-                redirect: 'error',
-                signal: AbortSignal.timeout(10000),
-                headers: {
-                    Accept: 'application/json',
-                    'X-Service-Session': session,
-                },
-            });
-            if (!response.ok) {
+    const refreshFloor = useCallback(
+        async (verify = false) => {
+            if (document.hidden || (!verify && document.body.inert))
+                return false;
+            if (verify) invalidated.current = generation.current;
+            const current = ++generation.current;
+            try {
+                const response = await fetch(
+                    `${window.location.pathname}/bills`,
+                    {
+                        cache: 'no-store',
+                        redirect: 'error',
+                        signal: AbortSignal.timeout(10000),
+                        headers: {
+                            Accept: 'application/json',
+                            'X-Service-Session': session,
+                        },
+                    },
+                );
+                if (!response.ok) {
+                    if (
+                        current === generation.current &&
+                        [401, 403, 409].includes(response.status)
+                    )
+                        window.location.reload();
+                    return false;
+                }
+                const result: Floor = await response.json();
                 if (
-                    current === generation.current &&
-                    [401, 403, 409].includes(response.status)
+                    current <= invalidated.current ||
+                    document.hidden ||
+                    (!verify && document.body.inert)
                 )
-                    window.location.reload();
-                return;
+                    return false;
+                const newestRequest = current === generation.current;
+                setFloor((latest) =>
+                    newestRequest
+                        ? withNewerSeating(result, latest)
+                        : withNewerSeating(latest, result),
+                );
+                return true;
+            } catch {
+                // The next session check or visible poll retries the read, never the write.
+                return false;
             }
-            const result: Floor = await response.json();
-            if (current <= invalidated.current) return;
-            const newestRequest = current === generation.current;
-            setFloor((latest) =>
-                newestRequest
-                    ? withNewerSeating(result, latest)
-                    : withNewerSeating(latest, result),
-            );
-        } catch {
-            // The next session check or visible poll retries the read, never the write.
-        }
-    }, [session]);
+        },
+        [session],
+    );
     useEffect(() => {
         const timer = window.setInterval(refreshFloor, 15000);
         return () => {
@@ -188,7 +206,8 @@ export default function ServiceBranch({
                 {...floor}
                 personalSession={session}
                 saveSeating={saveSeating}
-                orderRequest={checking ? undefined : orderRequest}
+                accessCheck={accessCheck}
+                orderRequest={orderRequest}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">
@@ -201,7 +220,7 @@ export default function ServiceBranch({
                     session={session}
                     revision={revision}
                     refreshFloor={refreshFloor}
-                    setChecking={setChecking}
+                    setAccessCheck={setAccessCheck}
                 />
             </ServiceWorkspace>
         </>

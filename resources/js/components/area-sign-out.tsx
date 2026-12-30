@@ -4,6 +4,7 @@ import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
+    type AccessCheck,
     accountLoggedOut,
     concealService,
     notifyServiceTabs,
@@ -19,8 +20,8 @@ type Props =
           area: 'service';
           session: string;
           revision: string;
-          refreshFloor?: () => void;
-          setChecking?: (checking: boolean) => void;
+          refreshFloor?: (verify: boolean) => Promise<boolean>;
+          setAccessCheck?: (check?: AccessCheck) => void;
       };
 
 export default function AreaSignOut(props: Props) {
@@ -63,17 +64,12 @@ function ServiceSignOut({
     session,
     revision,
     refreshFloor,
-    setChecking,
+    setAccessCheck,
 }: Extract<Props, { area: 'service' }>) {
     const lock = useServiceLoginLock();
 
-    function conceal(hidden: boolean) {
-        concealService(hidden);
-        setChecking?.(hidden);
-    }
-
     function leave() {
-        conceal(true);
+        concealService(true);
         window.location.replace(serviceSignIn.url());
     }
 
@@ -83,6 +79,7 @@ function ServiceSignOut({
             method,
             cache: 'no-store',
             redirect: 'error',
+            signal: AbortSignal.timeout(10000),
             keepalive: method !== 'GET',
             headers: {
                 Accept: 'application/json',
@@ -107,7 +104,7 @@ function ServiceSignOut({
         async function check(activity = false) {
             const current = ++generation;
             const started = Date.now();
-            refreshFloor?.();
+            const floor = refreshFloor?.(!activity);
             try {
                 const response = await send(activity ? 'POST' : 'GET');
                 if (current !== generation || document.hidden) return;
@@ -117,8 +114,13 @@ function ServiceSignOut({
                     window.location.reload();
                     return;
                 }
+                if ([401, 403, 409, 419].includes(response.status))
+                    return leave();
                 if (!response.ok) throw new Error();
                 const { remaining_ms } = await response.json();
+                // Activity renewals never hide the floor or wait on a poll.
+                // Returning to Service requires both reads from this check.
+                if (!activity && floor && !(await floor)) throw new Error();
                 if (current !== generation || document.hidden) return;
                 if (!Number.isFinite(remaining_ms)) throw new Error();
                 // Count transit time against the server budget. Another tab
@@ -129,16 +131,23 @@ function ServiceSignOut({
                     resume,
                     Math.max(0, deadline - Date.now()),
                 );
-                if (deadline > Date.now()) conceal(false);
+                if (!activity && deadline > Date.now()) {
+                    if (setAccessCheck) setAccessCheck(undefined);
+                    else concealService(false);
+                }
             } catch {
-                if (current === generation) leave();
+                if (current !== generation || document.hidden) return;
+                if (!setAccessCheck) return leave();
+                hide();
+                setAccessCheck({ retry: resume });
             }
         }
 
         function hide() {
             generation++;
             clearTimeout(expiry);
-            conceal(true);
+            concealService(true);
+            setAccessCheck?.('checking');
         }
         function resume() {
             hide();
@@ -196,7 +205,7 @@ function ServiceSignOut({
                 window.removeEventListener(name, activity, true);
             concealService(false);
         };
-    }, [session, revision, refreshFloor, setChecking]);
+    }, [session, revision, refreshFloor, setAccessCheck]);
 
     async function signOut() {
         setPending(true);

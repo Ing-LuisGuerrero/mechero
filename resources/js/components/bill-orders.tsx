@@ -19,6 +19,7 @@ import {
     useReducer,
     useRef,
     useState,
+    type FocusEvent,
     type ReactNode,
 } from 'react';
 import GuardedActions from '@/components/guarded-actions';
@@ -33,23 +34,23 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useServiceFocus } from '@/hooks/use-service-focus';
 import {
     billActions,
     billReducer,
     cancellationReasons,
     initialBill,
     matchesVisit,
+    offerKey,
     type BillAction,
-    type Cancellation,
-    type CancellationReason,
-    type Change,
+    type CancellationForm,
     type Command,
     type Dish,
     type Line,
-    type Operation,
     type OrderRequest,
     type Orders,
     type Product,
+    type RowActions,
     type Visit,
 } from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
@@ -133,6 +134,7 @@ function Catalog({
     setFilters,
     pick,
     quick,
+    apply,
     disabled,
 }: {
     orders: Orders;
@@ -140,7 +142,8 @@ function Catalog({
     filters: Filters;
     setFilters: (filters: Filters) => void;
     pick: (product: Product) => void;
-    quick: (product: Product) => void;
+    quick?: Map<number, BillAction>;
+    apply: (choice: BillAction) => void;
     disabled: boolean;
 }) {
     const categories = [...new Set(orders.menu.map((p) => p.category))].sort();
@@ -171,6 +174,7 @@ function Catalog({
                     <Search className="absolute top-3 left-3 size-5 text-zinc-500" />
                     <Input
                         type="search"
+                        data-service-focus="search"
                         className="h-11 rounded-full bg-white pl-10 dark:bg-zinc-900"
                         aria-label="Search menu"
                         placeholder="Search menu"
@@ -184,6 +188,7 @@ function Catalog({
                 <div className="relative w-[38%] max-w-52">
                     <select
                         aria-label="Category"
+                        data-service-focus="category"
                         value={active ?? ''}
                         onChange={(e) => {
                             setFilters({ category: e.target.value, search });
@@ -210,60 +215,72 @@ function Catalog({
                             : 'No published products.'}
                     </p>
                 )}
-                {products.map((p) => {
+                {products.map((p, position) => {
                     const count = quantities.get(p.id);
+                    const choice = quick?.get(p.id);
+                    const offer = offerKey(p, orders.currency);
                     return (
-                        <article
-                            key={p.id}
-                            className={cn(
-                                'relative rounded-[20px] border border-zinc-200 bg-white shadow-xs hover:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900',
-                                count &&
-                                    'border-orange-600 ring-1 ring-orange-600',
-                            )}
+                        <GuardedActions
+                            key={position}
+                            identity={offer}
+                            guardOnMount={false}
+                            className="contents"
                         >
-                            <button
-                                className="flex min-h-28 w-full flex-col items-start gap-1 rounded-[20px] p-2.5 text-left wrap-anywhere sm:min-h-32 sm:p-4"
-                                onClick={() => pick(p)}
+                            <article
+                                className={cn(
+                                    'relative rounded-[20px] border border-zinc-200 bg-white shadow-xs hover:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900',
+                                    count &&
+                                        'border-orange-600 ring-1 ring-orange-600',
+                                )}
                             >
-                                <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
-                                    <span
-                                        className={cn(
-                                            'rounded-full px-2.5 py-1',
-                                            [
-                                                'bg-sky-50 text-sky-900',
-                                                'bg-emerald-50 text-emerald-900',
-                                                'bg-violet-50 text-violet-900',
-                                                'bg-amber-50 text-amber-900',
-                                            ][
-                                                categories.indexOf(p.category) %
-                                                    4
-                                            ],
-                                        )}
-                                    >
-                                        {p.category}
-                                    </span>
-                                    {count && (
-                                        <span className="rounded-full bg-orange-700 px-2 py-0.5 text-white">
-                                            {count}
+                                <button
+                                    data-service-focus={`product:${offer}`}
+                                    className="flex min-h-28 w-full flex-col items-start gap-1 rounded-[20px] p-2.5 text-left wrap-anywhere sm:min-h-32 sm:p-4"
+                                    onClick={() => pick(p)}
+                                >
+                                    <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
+                                        <span
+                                            className={cn(
+                                                'rounded-full px-2.5 py-1',
+                                                [
+                                                    'bg-sky-50 text-sky-900',
+                                                    'bg-emerald-50 text-emerald-900',
+                                                    'bg-violet-50 text-violet-900',
+                                                    'bg-amber-50 text-amber-900',
+                                                ][
+                                                    categories.indexOf(
+                                                        p.category,
+                                                    ) % 4
+                                                ],
+                                            )}
+                                        >
+                                            {p.category}
                                         </span>
-                                    )}
-                                </span>
-                                <strong className="grow text-base leading-tight tracking-tight sm:text-xl">
-                                    {p.name}
-                                </strong>
-                                <span className="flex min-h-10 items-center pr-9 text-sm font-medium tabular-nums sm:text-base">
-                                    {p.price}
-                                </span>
-                            </button>
-                            <Button
-                                variant="ghost"
-                                className="absolute right-2 bottom-2 size-11 rounded-full bg-orange-50 text-orange-800 hover:bg-orange-700 hover:text-white sm:right-4 sm:bottom-4"
-                                aria-label={`Quick add ${p.name}`}
-                                onClick={() => quick(p)}
-                            >
-                                <Plus className="size-5" />
-                            </Button>
-                        </article>
+                                        {count && (
+                                            <span className="rounded-full bg-orange-700 px-2 py-0.5 text-white">
+                                                {count}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <strong className="grow text-base leading-tight tracking-tight sm:text-xl">
+                                        {p.name}
+                                    </strong>
+                                    <span className="flex min-h-10 items-center pr-9 text-sm font-medium tabular-nums sm:text-base">
+                                        {p.price}
+                                    </span>
+                                </button>
+                                <Button
+                                    variant="ghost"
+                                    className="absolute right-2 bottom-2 size-11 rounded-full bg-orange-50 text-orange-800 hover:bg-orange-700 hover:text-white sm:right-4 sm:bottom-4"
+                                    aria-label={`Quick add ${p.name}`}
+                                    data-service-focus={choice?.id}
+                                    disabled={!choice}
+                                    onClick={() => choice && apply(choice)}
+                                >
+                                    <Plus className="size-5" />
+                                </Button>
+                            </article>
+                        </GuardedActions>
                     );
                 })}
             </fieldset>
@@ -273,12 +290,9 @@ function Catalog({
 
 function DishDetail({
     table,
-    identity,
+    editor,
     dish,
-    savedNote,
     review,
-    retry,
-    failedEdit,
     reconnecting,
     setDish,
     product,
@@ -289,12 +303,9 @@ function DishDetail({
     apply,
 }: {
     table: string;
-    identity: string;
+    editor: NonNullable<ReturnType<typeof billActions>['editor']>;
     dish: Dish;
-    savedNote?: string | null;
     review?: () => void;
-    retry?: BillAction;
-    failedEdit?: Dish;
     reconnecting: boolean;
     setDish: (dish: Dish) => void;
     product?: Product;
@@ -302,38 +313,30 @@ function DishDetail({
     currency: string | null;
     busy: boolean;
     close: () => void;
-    apply: (operation: Operation | Command) => void;
+    apply: (choice: BillAction) => void;
 }) {
+    const { retry, add } = editor;
+    const failedEdit =
+        retry?.intent.action === 'edit' ? retry.intent : undefined;
     const price = line?.unit_price ?? product!.price;
     const adding = (busy || !!retry) && !line;
     const newerDraft =
         failedEdit &&
         (dish.quantity !== failedEdit.quantity ||
             dish.note !== failedEdit.note);
-    const changed =
-        line &&
-        !retry &&
-        !review &&
-        (dish.quantity !== line.quantity ||
-            (dish.note !== savedNote &&
-                (dish.note?.trim() || null) !== line.note));
-    const pending = changed && !!dish.quantity && !busy;
-    function save() {
-        if (line && pending && !document.body.inert && !document.hidden)
-            apply({
-                action: 'edit',
-                line: line.id,
-                version: line.version,
-                ...dish,
-            });
+    const pending = !busy && editor.save;
+    function saveOnBlur(event: FocusEvent) {
+        // Switching tabs blurs the field before the document is hidden. Only
+        // moving focus within the page should accelerate the pending save.
+        if (pending && event.relatedTarget) apply(pending);
     }
-    const autosave = useEffectEvent(save);
+    const autosave = useEffectEvent((choice: BillAction) => apply(choice));
     useEffect(() => {
         if (!pending) return;
-        const timer = window.setTimeout(autosave, 500);
+        const timer = window.setTimeout(() => autosave(pending), 500);
         return () => window.clearTimeout(timer);
-    }, [pending, dish]);
-    const saving = busy || changed;
+    }, [pending]);
+    const saving = busy || !!pending;
     function actionLabel() {
         if (reconnecting) return 'Reconnecting…';
         if (retry) return retry.label;
@@ -461,8 +464,9 @@ function DishDetail({
                     </Label>
                     <textarea
                         id="dish-note"
+                        data-service-focus={`note:${editor.id}`}
                         disabled={adding}
-                        onBlur={save}
+                        onBlur={saveOnBlur}
                         placeholder="e.g. No onion"
                         rows={4}
                         className={cn(
@@ -504,6 +508,7 @@ function DishDetail({
                         variant="ghost"
                         className={icon}
                         aria-label="Decrease quantity"
+                        data-service-focus={`decrease:${editor.id}`}
                         disabled={adding || dish.quantity <= 1}
                         onClick={() =>
                             setDish({
@@ -516,8 +521,9 @@ function DishDetail({
                     </Button>
                     <Input
                         aria-label="Quantity"
+                        data-service-focus={`quantity:${editor.id}`}
                         disabled={adding}
-                        onBlur={save}
+                        onBlur={saveOnBlur}
                         aria-invalid={!dish.quantity}
                         aria-describedby={
                             !dish.quantity ? 'quantity-error' : undefined
@@ -537,6 +543,7 @@ function DishDetail({
                         variant="ghost"
                         className={icon}
                         aria-label="Increase quantity"
+                        data-service-focus={`increase:${editor.id}`}
                         disabled={adding || dish.quantity >= 9999}
                         onClick={() =>
                             setDish({
@@ -549,25 +556,23 @@ function DishDetail({
                     </Button>
                 </div>
                 <GuardedActions
-                    identity={identity}
-                    busy={!!saving}
+                    identity={editor.id}
+                    content={JSON.stringify(dish)}
+                    busy={saving}
                     className="contents"
                 >
                     <Button
+                        data-service-focus={`accept:${editor.id}`}
                         className={cn(
                             primary,
                             'grow basis-52 max-lg:rounded-full lg:max-w-80',
                         )}
                         disabled={!retry && !dish.quantity}
                         onClick={() => {
-                            if (retry) return apply(retry.intent);
+                            if (retry) return apply(retry);
                             if (review) return review();
-                            if (line) return dismiss();
-                            apply({
-                                action: 'add',
-                                product: product!.id,
-                                ...dish,
-                            });
+                            if (add) return apply(add);
+                            dismiss();
                         }}
                     >
                         {actionLabel()}
@@ -592,6 +597,7 @@ function Item({ line, edit }: { line: Line; edit?: () => void }) {
                     <button
                         className="text-left underline decoration-dotted underline-offset-4 hover:text-orange-700"
                         aria-label={`Edit ${line.name}`}
+                        data-service-focus={`edit:${line.id}:${line.version}`}
                         onClick={edit}
                     >
                         {name}
@@ -634,63 +640,71 @@ function DraftItem({
     item,
     notice,
     canOrder,
+    actions,
     edit,
     apply,
 }: {
     item: Line;
     notice: ReactNode;
     canOrder: boolean;
-    edit?: () => void;
-    apply: (change: Change) => void;
+    actions?: RowActions;
+    edit: () => void;
+    apply: (choice: BillAction) => void;
 }) {
-    const change = { line: item.id, version: item.version };
-    function adjust(quantity: number) {
-        apply({ action: 'edit', ...change, quantity, note: item.note });
-    }
     return (
-        <div
-            data-line={item.id}
-            data-version={item.version}
-            className="space-y-2 border-b border-dashed pb-3"
-        >
+        <div className="space-y-2 border-b border-dashed pb-3">
             {notice}
-            <Item line={item} edit={edit} />
-            {canOrder && !item.available && (
-                <p className="text-red-600">Unavailable</p>
-            )}
-            {edit && (
-                <div className="flex items-center gap-2">
-                    <Button
-                        variant="outline"
-                        className={icon}
-                        disabled={item.quantity === 1}
-                        aria-label={`Decrease ${item.name}`}
-                        onClick={() => adjust(item.quantity - 1)}
-                    >
-                        <Minus />
-                    </Button>
-                    <span className="min-w-6 text-center font-semibold">
-                        {item.quantity}
-                    </span>
-                    <Button
-                        variant="outline"
-                        className={icon}
-                        disabled={item.quantity >= 9999}
-                        aria-label={`Increase ${item.name}`}
-                        onClick={() => adjust(item.quantity + 1)}
-                    >
-                        <Plus />
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        className={cn(icon, 'ml-auto')}
-                        aria-label={`Remove ${item.name}`}
-                        onClick={() => apply({ action: 'remove', ...change })}
-                    >
-                        <Trash2 />
-                    </Button>
-                </div>
-            )}
+            <GuardedActions
+                identity={String(item.id)}
+                content={String(item.version)}
+                guardOnMount={false}
+                className="min-w-0 space-y-2"
+            >
+                <Item line={item} edit={actions && edit} />
+                {canOrder && !item.available && (
+                    <p className="text-red-600">Unavailable</p>
+                )}
+                {actions && (
+                    <div className="flex items-center gap-2">
+                        <Button
+                            variant="outline"
+                            className={icon}
+                            disabled={!actions.decrease}
+                            data-service-focus={`decrease:${item.id}:${item.version}`}
+                            aria-label={`Decrease ${item.name}`}
+                            onClick={() =>
+                                actions.decrease && apply(actions.decrease)
+                            }
+                        >
+                            <Minus />
+                        </Button>
+                        <span className="min-w-6 text-center font-semibold">
+                            {item.quantity}
+                        </span>
+                        <Button
+                            variant="outline"
+                            className={icon}
+                            disabled={!actions.increase}
+                            data-service-focus={`increase:${item.id}:${item.version}`}
+                            aria-label={`Increase ${item.name}`}
+                            onClick={() =>
+                                actions.increase && apply(actions.increase)
+                            }
+                        >
+                            <Plus />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            className={cn(icon, 'ml-auto')}
+                            data-service-focus={actions.remove.id}
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() => apply(actions.remove)}
+                        >
+                            <Trash2 />
+                        </Button>
+                    </div>
+                )}
+            </GuardedActions>
         </div>
     );
 }
@@ -701,7 +715,7 @@ function ActionButton({
     orders,
 }: {
     choice: BillAction;
-    apply: (operation: Operation | Command) => void;
+    apply: (choice: BillAction) => void;
     orders?: Orders;
 }) {
     const { action } = choice.intent;
@@ -710,6 +724,7 @@ function ActionButton({
     const destructive = cancel || action === 'discard' || action === 'remove';
     const outline = destructive || (reviewing && orders.draft.length);
     const props = {
+        'data-service-focus': choice.id,
         disabled: choice.disabled,
         className: cn(
             outline ? 'h-auto min-h-12 rounded-2xl whitespace-normal' : primary,
@@ -726,7 +741,7 @@ function ActionButton({
             {orders && action === 'send' && ` · ${subtotal(orders.draft)}`}
         </>
     );
-    const choose = () => apply(choice.intent);
+    const choose = () => apply(choice);
     return choice.hold ? (
         <HoldButton {...props} duration={choice.hold} onConfirm={choose}>
             {label}
@@ -741,44 +756,33 @@ function ActionButton({
 function CancellationReview({
     decision,
     draft,
+    form,
+    change,
     rejected,
     busy,
-    confirm,
+    apply,
     back,
     children,
 }: {
     decision: NonNullable<ReturnType<typeof billActions>['cancellation']>;
     draft: Line[];
-    rejected?: Cancellation;
+    form: CancellationForm;
+    change: (form: CancellationForm) => void;
+    rejected: boolean;
     busy: boolean;
-    confirm: (reason: CancellationReason, note: string | null) => void;
+    apply: (choice: BillAction) => void;
     back: () => void;
     children: ReactNode;
 }) {
-    const [reason, setReason] = useState<CancellationReason>();
-    const [note, setNote] = useState('');
+    const { reason, note } = form;
+    const { error, choice } = decision;
     const other = reason === 'other';
-    const explanation = other ? note.trim() : null;
-    // Match BillCancellationReason::acceptsNote, including braille and musical blanks.
-    const unsupported = other && note.includes('\0');
-    const blank =
-        other &&
-        !/[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(
-            note,
-        );
-    const error =
-        rejected && rejected.reason === reason && rejected.note === explanation
-            ? 'Check the cancellation reason and note, then try again.'
-            : unsupported
-              ? 'This note contains an unsupported character. Retype it to continue.'
-              : blank && note
-                ? 'Enter a note with visible text.'
-                : '';
     const noteInput = useRef<HTMLInputElement>(null);
     useLayoutEffect(() => {
-        // The error expands the fixed actions below the scrollable review.
-        if (error) noteInput.current?.scrollIntoView({ block: 'nearest' });
-    }, [error]);
+        if (rejected && error)
+            noteInput.current?.focus({ preventScroll: true });
+        noteInput.current?.scrollIntoView({ block: 'nearest' });
+    }, [other, error, rejected]);
     return (
         <>
             <div className="min-h-0 grow space-y-4 overflow-y-auto overscroll-contain border-t py-3">
@@ -820,10 +824,11 @@ function CancellationReview({
                             <input
                                 type="radio"
                                 name="reason"
+                                data-service-focus={`${decision.id}:${value}`}
                                 value={value}
                                 required
                                 checked={reason === value}
-                                onChange={() => setReason(value)}
+                                onChange={() => change({ reason: value, note })}
                                 className="size-4 shrink-0 accent-orange-700"
                             />
                             {label}
@@ -838,6 +843,7 @@ function CancellationReview({
                         <Input
                             ref={noteInput}
                             id="cancellation-note"
+                            data-service-focus={`${decision.id}:note`}
                             className="h-11 scroll-mb-3 rounded-xl focus-visible:ring-inset"
                             value={note}
                             required
@@ -847,13 +853,16 @@ function CancellationReview({
                                 error ? 'cancellation-error' : undefined
                             }
                             readOnly={busy}
-                            onChange={(event) => setNote(event.target.value)}
+                            onChange={(event) =>
+                                change({ reason, note: event.target.value })
+                            }
                         />
                     </div>
                 )}
             </div>
             <GuardedActions
                 identity={decision.id}
+                content={JSON.stringify([reason, note])}
                 busy={busy}
                 className="grid min-w-0 gap-1.5 border-t pt-2"
             >
@@ -867,11 +876,11 @@ function CancellationReview({
                     </p>
                 )}
                 <HoldButton
-                    payload={JSON.stringify([reason, explanation])}
-                    duration={decision.hold}
+                    duration={choice?.hold}
+                    data-service-focus={decision.id}
                     className="rounded-2xl bg-red-700 font-semibold text-white hover:bg-red-800"
-                    disabled={!reason || blank || unsupported}
-                    onConfirm={() => reason && confirm(reason, explanation)}
+                    disabled={!choice}
+                    onConfirm={() => choice && apply(choice)}
                 >
                     <CircleX />
                     <span aria-live="polite">
@@ -900,7 +909,8 @@ export default function BillOrders({
     canViewDetails,
     bill,
     table,
-    request,
+    request: transport,
+    seatingPending,
     editGuests,
     close,
     children,
@@ -911,15 +921,23 @@ export default function BillOrders({
     bill: number;
     table: string;
     request: OrderRequest | undefined;
+    seatingPending: boolean;
     editGuests?: () => void;
     close: (cancelled?: boolean) => void;
     children: ReactNode;
 }) {
     const { guests } = visit;
     const [state, dispatch] = useReducer(billReducer, initialBill);
+    const paused = !transport;
+    const request = seatingPending ? undefined : transport;
+    useLayoutEffect(() => {
+        if (paused) dispatch({ type: 'suspend' });
+    }, [paused]);
     const { snapshot, order, proposal, filters, panel, invalidCancellation } =
         state;
     const {
+        decision,
+        layer,
         stale,
         task,
         recovery,
@@ -932,6 +950,7 @@ export default function BillOrders({
         cancellation,
         original,
         saved,
+        product,
         conflict,
         editor,
         menuGuard,
@@ -976,11 +995,8 @@ export default function BillOrders({
     // The editor and the comparison are two views of the same local proposal.
     const detail = proposal?.kind !== 'remove' ? proposal : undefined;
     const adding = detail?.kind === 'add' ? detail.product : undefined;
-    const product =
-        orders?.menu.find(
-            (p) => p.id === (adding?.id ?? original?.product_id),
-        ) ?? (order ? adding : undefined);
-    const missing = original ? !saved : !product;
+    const missing = layer?.kind === 'missing';
+    const work = layer?.kind === 'work' ? layer : undefined;
     function edit(line: Line) {
         dispatch({
             type: 'propose',
@@ -1002,28 +1018,12 @@ export default function BillOrders({
     const receiptNotice = useRef<HTMLParagraphElement>(null);
     const problem = useRef<HTMLHeadingElement>(null);
     const instructions = useRef<HTMLHeadingElement>(null);
-    const focus = useRef<{ element: HTMLElement; version?: string }>(null);
+    const focus = useServiceFocus(paused || stale);
     const revealed = useRef<string | typeof receipt>(undefined);
-    // Activity preserves the actual scroll containers and input selection.
+    // Activity preserves the scroll containers underneath a passive read.
     // Give a newly required decision priority over the previous focus target.
     useLayoutEffect(() => {
-        const active = document.activeElement;
-        if (stale || !request) {
-            if (
-                !focus.current &&
-                active instanceof HTMLElement &&
-                active !== document.body
-            )
-                focus.current = {
-                    element: active,
-                    version:
-                        active.closest<HTMLElement>('[data-line]')?.dataset
-                            .version,
-                };
-            if (!request || !recovery) return;
-        }
-        const previous = focus.current;
-        if (!stale) focus.current = null;
+        if (!request || (stale && !recovery)) return;
         const target =
             editor && !stale
                 ? null
@@ -1041,18 +1041,15 @@ export default function BillOrders({
                   : receipt);
         if (target && decision !== revealed.current) {
             revealed.current = decision;
-            target.scrollIntoView({ block: 'start' });
-            if (active === document.body) target.focus({ preventScroll: true });
-        } else if (
-            !stale &&
-            previous?.element.isConnected &&
-            previous.version ===
-                previous.element.closest<HTMLElement>('[data-line]')?.dataset
-                    .version &&
-            !conflict &&
-            !editor?.review
-        ) {
-            previous.element.focus({ preventScroll: true });
+            // Keep the receipt and its next instruction together, with focus
+            // on the decision rather than the preceding success message.
+            const start =
+                target === instructions.current
+                    ? (receiptNotice.current ?? target)
+                    : target;
+            start.scrollIntoView({ block: 'start' });
+            if (document.activeElement === document.body)
+                target.focus({ preventScroll: true });
         }
         if (!target && !editor) revealed.current = undefined;
     }, [
@@ -1072,8 +1069,15 @@ export default function BillOrders({
     function dismiss() {
         dispatch({ type: missing ? 'acknowledge-missing' : 'dismiss' });
     }
-    function apply(intent: Operation | Command, automatic = false) {
-        if (!authorized.current?.(intent) || running.current) return;
+    function apply(choice: BillAction, automatic = false) {
+        if (
+            document.hidden ||
+            document.body.inert ||
+            running.current ||
+            !authorized.current?.(choice)
+        )
+            return;
+        const { intent } = choice;
         const command: Command =
             !('operation' in intent) &&
             ('line' in intent || intent.action === 'add')
@@ -1124,6 +1128,7 @@ export default function BillOrders({
             dispatch({
                 type: 'received',
                 command,
+                generation: state.generation,
                 orders: next,
                 canViewDetails,
                 receipt: {
@@ -1147,13 +1152,11 @@ export default function BillOrders({
             if (running.current === active) running.current = null;
         }
     }
-    const load = useEffectEvent(() => apply({ action: 'view' }, !!snapshot));
+    const load = useEffectEvent(() => {
+        if (decision.kind === 'read') apply(decision.choice, !!snapshot);
+    });
     const catalog =
-        orders?.canOrder &&
-        panel === 'menu' &&
-        !failed &&
-        !conflict &&
-        !reviewChanges;
+        orders?.canOrder && panel === 'menu' && (work || editor || missing);
     const backToMenu =
         !stale && !catalog && orders?.canOrder && !failed && !reviewChanges;
     function showMenu() {
@@ -1167,12 +1170,12 @@ export default function BillOrders({
     }, [bill]);
     // A guest save or an access check can reserve the transport. Re-evaluate
     // the current visit when it returns instead of queueing stale reads.
-    const needsRead = (stale || !orders) && !busy && !recovery;
+    const needsRead = decision.kind === 'read' && !decision.failed && !busy;
     useEffect(() => {
         if (needsRead) load();
     }, [needsRead]);
     const resume = useEffectEvent(() => {
-        if (reconnect && recovery) apply(recovery.intent, true);
+        if (reconnect && recovery) apply(recovery, true);
     });
     useEffect(() => {
         if (!reconnect || navigator.onLine) return;
@@ -1248,22 +1251,18 @@ export default function BillOrders({
                     </span>
                 )}
             </div>
-            {!stale &&
-                !catalog &&
-                !failed &&
-                !conflict &&
-                !confirming &&
-                !reviewChanges && (
-                    <Button
-                        variant="ghost"
-                        className={icon}
-                        disabled={busy}
-                        aria-label="Refresh bill"
-                        onClick={() => apply({ action: 'view' })}
-                    >
-                        <RefreshCw />
-                    </Button>
-                )}
+            {!stale && work?.refresh && (
+                <Button
+                    variant="ghost"
+                    className={icon}
+                    disabled={busy}
+                    aria-label="Refresh bill"
+                    data-service-focus={work.refresh.id}
+                    onClick={() => work.refresh && apply(work.refresh)}
+                >
+                    <RefreshCw />
+                </Button>
+            )}
         </header>
     );
     const workspace = (
@@ -1287,20 +1286,15 @@ export default function BillOrders({
                                 },
                             })
                         }
-                        quick={(p) =>
-                            apply({
-                                action: 'add',
-                                product: p.id,
-                                quantity: 1,
-                                note: null,
-                            })
-                        }
+                        quick={work?.quick}
+                        apply={apply}
                         disabled={busy}
                     />
                 )}
                 {catalog && orders && (
                     <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
                         <Button
+                            data-service-focus="ticket"
                             className={cn(primary, 'w-full rounded-full')}
                             onClick={showTicket}
                         >
@@ -1333,16 +1327,13 @@ export default function BillOrders({
                         <CancellationReview
                             decision={cancellation}
                             draft={orders.draft}
-                            rejected={invalidCancellation}
-                            busy={busy}
-                            confirm={(reason, note) =>
-                                apply({
-                                    action: 'cancel',
-                                    review: cancellation.review,
-                                    reason,
-                                    note,
-                                })
+                            form={state.cancellation}
+                            change={(form) =>
+                                dispatch({ type: 'change-cancellation', form })
                             }
+                            rejected={!!invalidCancellation}
+                            busy={busy}
+                            apply={apply}
                             back={showTicket}
                         >
                             {children}
@@ -1479,29 +1470,29 @@ export default function BillOrders({
                                                         start a round.
                                                     </p>
                                                 )}
-                                                {orders.draft.map((item) => (
-                                                    <DraftItem
-                                                        key={item.id}
-                                                        item={item}
-                                                        notice={
-                                                            receipt.changedLine ===
-                                                                item.id &&
-                                                            notice
-                                                        }
-                                                        canOrder={
-                                                            orders.canOrder
-                                                        }
-                                                        edit={
-                                                            orders.canOrder &&
-                                                            !confirming &&
-                                                            !reviewChanges
-                                                                ? () =>
-                                                                      edit(item)
-                                                                : undefined
-                                                        }
-                                                        apply={apply}
-                                                    />
-                                                ))}
+                                                {orders.draft.map(
+                                                    (item, position) => (
+                                                        <DraftItem
+                                                            key={position}
+                                                            item={item}
+                                                            notice={
+                                                                receipt.changedLine ===
+                                                                    item.id &&
+                                                                notice
+                                                            }
+                                                            canOrder={
+                                                                orders.canOrder
+                                                            }
+                                                            actions={work?.rows.get(
+                                                                item.id,
+                                                            )}
+                                                            edit={() =>
+                                                                edit(item)
+                                                            }
+                                                            apply={apply}
+                                                        />
+                                                    ),
+                                                )}
                                             </fieldset>
                                         )}
                                         {!orders.canOrder &&
@@ -1570,7 +1561,7 @@ export default function BillOrders({
                     )}
                 </aside>
             )}
-            {orders?.canOrder && detail && missing && (
+            {detail && missing && (
                 <Dialog open onOpenChange={dismiss}>
                     <DialogContent className="max-h-[90dvh] overflow-auto rounded-2xl p-5 wrap-anywhere sm:max-w-sm">
                         <DialogTitle className="pr-6 leading-snug">
@@ -1602,45 +1593,31 @@ export default function BillOrders({
                     </DialogContent>
                 </Dialog>
             )}
-            {orders?.canOrder &&
-                detail &&
-                editor &&
-                detail.kind !== 'review' &&
-                !missing && (
-                    <DishDetail
-                        table={table}
-                        identity={editor.id}
-                        dish={detail.dish}
-                        savedNote={
-                            detail.kind === 'edit'
-                                ? detail.savedNote
-                                : undefined
-                        }
-                        retry={recovery}
-                        failedEdit={
-                            failed?.action === 'edit' ? failed : undefined
-                        }
-                        reconnecting={reconnecting}
-                        review={
-                            editor.review
-                                ? () => dispatch({ type: 'review-change' })
-                                : undefined
-                        }
-                        setDish={(dish) =>
-                            dispatch({ type: 'change-dish', dish })
-                        }
-                        product={product}
-                        line={saved}
-                        currency={orders.currency}
-                        busy={busy || stale}
-                        close={dismiss}
-                        apply={apply}
-                    />
-                )}
+            {orders && detail && editor && (
+                <DishDetail
+                    table={table}
+                    editor={editor}
+                    dish={detail.dish}
+                    reconnecting={reconnecting}
+                    review={
+                        editor.review
+                            ? () => dispatch({ type: 'review-change' })
+                            : undefined
+                    }
+                    setDish={(dish) => dispatch({ type: 'change-dish', dish })}
+                    product={product}
+                    line={saved}
+                    currency={orders.currency}
+                    busy={busy || stale}
+                    close={dismiss}
+                    apply={apply}
+                />
+            )}
         </>
     );
     return (
         <section
+            {...focus}
             data-workspace
             className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col bg-white dark:bg-zinc-900"
         >

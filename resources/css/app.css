@@ -7,6 +7,12 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Access checks hide portalled dialogs immediately. Never animate inherited
+   visibility: a hidden field cannot regain focus on the verified floor. */
+:where(body:has([data-service-workspace])) [data-slot='dialog-content'] {
+    transition-property: opacity, transform;
+}
+
 @media (height < 31rem) {
     #order-ticket {
         overflow-y: auto;
@@ -39,7 +45,7 @@
 
 @media (width < 64rem) {
     .dish-sheet[data-state='open'] {
-        --compact: calc(332px + var(--feedback, 0px));
+        --compact: 332px;
         --expanded: 95dvh;
         top: auto;
         bottom: 0;
@@ -51,21 +57,23 @@
         max-height: var(--expanded);
 
         @media (width >= 40rem) {
-            --compact: calc(280px + var(--feedback, 0px));
+            --compact: 280px;
             --expanded: 80dvh;
         }
 
-        &:has(#quantity-error) {
-            --feedback: 2rem;
-        }
-
         &[data-compact='true'] {
-            min-height: 0;
             transform: translateY(max(0px, var(--pull, 0px)));
-            height: calc(
-                min(var(--compact), var(--expanded)) -
-                    min(0px, var(--pull, 0px))
+            --rest: min(
+                var(--expanded),
+                var(--compact) - min(0px, var(--pull, 0px))
             );
+            height: var(--rest);
+
+            /* Let feedback wrap without pushing the note behind the footer. */
+            &:has(footer [role='alert']) {
+                height: auto;
+                min-height: var(--rest);
+            }
         }
 
         @media (prefers-reduced-motion: no-preference) {

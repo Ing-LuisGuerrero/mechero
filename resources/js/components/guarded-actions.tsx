@@ -1,22 +1,40 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+    createContext,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
 
-// Replace only the controls, never their editor. Busy interrupts a gesture
-// without starting another delay for the same decision.
+export const Gesture = createContext('');
+
+// Key list guards by position, not by item. A replacement needs the delay
+// even if it was never rendered before. Changes to the same action's input
+// or availability end the current gesture without moving focus.
 export default function GuardedActions({
     children,
     identity,
+    content,
     guardOnMount = true,
     busy = false,
     className,
 }: {
     children: ReactNode;
     identity: string;
+    content?: string;
     guardOnMount?: boolean;
     busy?: boolean;
     className: string;
 }) {
     const [ready, setReady] = useState(guardOnMount ? undefined : identity);
     const pressed = useRef<HTMLButtonElement | null>(null);
+    const space = useRef<HTMLButtonElement | null>(null);
+    const disabled = busy || ready !== identity;
+    const gesture = JSON.stringify([identity, content, disabled]);
+    function interrupt() {
+        pressed.current = null;
+        space.current = null;
+    }
     useLayoutEffect(() => {
         if (ready === identity) return;
         setReady(undefined);
@@ -24,9 +42,6 @@ export default function GuardedActions({
         return () => window.clearTimeout(timer);
     }, [identity, ready]);
     useLayoutEffect(() => {
-        const interrupt = () => {
-            pressed.current = null;
-        };
         window.addEventListener('blur', interrupt);
         document.addEventListener('visibilitychange', interrupt);
         return () => {
@@ -34,21 +49,44 @@ export default function GuardedActions({
             window.removeEventListener('blur', interrupt);
             document.removeEventListener('visibilitychange', interrupt);
         };
-    }, [identity, busy]);
+    }, [gesture]);
     return (
         <fieldset
-            key={busy ? 'busy' : identity}
             className={className}
-            disabled={busy || ready !== identity}
+            disabled={disabled}
+            onBlurCapture={(event) => {
+                const target: EventTarget = event.target;
+                if (target === space.current || target === pressed.current)
+                    interrupt();
+            }}
+            onKeyDownCapture={(event) => {
+                if (event.key === 'Escape') interrupt();
+                if (!(event.target instanceof HTMLButtonElement)) return;
+                if (
+                    event.repeat &&
+                    (event.key === ' ' || event.key === 'Enter')
+                ) {
+                    event.preventDefault();
+                } else if (event.key === ' ') space.current = event.target;
+            }}
+            onKeyUpCapture={(event) => {
+                if (
+                    event.key !== ' ' ||
+                    !(event.target instanceof HTMLButtonElement)
+                )
+                    return;
+                // Prevent only this key's trailing browser click. An independent
+                // assistive activation need not have a preceding keydown.
+                if (space.current !== event.target) event.preventDefault();
+                space.current = null;
+            }}
             onPointerDownCapture={(event) => {
                 pressed.current =
                     event.isPrimary && event.button === 0
                         ? (event.target as Element).closest('button:enabled')
                         : null;
             }}
-            onPointerCancelCapture={() => {
-                pressed.current = null;
-            }}
+            onPointerCancelCapture={interrupt}
             onClickCapture={(event) => {
                 // Touch release can synthesize a click on a replacement after a floor refresh.
                 const button = (event.target as Element).closest('button');
@@ -60,7 +98,7 @@ export default function GuardedActions({
                 }
             }}
         >
-            {children}
+            <Gesture value={gesture}>{children}</Gesture>
         </fieldset>
     );
 }

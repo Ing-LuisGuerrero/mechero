@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useServiceFocus } from '@/hooks/use-service-focus';
 import type { OrderRequest } from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
 import BillOrders from './bill-orders';
@@ -256,6 +257,8 @@ export default function ServiceFloor({
     const [guests, setGuests] = useState('');
     const [submission, setSubmission] = useState<AbortController>();
     const pending = !!submission;
+    const paused = !orderRequest;
+    const guestFocus = useServiceFocus(paused);
     useLayoutEffect(() => () => submission?.abort(), [submission]);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -277,17 +280,18 @@ export default function ServiceFloor({
         clearTimeout(press.current.timer);
         if (block) press.current = undefined;
     }
-    useEffect(() => {
+    useLayoutEffect(() => {
         const cancel = () => {
             space.current = undefined;
             stopPress();
         };
+        if (paused) return;
         window.addEventListener('blur', cancel);
         return () => {
             cancel();
             window.removeEventListener('blur', cancel);
         };
-    }, []);
+    }, [paused]);
     const target = tables.find((table) => table.id === selection?.id);
     const bill = target?.orderBill ?? target?.bill?.id;
     // A pending opening may see its own visit before the receipt arrives.
@@ -527,10 +531,11 @@ export default function ServiceFloor({
             </>
         ) : (
             <form
+                {...guestFocus}
                 className="grid gap-3"
                 onSubmit={async (event) => {
                     event.preventDefault();
-                    if (pending) return;
+                    if (paused || pending) return;
                     const controller = new AbortController();
                     setSubmission(controller);
                     setError('');
@@ -611,6 +616,7 @@ export default function ServiceFloor({
                     )}
                     <Input
                         id="guests"
+                        data-service-focus={`guests:${current.id}:${correction?.visit ?? openingVersion}`}
                         required
                         type="number"
                         min={1}
@@ -953,7 +959,8 @@ export default function ServiceFloor({
                         awaitingPayment: !!current.visit.awaitingPayment,
                         canOrder: current.orderBill === selection.bill,
                     }}
-                    request={pending ? undefined : orderRequest}
+                    request={orderRequest}
+                    seatingPending={pending}
                     table={current.name}
                     editGuests={
                         current.visit.editableId

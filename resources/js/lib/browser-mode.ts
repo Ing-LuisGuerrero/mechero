@@ -24,8 +24,26 @@ function openChannel(name: string) {
 const accountChannel = openChannel('mechero-dashboard');
 const serviceSignal = 'mechero-service';
 
+export type AccessCheck = 'checking' | { retry: () => void };
+
+// Dialogs can listen on document even when their controls are inert.
+function blockWorkspaceKeys(event: KeyboardEvent) {
+    if (
+        event.key !== 'Escape' &&
+        event.target instanceof Element &&
+        event.target.closest('[data-access-check]')
+    )
+        return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+}
+
 export function concealService(hidden: boolean) {
     // Include dialogs rendered outside the React root and block keyboard input.
+    for (const key of ['keydown', 'keyup'] as const) {
+        if (hidden) window.addEventListener(key, blockWorkspaceKeys, true);
+        else window.removeEventListener(key, blockWorkspaceKeys, true);
+    }
     document.body.inert = hidden;
     document.body.style.visibility = hidden ? 'hidden' : '';
 }

@@ -1,10 +1,12 @@
 import { ChefHat, LayoutGrid } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import AppLogo from '@/components/app-logo';
 import Preparation, { type StationAccess } from '@/components/preparation';
 import ServiceFloor, { type FloorProps } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
 import { useInitials } from '@/hooks/use-initials';
+import { type AccessCheck, concealService } from '@/lib/browser-mode';
 import { visibleSections, type ServiceSection } from '@/lib/service-sections';
 
 export type WorkspaceProps = {
@@ -19,6 +21,7 @@ export type WorkspaceProps = {
     canOpen?: boolean;
     saveSeating: FloorProps['saveSeating'];
     orderRequest: FloorProps['orderRequest'];
+    accessCheck?: AccessCheck;
 };
 
 export default function ServiceWorkspace({
@@ -33,10 +36,26 @@ export default function ServiceWorkspace({
     canOpen,
     saveSeating,
     orderRequest,
+    accessCheck,
     children,
 }: WorkspaceProps & { children: ReactNode }) {
     const initials = useInitials();
     const [selected, select] = useState<ServiceSection>();
+    const gate = useRef<HTMLDialogElement>(null);
+    const paused = !!accessCheck;
+    useLayoutEffect(() => {
+        if (!paused) return;
+        // Only a modal dialog can receive input while the entire document,
+        // including portalled drawers, is inert. Reveal after React has
+        // committed the verified floor, not when the first response arrives.
+        concealService(true);
+        const dialog = gate.current!;
+        dialog.showModal();
+        return () => {
+            dialog.close();
+            concealService(false);
+        };
+    }, [paused]);
     const visible = visibleSections(sections, {
         Preparación: preparation && (
             <Preparation
@@ -51,7 +70,7 @@ export default function ServiceWorkspace({
                 session={personalSession}
                 screen={terminalScreen}
                 tables={tables}
-                orderRequest={orderRequest}
+                orderRequest={paused ? undefined : orderRequest}
                 canOpen={canOpen}
                 saveSeating={saveSeating}
             />
@@ -60,7 +79,36 @@ export default function ServiceWorkspace({
     const active = visible.find(({ name }) => name === selected) ?? visible[0];
 
     return (
-        <div className="@container/service flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden">
+        <div
+            data-service-workspace
+            className="@container/service flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden"
+        >
+            {accessCheck &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <dialog
+                        ref={gate}
+                        data-access-check
+                        aria-label="Service access"
+                        className="pointer-events-auto visible m-auto max-w-sm rounded-2xl bg-background p-6 text-center text-foreground backdrop:bg-background"
+                        onCancel={(event) => event.preventDefault()}
+                        onPointerDown={(event) => event.stopPropagation()}
+                    >
+                        {accessCheck === 'checking' ? (
+                            <p role="status">Checking access…</p>
+                        ) : (
+                            <div className="grid gap-4">
+                                <p role="alert">
+                                    Could not verify Service access.
+                                </p>
+                                <Button onClick={accessCheck.retry}>
+                                    Check again
+                                </Button>
+                            </div>
+                        )}
+                    </dialog>,
+                    document.body,
+                )}
             <header className="grid grid-cols-[1fr_minmax(0,auto)_auto] items-center gap-x-2 gap-y-1 border-b border-zinc-200 bg-white px-2 py-1.5 sm:px-3 md:col-span-full md:row-start-1 md:grid-cols-subgrid md:gap-0 md:px-6 md:py-3 @max-[18rem]/service:grid-cols-[1fr_auto] dark:border-zinc-800 dark:bg-zinc-900">
                 <div className="flex min-w-0 items-center gap-1 sm:flex-wrap sm:gap-x-4 md:col-start-1">
                     <div className="flex items-center gap-1 font-bold [&_svg]:size-6 [&_svg]:text-orange-600 max-sm:[&>span:last-child]:sr-only">
@@ -79,9 +127,11 @@ export default function ServiceWorkspace({
                             aria-hidden
                             className="hidden size-9 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-semibold text-orange-800 sm:grid dark:bg-orange-950 dark:text-orange-200"
                         >
-                            {initials(employee)}
+                            {!paused && initials(employee)}
                         </span>
-                        <h2 className="text-sm font-semibold">{employee}</h2>
+                        <h2 className="text-sm font-semibold">
+                            {!paused && employee}
+                        </h2>
                     </div>
                     <div className="flex items-center gap-1 max-md:has-[[role=alert]]:col-span-full max-md:has-[[role=alert]]:justify-end [&_[data-slot=button]]:rounded-xl [&_[data-slot=button]]:max-lg:gap-1 [&_[data-slot=button]]:max-lg:px-2 [&_[data-slot=button]]:max-lg:text-xs [&_[data-slot=button]]:max-sm:size-11 [&_[data-slot=button]>span]:max-sm:sr-only [&_button]:min-h-11 [&_svg]:max-sm:size-5">
                         {children}

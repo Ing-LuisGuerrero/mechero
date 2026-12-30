@@ -5,6 +5,19 @@ export type Product = {
     category: string;
     description?: string;
 };
+
+// Identifies what is visible, never a price to submit to the server.
+export function offerKey(product: Product, currency: string | null) {
+    return JSON.stringify([
+        product.id,
+        product.name,
+        product.category,
+        product.description,
+        product.price,
+        currency,
+    ]);
+}
+
 export type Dish = { quantity: number; note: string | null };
 export type Line = Dish & {
     id: number;
@@ -18,7 +31,7 @@ export type Line = Dish & {
     destination: string | null;
     inactive_area: string | null;
 };
-export type Change = { line: number; version: number } & (
+type Change = { line: number; version: number } & (
     | { action: 'remove' }
     | ({ action: 'edit' } & Dish)
 );
@@ -28,8 +41,9 @@ export const cancellationReasons = [
     ['duplicate-seating', 'Duplicate seating'],
     ['other', 'Other'],
 ] as const;
-export type CancellationReason = (typeof cancellationReasons)[number][0];
-export type Cancellation = {
+type CancellationReason = (typeof cancellationReasons)[number][0];
+export type CancellationForm = { reason?: CancellationReason; note: string };
+type Cancellation = {
     action: 'cancel';
     review: string;
     reason: CancellationReason;
@@ -43,7 +57,7 @@ type VisitCommand =
     | Cancellation
     | { action: 'request-payment' | 'resume-ordering'; review: string };
 type OrderCommand = ItemCommand | RoundCommand;
-export type Operation = Item | RoundCommand | VisitCommand | Read;
+type Operation = Item | RoundCommand | VisitCommand | Read;
 export type Command = OrderCommand | VisitCommand | Read;
 export type Visit = {
     canOrder: boolean;
@@ -105,15 +119,18 @@ type Transmission<T> = {
 type Snapshot = {
     orders: Orders;
     canViewDetails: boolean;
+    generation: number;
     // Consecutive floor updates can advance without changing the signed ticket.
     verifiedThrough: Visit;
 };
 type BillState = {
+    generation: number;
     snapshot?: Snapshot;
     receipt: Receipt & { changedLine?: number };
     panel: 'menu' | 'ticket';
     // The signed review the waiter chose to resolve, including through retries.
     review?: string;
+    cancellation: CancellationForm;
     invalidCancellation?: Cancellation;
     // One request runs at a time. A read or a payment transition can run
     // while an earlier order still needs its own receipt.
@@ -125,14 +142,17 @@ type BillState = {
 };
 
 export const initialBill: BillState = {
+    generation: 0,
     receipt: {},
     panel: 'menu',
+    cancellation: { note: '' },
     filters: { category: '', search: '' },
 };
 
 type Reply = {
     type: 'received';
     command: Command;
+    generation: number;
     orders: Orders;
     canViewDetails: boolean;
     receipt: Receipt;
@@ -142,6 +162,8 @@ type BillEvent =
     | { type: 'sending' | 'reconnecting' | 'failed'; command: Command }
     | Reply
     | { type: 'floor-advanced'; visit: Visit }
+    | { type: 'suspend' }
+    | { type: 'change-cancellation'; form: CancellationForm }
     | { type: 'invalid-cancellation'; command: Cancellation }
     | { type: 'show'; panel: 'menu' | 'ticket' }
     | { type: 'filter'; filters: BillState['filters'] }
@@ -178,9 +200,9 @@ function identity(intent: Operation | Command) {
     return intent.action;
 }
 
-export type BillAction = {
+export type BillAction<T extends Operation | Command = Operation | Command> = {
     id: string;
-    intent: Operation | Command;
+    intent: T;
     label: string;
     hold?: number;
     disabled?: boolean;
@@ -194,11 +216,11 @@ const hold: Partial<Record<Operation['action'], number>> = {
     cancel: 1200,
 };
 
-function action(
-    intent: Operation | Command,
+function action<T extends Operation | Command>(
+    intent: T,
     label: string,
     evidence = '',
-): BillAction {
+): BillAction<T> {
     return {
         id: `${identity(intent)}:${evidence}`,
         intent,
@@ -216,11 +238,10 @@ function canDiscard(orders: Orders, review: string) {
     );
 }
 
-function recoveryAction(command: Command, orders?: Orders) {
+function recoveryAction(command: OrderCommand | VisitCommand, orders: Orders) {
     if (command.action === 'cancel')
         return action({ action: 'view' }, 'Check bill', identity(command));
-    if (isRead(command)) return action(command, 'Reload bill', 'reload');
-    if (!orders || (isOrder(command) && !orders.canOrder)) return;
+    if (isOrder(command) && !orders.canOrder) return;
     if (command.action === 'discard' && !canDiscard(orders, command.review))
         return;
     const labels = {
@@ -235,6 +256,43 @@ function recoveryAction(command: Command, orders?: Orders) {
     return action(command, labels[command.action], 'retry');
 }
 
+export type RowActions = {
+    decrease?: BillAction;
+    increase?: BillAction;
+    remove: BillAction;
+};
+
+// Only one layer can supply commands. In particular, neither a pending item
+// nor its editor can offer a write through a bill review.
+type BillLayer =
+    | { kind: 'read'; choice: BillAction<Read>; failed: boolean }
+    | { kind: 'review'; choice: BillAction<{ action: 'view' }> }
+    | { kind: 'conflict'; choice: BillAction<Change> }
+    | { kind: 'missing' }
+    | { kind: 'recovery'; choice: BillAction }
+    | {
+          kind: 'cancel';
+          id: string;
+          choice?: BillAction<Cancellation>;
+          error: string;
+      }
+    | {
+          kind: 'editor';
+          id: string;
+          review?: boolean;
+          retry?: BillAction;
+          add?: BillAction;
+          save?: BillAction;
+      }
+    | {
+          kind: 'work';
+          quick: Map<number, BillAction>;
+          rows: Map<number, RowActions>;
+          refresh?: BillAction<Read>;
+          footer: BillAction[];
+          confirming: boolean;
+      };
+
 // The parent keys this state by session, branch and visit. Only the target
 // and its evidence need to distinguish decisions within that lifetime.
 export function billActions(
@@ -246,173 +304,338 @@ export function billActions(
     const { snapshot, order, proposal } = state;
     const stale =
         !!snapshot &&
-        (snapshot.canViewDetails !== canViewDetails ||
+        (snapshot.generation !== state.generation ||
+            snapshot.canViewDetails !== canViewDetails ||
             snapshot.orders.canOrder !== visit.canOrder ||
             !matchesVisit(snapshot.verifiedThrough, visit));
     const orders = snapshot?.orders;
-    const task = state.read ?? state.transition ?? order;
-    const failed = task?.status === 'failed' ? task.command : undefined;
-    const recovery =
-        failed && (!stale || isRead(failed))
-            ? recoveryAction(stale ? { action: 'view' } : failed, orders)
-            : undefined;
-    const reconnect =
-        recovery &&
-        failed &&
-        (isRead(failed) || failed.action === 'add' || failed.action === 'edit');
+    const attempt = state.transition ?? order;
+    const task = state.read ?? attempt;
     const tableChanged =
         orders?.cancellationReview !== undefined &&
         (orders.guests !== visit.guests || orders.tableName !== table);
     const issue =
         state.review && tableChanged ? 'bill-changed' : state.receipt.issue;
-    const reviewChanges = issue === 'bill-changed';
-    const confirming = !!state.review && !reviewChanges;
-    const cancellation =
-        confirming && orders?.cancellationReview
-            ? {
-                  id: `cancel:${orders.cancellationReview}`,
-                  review: orders.cancellationReview,
-                  hold: hold.cancel,
-              }
-            : undefined;
-
     const original = proposal && 'line' in proposal ? proposal.line : undefined;
     const saved = orders?.canOrder
         ? orders.draft.find((line) => line.id === original?.id)
         : undefined;
-    const conflict =
-        saved &&
-        proposal &&
-        'line' in proposal &&
-        (proposal.kind !== 'edit' || proposal.line.version !== saved.version)
-            ? proposal.kind === 'remove'
-                ? action(
-                      {
-                          action: 'remove',
-                          line: saved.id,
-                          version: saved.version,
-                      },
-                      `Remove ${saved.quantity} × ${saved.name}`,
-                  )
-                : action(
-                      {
-                          action: 'edit',
-                          line: saved.id,
-                          version: saved.version,
-                          ...proposal.dish,
-                      },
-                      'Use proposed change',
-                  )
-            : undefined;
-    // The comparison becomes actionable only after leaving the editor.
-    // Until then, its version identifies the request to review the change.
-    const editor =
-        orders?.canOrder &&
-        (proposal?.kind === 'add' || proposal?.kind === 'edit')
-            ? {
-                  id:
-                      recovery?.id ??
-                      (conflict
-                          ? `review:${conflict.id}`
-                          : proposal.kind === 'add'
-                            ? `add:${proposal.product.id}`
-                            : `done:${proposal.line.id}`),
-                  review: !!conflict && !order,
-              }
-            : undefined;
+    const adding = proposal?.kind === 'add' ? proposal.product : undefined;
+    const product =
+        orders?.menu.find(
+            (p) => p.id === (adding?.id ?? original?.product_id),
+        ) ?? (order ? adding : undefined);
 
-    const footer: BillAction[] = [];
-    if (orders && !conflict && !cancellation) {
-        const review = orders.checkoutReview;
-        if (reviewChanges) {
-            footer.push(
-                action(
-                    { action: 'view' },
-                    'Review changes',
-                    orders.cancellationReview ?? review ?? orders.review,
+    const choices: BillAction[] = [];
+    function offer<T extends BillAction>(choice: T) {
+        if (!choice.disabled) choices.push(choice);
+        return choice;
+    }
+    function decide(ticket: Orders): BillLayer {
+        const { canOrder, checkoutReview: review, cancellationReview } = ticket;
+        if (issue === 'bill-changed') {
+            return {
+                kind: 'review',
+                choice: offer(
+                    action(
+                        { action: 'view' },
+                        'Review changes',
+                        cancellationReview ?? review ?? ticket.review,
+                    ),
                 ),
-            );
-        } else {
-            if (orders.canOrder && orders.draft.length) {
-                footer.push({
+            };
+        }
+
+        // An unanswered attempt owns its original operation, even if a read
+        // already sees the result of that operation on the line.
+        const retry =
+            attempt?.status === 'failed'
+                ? recoveryAction(attempt.command, ticket)
+                : undefined;
+        if (canOrder && proposal) {
+            if (original ? !saved : !product) return { kind: 'missing' };
+            if (
+                !order &&
+                saved &&
+                (proposal.kind === 'remove' || proposal.kind === 'review')
+            ) {
+                const target = { line: saved.id, version: saved.version };
+                const choice =
+                    proposal.kind === 'remove'
+                        ? action(
+                              { action: 'remove', ...target },
+                              `Remove ${saved.quantity} × ${saved.name}`,
+                          )
+                        : action(
+                              { action: 'edit', ...target, ...proposal.dish },
+                              'Use proposed change',
+                          );
+                return { kind: 'conflict', choice: offer(choice) };
+            }
+            if (proposal.kind === 'add' || proposal.kind === 'edit') {
+                if (retry)
+                    return {
+                        kind: 'editor',
+                        id: retry.id,
+                        retry: offer(retry),
+                    };
+                const { dish } = proposal;
+                if (proposal.kind === 'add' && product) {
+                    const id = offerKey(product, ticket.currency);
+                    const add = dish.quantity
+                        ? offer(
+                              action(
+                                  {
+                                      action: 'add',
+                                      product: product.id,
+                                      ...dish,
+                                  },
+                                  'Add to unsent',
+                                  id,
+                              ),
+                          )
+                        : undefined;
+                    return { kind: 'editor', id, add };
+                }
+                if (proposal.kind === 'edit' && saved) {
+                    if (saved.version !== proposal.line.version) {
+                        return {
+                            kind: 'editor',
+                            id: `review:${saved.id}:${saved.version}`,
+                            review: true,
+                        };
+                    }
+                    const changed =
+                        dish.quantity !== saved.quantity ||
+                        (dish.note !== proposal.savedNote &&
+                            (dish.note?.trim() || null) !== saved.note);
+                    const save =
+                        changed && dish.quantity
+                            ? offer(
+                                  action(
+                                      {
+                                          action: 'edit',
+                                          line: saved.id,
+                                          version: saved.version,
+                                          ...dish,
+                                      },
+                                      'Save',
+                                  ),
+                              )
+                            : undefined;
+                    return { kind: 'editor', id: `done:${saved.id}`, save };
+                }
+            }
+        }
+        if (retry) return { kind: 'recovery', choice: offer(retry) };
+
+        const confirming = !!state.review;
+        if (confirming && cancellationReview) {
+            const { reason, note } = state.cancellation;
+            const other = reason === 'other';
+            // Match BillCancellationReason::acceptsNote, including braille and musical blanks.
+            const unsupported = other && note.includes('\0');
+            const blank =
+                other &&
+                !/[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(
+                    note,
+                );
+            const error = state.invalidCancellation
+                ? 'Check the cancellation reason and note, then try again.'
+                : unsupported
+                  ? 'This note contains an unsupported character. Retype it to continue.'
+                  : blank && note
+                    ? 'Enter a note with visible text.'
+                    : '';
+            const choice =
+                reason && !unsupported && !blank
+                    ? offer(
+                          action(
+                              {
+                                  action: 'cancel',
+                                  review: cancellationReview,
+                                  reason,
+                                  note: other ? note.trim() : null,
+                              },
+                              'Confirm cancellation',
+                          ),
+                      )
+                    : undefined;
+            return {
+                kind: 'cancel',
+                id: `cancel:${cancellationReview}`,
+                choice,
+                error,
+            };
+        }
+
+        const quick = new Map<number, BillAction>();
+        const rows = new Map<number, RowActions>();
+        const footer: BillAction[] = [];
+        if (canOrder && state.panel === 'menu' && !confirming) {
+            for (const item of ticket.menu) {
+                quick.set(
+                    item.id,
+                    offer(
+                        action(
+                            {
+                                action: 'add',
+                                product: item.id,
+                                quantity: 1,
+                                note: null,
+                            },
+                            'Quick add',
+                            offerKey(item, ticket.currency),
+                        ),
+                    ),
+                );
+            }
+            return { kind: 'work', quick, rows, footer, confirming };
+        }
+        if (canOrder && ticket.draft.length) {
+            if (!confirming)
+                for (const item of ticket.draft) {
+                    const target = { line: item.id, version: item.version };
+                    const adjust = (quantity: number) =>
+                        offer(
+                            action(
+                                {
+                                    action: 'edit',
+                                    ...target,
+                                    quantity,
+                                    note: item.note,
+                                },
+                                'Adjust quantity',
+                            ),
+                        );
+                    rows.set(item.id, {
+                        decrease:
+                            item.quantity > 1
+                                ? adjust(item.quantity - 1)
+                                : undefined,
+                        increase:
+                            item.quantity < 9999
+                                ? adjust(item.quantity + 1)
+                                : undefined,
+                        remove: offer(
+                            action({ action: 'remove', ...target }, 'Remove'),
+                        ),
+                    });
+                }
+            footer.push(
+                offer({
                     ...action(
-                        { action: 'send', review: orders.review },
+                        { action: 'send', review: ticket.review },
                         'Send to preparation',
                     ),
-                    disabled: orders.draft.some((line) => !line.available),
-                });
-            }
-            if (orders.cancellationReview) {
-                footer.push(
+                    disabled: ticket.draft.some((line) => !line.available),
+                }),
+            );
+        }
+        if (cancellationReview) {
+            footer.push(
+                offer(
                     action(
                         { action: 'review-bill' },
                         'Cancel bill',
-                        orders.cancellationReview,
+                        cancellationReview,
                     ),
-                );
-            } else if (review) {
-                if (orders.awaitingPayment)
-                    footer.push(
+                ),
+            );
+        } else if (review) {
+            if (ticket.awaitingPayment)
+                footer.push(
+                    offer(
                         action(
                             { action: 'resume-ordering', review },
                             'Resume ordering',
                         ),
-                    );
-                else if (!confirming)
-                    footer.push(
+                    ),
+                );
+            else if (!confirming)
+                footer.push(
+                    offer(
                         action(
                             { action: 'review-bill' },
                             'Guest requested bill',
                             review,
                         ),
-                    );
-                else if (!orders.draft.length)
-                    footer.push(
+                    ),
+                );
+            else if (!ticket.draft.length)
+                footer.push(
+                    offer(
                         action(
                             { action: 'request-payment', review },
                             'Confirm bill request',
                         ),
-                    );
-                else if (canDiscard(orders, review))
-                    footer.push(
+                    ),
+                );
+            else if (canDiscard(ticket, review))
+                footer.push(
+                    offer(
                         action(
                             { action: 'discard', review },
                             'Discard unsent items',
                         ),
-                    );
-            }
+                    ),
+                );
         }
+        const refresh = !confirming
+            ? offer(action({ action: 'view' }, 'Refresh bill', 'refresh'))
+            : undefined;
+        return { kind: 'work', quick, rows, footer, refresh, confirming };
     }
-    // Never replace the evidence on an old gesture with the current version.
-    // The menu and line controls supply a payload, not a signed review.
-    function permits(intent: Operation | Command) {
+
+    // Keep the existing editor mounted under a passive read. Only the active
+    // layer can authorize anything, including automatic saves and reconnects.
+    const behind = orders && decide(orders);
+    const failedRead =
+        state.read?.status === 'failed' ? state.read.command : undefined;
+    const decision: BillLayer =
+        !behind || stale || failedRead
+            ? {
+                  kind: 'read',
+                  failed: !!failedRead,
+                  choice: action(
+                      !stale && failedRead ? failedRead : { action: 'view' },
+                      'Reload bill',
+                      failedRead ? 'reload' : 'load',
+                  ),
+              }
+            : behind;
+    const layer = stale ? behind : decision;
+    const recovery =
+        decision.kind === 'recovery' ||
+        (decision.kind === 'read' && decision.failed)
+            ? decision.choice
+            : decision.kind === 'editor'
+              ? decision.retry
+              : undefined;
+    const reconnect =
+        recovery &&
+        (decision.kind === 'read' ||
+            recovery.intent.action === 'add' ||
+            recovery.intent.action === 'edit');
+    const footer =
+        layer?.kind === 'review'
+            ? [layer.choice]
+            : layer?.kind === 'work'
+              ? layer.footer
+              : [];
+    const available = decision.kind === 'read' ? [decision.choice] : choices;
+    function permits(captured: BillAction) {
         if (task && task.status !== 'failed') return false;
-        if (recovery) return recovery.intent === intent;
-        if (intent.action === 'view') return true;
-        if (stale || !orders) return false;
-        if (intent.action === 'cancel')
-            return intent.review === cancellation?.review;
-        if ('review' in intent || intent.action === 'review-bill')
-            return footer.some(
-                (choice) => choice.intent === intent && !choice.disabled,
-            );
-        if (conflict) return conflict.intent === intent;
-        if (
-            !orders.canOrder ||
-            confirming ||
-            reviewChanges ||
-            'operation' in intent
-        )
-            return false;
-        return intent.action === 'add'
-            ? orders.menu.some((product) => product.id === intent.product)
-            : orders.draft.some(
-                  (line) =>
-                      line.id === intent.line &&
-                      line.version === intent.version,
-              );
+        return available.some(
+            (choice) =>
+                choice.id === captured.id &&
+                JSON.stringify(choice.intent) ===
+                    JSON.stringify(captured.intent),
+        );
     }
     return {
+        decision,
+        layer,
         stale,
         task,
         recovery,
@@ -420,13 +643,16 @@ export function billActions(
         permits,
         tableChanged,
         issue,
-        reviewChanges,
-        confirming,
-        cancellation,
+        reviewChanges: layer?.kind === 'review',
+        confirming:
+            layer?.kind === 'cancel' ||
+            (layer?.kind === 'work' && layer.confirming),
+        cancellation: layer?.kind === 'cancel' ? layer : undefined,
         original,
         saved,
-        conflict: editor ? undefined : conflict,
-        editor,
+        product,
+        conflict: layer?.kind === 'conflict' ? layer.choice : undefined,
+        editor: layer?.kind === 'editor' ? layer : undefined,
         // The first menu opens directly from the floor. Regaining access to
         // ordering on this visit replaces controls such as Resume ordering.
         menuGuard: {
@@ -464,8 +690,13 @@ function savedProposal(
 }
 
 function receive(state: BillState, reply: Reply): BillState {
-    const { command, receipt, orders, canViewDetails } = reply;
-    const snapshot = { orders, canViewDetails, verifiedThrough: orders };
+    const { command, receipt, orders, canViewDetails, generation } = reply;
+    const snapshot = {
+        orders,
+        canViewDetails,
+        generation,
+        verifiedThrough: orders,
+    };
     // A vanished edit still has text to recover. A removal has no meaning
     // outside the line it targeted, even when a read reveals the change.
     const previous = state.proposal;
@@ -479,6 +710,7 @@ function receive(state: BillState, reply: Reply): BillState {
         snapshot,
         proposal,
         receipt,
+        cancellation: initialBill.cancellation,
         review: undefined,
     };
 
@@ -504,16 +736,21 @@ function receive(state: BillState, reply: Reply): BillState {
         // Entering a payment pause replaces the entire set of actions. Within
         // the same phase, even an unchanged total can hide a new decision.
         const samePhase = prior?.awaitingPayment === orders.awaitingPayment;
-        const expected = prior?.awaitingPayment
-            ? prior.checkoutReview
-            : reply.refresh && !state.order
-              ? state.review
-              : undefined;
+        const expected =
+            state.transition?.command.review ??
+            (prior?.awaitingPayment
+                ? prior.checkoutReview
+                : reply.refresh && !state.order
+                  ? state.review
+                  : undefined);
         const changed =
             expiredDiscard || (samePhase && !!expected && expected !== current);
         return {
             ...next,
             read: undefined,
+            cancellation: keepReview
+                ? state.cancellation
+                : initialBill.cancellation,
             review: !changed && (checking || keepReview) ? current : undefined,
             transition:
                 state.transition?.command.action !== 'cancel' &&
@@ -585,7 +822,7 @@ function receive(state: BillState, reply: Reply): BillState {
         ...next,
         transition: undefined,
         panel:
-            command.action === 'resume-ordering' && !receipt.issue
+            command.action === 'resume-ordering' && orders.canOrder
                 ? 'menu'
                 : 'ticket',
     };
@@ -623,6 +860,8 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         }
         case 'received':
             return receive(state, event);
+        case 'suspend':
+            return { ...state, generation: state.generation + 1 };
         case 'floor-advanced': {
             const { snapshot } = state;
             if (
@@ -635,6 +874,12 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
                 snapshot: { ...snapshot, verifiedThrough: event.visit },
             };
         }
+        case 'change-cancellation':
+            return {
+                ...state,
+                cancellation: event.form,
+                invalidCancellation: undefined,
+            };
         case 'invalid-cancellation':
             return {
                 ...state,
@@ -642,7 +887,13 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
                 invalidCancellation: event.command,
             };
         case 'show':
-            return { ...state, panel: event.panel, review: undefined };
+            return {
+                ...state,
+                panel: event.panel,
+                review: undefined,
+                cancellation: initialBill.cancellation,
+                invalidCancellation: undefined,
+            };
         case 'filter':
             return { ...state, filters: event.filters };
         case 'propose':

@@ -1663,10 +1663,16 @@ async function refreshFloor(tab: Page) {
     );
 }
 
-// Separate when a request starts, when the server reads the floor and when the tab sees it.
+// Activity can overlap work. Start another read without a visibility change
+// (which now locks the workspace) or advancing the timeout of a pending write.
 async function holdFloorRead(
     tab: Page,
-    trigger = () => refreshFloor(tab),
+    trigger = async () => {
+        await tab.clock.setFixedTime(
+            (await tab.evaluate(() => Date.now())) + 1100,
+        );
+        await tab.keyboard.press('Shift');
+    },
     path = '**/bills',
 ) {
     const start = Promise.withResolvers<void>();
@@ -1725,12 +1731,9 @@ async function reopenInAnotherTab(page: Page, table: string) {
 }
 
 async function crossFloorReads(page: Page, change: () => Promise<void>) {
-    // Keep subsequent edits in the same activity window, without another floor read.
-    await page.clock.setFixedTime(new Date());
     await page.route('**/bills', (route) => route.continue());
     const current = await holdFloorRead(page);
-    await expect(page.locator('body')).toHaveJSProperty('inert', false);
-    const stale = await holdFloorRead(page, () => page.keyboard.press('a'));
+    const stale = await holdFloorRead(page);
     await stale.read();
     await change();
     await current.read();
@@ -1820,6 +1823,7 @@ test('an owner cancels only the reviewed visit, including a waiter’s draft, in
         await confirm.press('Enter');
         await confirm.press('Enter');
         await expect(owner.getByRole('alert')).toContainText(/reason and note/);
+        await expect(note).toBeFocused();
         await expect(owner.getByLabel('Other', { exact: true })).toBeChecked();
         await expect(note).toHaveValue('Moved to the patio');
         await note.fill('Moved to a different table');
@@ -2638,11 +2642,243 @@ async function requestPayment(tab: Page) {
     await expect(button(tab, 'Resume ordering')).toBeEnabled();
 }
 
+test('an interrupted Space cannot arm cancellation on release', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Garnet');
+    const confirm = await reviewCancellation(page, 'Garnet');
+    await confirm.focus();
+    await page.keyboard.down('Space');
+    await page.keyboard.press('Escape');
+    await page.keyboard.up('Space');
+    await expect(confirm).toHaveAccessibleDescription('Hold to confirm');
+    await confirm.press('Enter');
+    await expect(confirm).toHaveAccessibleDescription('Press again to confirm');
+    await confirm.press('Space');
+    await expect(button(page, 'Open bill · Garnet')).toBeVisible();
+});
+
+test('choosing Other reveals the required note below a long cancellation review', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await startOwnerVisit(page, 'Sapphire');
+    await button(page, 'Open menu · Sapphire').click();
+    for (let i = 0; i < 10; i++) await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    await button(page, 'Cancel bill').click();
+    await page.getByLabel('Other', { exact: true }).check();
+    const note = page.getByLabel('Note (required)');
+    await expect(note).toBeInViewport({ ratio: 1 });
+    const confirm = button(page, 'Discard items and cancel bill');
+    await expect(confirm).toBeDisabled();
+    await note.fill('Duplicate visit');
+    await expect(confirm).toBeEnabled();
+    await confirm.focus();
+    await page.keyboard.down('Space');
+    await note.evaluate((input: HTMLInputElement) => {
+        input.setRangeText('!', input.value.length, input.value.length);
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    await page.keyboard.up('Space');
+    await expect(confirm).toHaveAccessibleDescription('Hold to confirm');
+    // Independent assistive clicks do not need a preceding key or pointer event.
+    await confirm.evaluate((button: HTMLButtonElement) => button.click());
+    await expect(confirm).toHaveAccessibleDescription('Press again to confirm');
+    await confirm.evaluate((button: HTMLButtonElement) => button.click());
+    await expect(button(page, 'Open bill · Sapphire')).toBeVisible();
+});
+
 test.describe('A replacement action requires a fresh gesture', () => {
     test.use({
         hasTouch: true,
         reducedMotion: 'reduce',
         viewport: { width: 375, height: 812 },
+    });
+
+    for (const [source, table] of [
+        ['this tab', 'Poppy'],
+        ['another tab', 'Foxtail'],
+    ]) {
+        test(`removal protects the next item added in ${source} at the same position for exactly 500 ms`, async ({
+            page,
+            context,
+        }) => {
+            await startOwnerVisit(page, table);
+            await button(page, `Open menu · ${table}`).click();
+            await button(page, 'Quick add Burger').tap();
+            if (source === 'this tab')
+                await button(page, 'Quick add Water').tap();
+            else {
+                const peer = await context.newPage();
+                await peer.goto(page.url());
+                await button(peer, `Open menu · ${table}`).tap();
+                await button(peer, 'Quick add Water').tap();
+                await expect(
+                    button(peer, 'Review order · 130.00'),
+                ).toBeVisible();
+            }
+            await reviewOrder(page);
+            const first = button(page, 'Remove Burger');
+            const second = button(page, 'Remove Water');
+            await expect(first).toBeEnabled();
+            await expect(second).toHaveCount(source === 'this tab' ? 1 : 0);
+            const box = (await first.boundingBox())!;
+            const tap = () =>
+                page.touchscreen.tap(
+                    box.x + box.width / 2,
+                    box.y + box.height / 2,
+                );
+            const now = Date.now();
+            await page.clock.install({ time: now });
+            await page.clock.pauseAt(now + 1000);
+            await tap();
+            await expect(first).toHaveCount(0);
+            expect(await second.boundingBox()).toEqual(box);
+            await page.clock.runFor(180);
+            await tap();
+            await page.clock.runFor(319);
+            await expect(second).toBeDisabled();
+            await page.clock.runFor(1);
+            await expect(second).toBeEnabled();
+            await tap();
+            await expect(page.getByText('Unsent · 0')).toBeVisible();
+        });
+    }
+
+    test('a new search result cannot inherit a Quick add tap', async ({
+        page,
+    }) => {
+        await startOwnerVisit(page, 'Lantana');
+        await button(page, 'Open menu · Lantana').click();
+        const search = page.getByLabel('Search menu');
+        const first = button(page, 'Quick add Burger');
+        const second = button(page, 'Quick add Water');
+        await search.fill('Burger');
+        await expect(first).toBeEnabled();
+        await expect(second).toHaveCount(0);
+        const box = (await first.boundingBox())!;
+        const now = Date.now();
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(now + 1000);
+        const adds: Request[] = [];
+        page.on('request', (request) => {
+            if (
+                request.url().endsWith('/orders') &&
+                request.postDataJSON().action === 'add'
+            )
+                adds.push(request);
+        });
+        await search.fill('Water');
+        await expect(search).toBeFocused();
+        expect(await second.boundingBox()).toEqual(box);
+        await page.clock.runFor(180);
+        await page.touchscreen.tap(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+        );
+        await page.clock.runFor(319);
+        expect(adds).toHaveLength(0);
+        await expect(second).toBeDisabled();
+        await page.clock.runFor(1);
+        await expect(second).toBeEnabled();
+        await second.tap();
+        await expect(button(page, 'Review order · 10.00')).toBeVisible();
+        expect(adds).toHaveLength(1);
+    });
+
+    test('a removal press cannot follow a newer version of the row through a refresh', async ({
+        page,
+        context,
+    }) => {
+        await page.clock.install();
+        await startOwnerVisit(page, 'Glacier');
+        await button(page, 'Open menu · Glacier').click();
+        await button(page, 'Quick add Water').click();
+        await reviewOrder(page);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(peer, 'Open menu · Glacier').click();
+        await reviewOrder(peer);
+        const remove = button(page, 'Remove Water');
+        await remove.hover();
+        await page.mouse.down();
+        await button(peer, 'Increase Water').click();
+        await expect(peer.getByText('2 × Water')).toBeVisible();
+        await returnToTables(peer);
+        await correctGuests(peer, 'Glacier', '3', '4');
+        const actions: string[] = [];
+        page.on('request', (r) => {
+            if (r.url().endsWith('/orders'))
+                actions.push(r.postDataJSON().action);
+        });
+        await page.clock.fastForward(15000);
+        await expect(page.getByText('2 × Water')).toBeVisible();
+        await expect(remove).toBeEnabled();
+        await page.mouse.up();
+        await button(page, 'Refresh bill').click();
+        await expect(page.getByText('2 × Water')).toBeVisible();
+        expect(actions).toEqual(['view', 'view']);
+    });
+
+    test('an Add press owns the original input even when the quantity changes back', async ({
+        page,
+    }) => {
+        await startOwnerVisit(page, 'Cobalt');
+        await button(page, 'Open menu · Cobalt').click();
+        await page.getByRole('button', { name: /Food Burger/ }).click();
+        const add = button(page, 'Add to unsent · 120.00');
+        await expect(add).toBeEnabled();
+        await add.hover();
+        await page.mouse.down();
+        await button(page, 'Increase quantity').press('Enter');
+        await expect(button(page, 'Add to unsent · 240.00')).toBeEnabled();
+        await button(page, 'Decrease quantity').press('Enter');
+        await expect(add).toBeEnabled();
+        await page.mouse.up();
+        await expect(add).toBeEnabled();
+        await button(page, 'Increase quantity').tap();
+        await button(page, 'Add to unsent · 240.00').tap();
+        await reviewOrder(page);
+        await expect(page.getByText('Unsent · 1')).toBeVisible();
+        await expect(page.getByText('2 × Burger')).toBeVisible();
+    });
+
+    test('a visible offer replacement interrupts Add without delaying quantity changes', async ({
+        page,
+        context,
+    }) => {
+        await startOwnerVisit(page, 'Driftwood');
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(page, 'Open menu · Driftwood').click();
+        await page.getByRole('button', { name: /Food Burger/ }).click();
+        await expect(button(page, 'Add to unsent · 120.00')).toBeEnabled();
+        await correctGuests(peer, 'Driftwood', '3', '4');
+        const now = Date.now();
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(now + 1000);
+        await page.route(
+            '**/orders',
+            async (route) => {
+                const response = await route.fetch();
+                const json = await response.json();
+                json.menu.find(
+                    (item: { name: string }) => item.name === 'Burger',
+                ).price = '135.00';
+                await route.fulfill({ response, json });
+            },
+            { times: 1 },
+        );
+        await refreshFloor(page);
+        const add = button(page, 'Add to unsent · 135.00');
+        await expect(add).toBeVisible();
+        await page.clock.runFor(499);
+        await expect(add).toBeDisabled();
+        await page.clock.runFor(1);
+        await expect(add).toBeEnabled();
+        await button(page, 'Increase quantity').tap();
+        await expect(button(page, 'Add to unsent · 270.00')).toBeEnabled();
     });
 
     test('two taps on a shared terminal cannot resume a newer bill request at the same total', async ({
@@ -3008,12 +3244,25 @@ test('the total review and payment pause come into view even at the end of a lon
     await expect(page.getByText(/Confirming pauses orders/)).toBeInViewport({
         ratio: 1,
     });
+    await button(page, 'Back to order').click();
+    await button(page, 'Back to menu').click();
+    await button(page, 'Quick add Burger').click();
+    await reviewOrder(page);
+    await button(page, 'Guest requested bill').click();
+    await expect(page.getByText('You have unsent items')).toBeVisible();
+    await last.scrollIntoViewIfNeeded();
+    await hold(page, 'Send to preparation · 120.00');
+    await expect(page.getByText('Review the confirmed total')).toBeFocused();
+    await expect(page.getByText('Round 2 sent.')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(/Confirming pauses orders/)).toBeInViewport({
+        ratio: 1,
+    });
     await last.scrollIntoViewIfNeeded();
     await hold(page, 'Confirm bill request');
     await expect(
         page.getByRole('heading', { name: 'Awaiting payment' }),
     ).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText('MXN 150.00')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('MXN 270.00')).toBeInViewport({ ratio: 1 });
 });
 
 for (const [target, table] of [
@@ -3089,6 +3338,191 @@ for (const [target, table] of [
     });
 }
 
+test('a hidden guest edit ignores Escape until both the session and floor are verified', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Brass');
+    await button(page, 'Open menu · Brass').press('Shift+Enter');
+    const guest = page.getByRole('spinbutton', { name: 'Guest count' });
+    await guest.fill('8');
+    await expect(guest).toBeFocused();
+    const session = await holdFloorRead(
+        page,
+        () => refreshFloor(page),
+        '**/service-auth/session',
+    );
+    await session.read();
+    await expect(guest).toBeHidden();
+    await page.keyboard.press('Escape');
+    await session.deliver();
+    await expect(guest).toBeFocused();
+    await expect(guest).toHaveValue('8');
+    await page.keyboard.press('Escape');
+    await expect(guest).toHaveCount(0);
+    await expect(
+        page
+            .getByRole('listitem')
+            .filter({ has: button(page, 'Open menu · Brass') }),
+    ).toContainText('2 guests');
+});
+
+test('a session response cannot reveal the former party before the floor confirms table reuse', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Lilac');
+    await button(page, 'Open menu · Lilac').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    await button(page, 'Edit Water').click();
+    const note = page.getByLabel('Note (optional)');
+    await expect(note).toBeVisible();
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const actions: string[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/orders'))
+            actions.push(request.postDataJSON().action);
+    });
+    const session = page.waitForResponse(
+        (r) =>
+            r.request().method() === 'GET' &&
+            r.url().endsWith('/service-auth/session'),
+    );
+    const floor = await holdFloorRead(page, async () => {
+        await note.fill('Mint only');
+        await refreshFloor(page);
+    });
+    await (await session).finished();
+    await button(peer, 'Open menu · Lilac').click();
+    await reviewOrder(peer);
+    await button(peer, 'Cancel bill').click();
+    await peer.getByLabel('Duplicate seating').check();
+    const cancel = button(peer, 'Discard items and cancel bill');
+    await expect(cancel).toBeEnabled();
+    await cancel.press('Enter');
+    await cancel.press('Enter');
+    await openBill(peer, 'Lilac', '7');
+    await expect(button(peer, 'Open menu · Lilac')).toBeVisible();
+    await floor.read();
+    await expect(note).toBeHidden();
+    await floor.deliver();
+    await expect(note).toHaveCount(0);
+    expect(actions).toEqual([]);
+    await button(page, 'Open menu · Lilac').click();
+    await reviewOrder(page);
+    await expect(page.getByText('Unsent · 0')).toBeVisible();
+    await expect(page.getByText('Mint only')).toHaveCount(0);
+});
+
+test('only the latest return check can restore the menu search and selection', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Summit');
+    await button(page, 'Open menu · Summit').click();
+    const search = page.getByLabel('Search menu');
+    await search.fill('Burger');
+    await search.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 4));
+    // Keep interception active while two one-shot routes overlap.
+    await page.route('**/bills', (route) => route.continue());
+    const previous = await holdFloorRead(page, () => refreshFloor(page));
+    await previous.read();
+    const current = await holdFloorRead(
+        page,
+        () => refreshFloor(page),
+        '**/service-auth/session',
+    );
+    await current.read();
+    await previous.deliver();
+    await expect(search).toBeHidden();
+    await current.deliver();
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('Burger');
+    await expect(search).toHaveJSProperty('selectionStart', 1);
+    await expect(search).toHaveJSProperty('selectionEnd', 4);
+    const add = button(page, 'Quick add Burger');
+    await expect(add).toBeEnabled();
+    await add.focus();
+    const read = page.waitForResponse('**/orders');
+    await refreshFloor(page);
+    await (await read).finished();
+    await expect(add).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(button(page, 'Review order · 120.00')).toBeVisible();
+});
+
+test('a failed return check offers a read only and restores Add focus on the same visit', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Shell');
+    await button(page, 'Open menu · Shell').click();
+    await page.getByRole('button', { name: /Food Burger/ }).click();
+    const note = page.getByLabel('Note (optional)');
+    await note.fill('Very hot');
+    const add = button(page, 'Add to unsent · 120.00');
+    await expect(add).toBeEnabled();
+    await add.focus();
+    const actions: string[] = [];
+    page.on('request', (request) => {
+        if (request.url().endsWith('/orders'))
+            actions.push(request.postDataJSON().action);
+    });
+    await page.route('**/bills', (route) => route.fulfill({ status: 503 }), {
+        times: 1,
+    });
+    await refreshFloor(page);
+    const check = button(page, 'Check again');
+    await expect(check).toBeEnabled();
+    await expect(add).toBeHidden();
+    await expect(note).toBeHidden();
+    expect(actions).toHaveLength(0);
+    await check.press('Enter');
+    await expect(add).toBeFocused();
+    await expect(note).toHaveValue('Very hot');
+    expect(actions).toEqual(['view']);
+    await page.keyboard.press('Enter');
+    await reviewOrder(page);
+    await expect(page.getByText('Very hot')).toBeVisible();
+    expect(actions).toEqual(['view', 'add']);
+});
+
+test('a shared terminal restores the proposal only after checking the same employee and bill', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, owner);
+    await startOwnerVisit(owner, 'Cedar grove');
+    await unlock(page, 'Inés Luna', '731905');
+    await button(page, 'Open menu · Cedar grove').click();
+    await page.getByRole('button', { name: /Food Burger/ }).click();
+    await button(page, 'Add note').click();
+    const note = page.getByLabel('Note (optional)');
+    await note.fill('Extra pickles');
+    const add = button(page, 'Add to unsent · 120.00');
+    await expect(add).toBeEnabled();
+    await add.focus();
+    const screen = await holdFloorRead(
+        page,
+        () => refreshFloor(page),
+        '**/terminal/screen',
+    );
+    await screen.read();
+    await expect(note).toBeHidden();
+    const read = page.waitForRequest('**/terminal/orders', { timeout: 5000 });
+    await screen.deliver();
+    expect((await read).postDataJSON().action).toBe('view');
+    await expect(note).toHaveValue('Extra pickles');
+    await expect(add).toBeFocused();
+    await add.press('Enter');
+    await reviewOrder(page);
+    await expect(page.getByText('Unsent · 1')).toBeVisible();
+    await expect(page.getByText('Extra pickles')).toBeVisible();
+    await owner.close();
+});
+
 test('a pending note saves once after personal Service verifies the same session', async ({
     page,
 }) => {
@@ -3122,6 +3556,8 @@ test('a pending note saves once after personal Service verifies the same session
         el.setSelectionRange(1, 5),
     );
     try {
+        // Chrome blurs the focused field before it reports the tab hidden.
+        await note.dispatchEvent('focusout');
         await refreshFloor(page);
         await expect(note).toBeHidden();
         await page.clock.runFor(800);
@@ -3136,8 +3572,18 @@ test('a pending note saves once after personal Service verifies the same session
     await expect(note).toHaveJSProperty('selectionStart', 1);
     await expect(note).toHaveJSProperty('selectionEnd', 5);
     expect(orders.map((request) => request.postDataJSON())).toEqual([
+        expect.objectContaining({ action: 'view' }),
         expect.objectContaining({ action: 'edit', note: 'Mint only' }),
     ]);
+
+    // Moving to another field still saves immediately, before the timer.
+    await note.fill('Lemon only');
+    await page.getByLabel('Quantity', { exact: true }).focus();
+    await expect(button(page, 'Done · 10.00')).toBeEnabled();
+    expect(orders.at(-1)?.postDataJSON()).toMatchObject({
+        action: 'edit',
+        note: 'Lemon only',
+    });
 });
 
 test('a passive check interrupts a pending save when the edited item changed elsewhere', async ({
@@ -3380,6 +3826,7 @@ test('retrying an unconfirmed add after payment does not duplicate an item sent 
     expect(writes.map((write) => write.postDataJSON())).toEqual(
         Array(3).fill(writes[0].postDataJSON()),
     );
+    await page.unroute('**/bills');
     await page.reload();
     await button(page, 'Open menu · Rooftop').click();
     await reviewOrder(page);
@@ -3494,6 +3941,118 @@ for (const [action, first, table] of [
         expect(actions).toEqual([action, 'view']);
     });
 }
+
+for (const [mode, table] of [
+    ['Add', 'Indigo'],
+    ['Retry add', 'Pearl'],
+]) {
+    test(`a stale Resume puts review before ${mode} and reconnect without losing the proposal`, async ({
+        page,
+        context,
+    }) => {
+        const failed = mode === 'Retry add';
+        if (failed) await page.setViewportSize({ width: 320, height: 667 });
+        await startOwnerVisit(page, table);
+        await sendFirstRound(page, table);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        await button(peer, `Open menu · ${table}`).click();
+        await reviewOrder(peer);
+        await button(page, 'Back to menu').click();
+        await page.getByRole('button', { name: /Food Burger/ }).click();
+        if (failed) await button(page, 'Add note').click();
+        const note = page.getByLabel('Note (optional)');
+        await note.fill('Mild salsa');
+        await button(page, 'Increase quantity').click();
+        const add = button(page, 'Add to unsent · 240.00');
+        const retry = button(page, 'Retry add');
+        const writes = failed ? await loseWriteReplies(page, 'before') : [];
+        if (failed) {
+            await add.click();
+            await expect(retry).toBeEnabled();
+        }
+        await requestPayment(peer);
+        await refreshFloor(page);
+        const resume = button(page, 'Resume ordering');
+        await expect(resume).toBeEnabled();
+        await button(peer, 'Resume ordering').click();
+        await expect(peer.getByLabel('Search menu')).toBeVisible();
+        const actions: Request[] = [];
+        page.on('request', (r) => {
+            if (r.url().endsWith('/orders')) actions.push(r);
+        });
+        await resume.click();
+        const review = button(page, 'Review changes');
+        await expect(review).toBeEnabled();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(add).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await review.click();
+        await expect(note).toHaveValue('Mild salsa');
+        await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue(
+            '2',
+        );
+        if (failed) {
+            await expect(button(page, 'Mild salsa')).toBeInViewport({
+                ratio: 1,
+            });
+            await expect(retry).toBeInViewport({ ratio: 1 });
+        }
+        await (failed ? retry : add).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await reviewOrder(page);
+        await expect(page.getByText('Unsent · 1')).toBeVisible();
+        await expect(page.getByText('Mild salsa')).toBeVisible();
+        expect(actions.map((r) => r.postDataJSON().action)).toEqual([
+            'resume-ordering',
+            'view',
+            'add',
+        ]);
+        if (failed)
+            expect(actions[2].postDataJSON()).toEqual(writes[0].postDataJSON());
+    });
+}
+
+test('a failed payment attempt keeps its signed review across repeated unchanged reads', async ({
+    page,
+    context,
+}) => {
+    await page.clock.install();
+    await startOwnerVisit(page, 'Canyon');
+    await sendFirstRound(page, 'Canyon');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(page, 'Guest requested bill').click();
+    const confirm = button(page, 'Confirm bill request');
+    await expect(confirm).toBeEnabled();
+    const writes = await loseWriteReplies(page, 'before');
+    await confirm.press('Enter');
+    await confirm.press('Enter');
+    const retry = button(page, 'Retry bill request');
+    await expect(retry).toBeEnabled();
+    for (const count of ['4', '5']) {
+        await correctGuests(peer, 'Canyon', '3', count);
+        const read = page.waitForResponse('**/orders');
+        await page.clock.fastForward(15000);
+        expect((await (await read).json()).checkoutReview).toBe(
+            writes[0].postDataJSON().review,
+        );
+        await expect(retry).toBeEnabled();
+    }
+    await button(peer, 'Open menu · Canyon').click();
+    await reviewOrder(peer);
+    await requestPayment(peer);
+    await button(peer, 'Resume ordering').click();
+    await button(peer, 'Quick add Water').click();
+    await reviewOrder(peer);
+    await page.clock.fastForward(15000);
+    await expect(page.getByText('1 × Water')).toBeVisible();
+    await expect(page.getByText('MXN 120.00')).toBeVisible();
+    await expect(button(page, 'Review changes')).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+    expect(writes).toHaveLength(3);
+});
 
 test('a product rejected during payment is restored for explicit submission on the same visit', async ({
     page,
@@ -4249,6 +4808,7 @@ test('a late cancellation and a held touch cannot replace or open the next visit
         hasTouch: true,
     });
     const local = await context.newPage();
+    await local.clock.install();
     await signIn(local, '/service-login', 'terminal@example.test');
     await local.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
     const remote = await context.newPage();
@@ -4333,9 +4893,7 @@ test('a late cancellation and a held touch cannot replace or open the next visit
     await expect(menu).toBeVisible();
 
     // A fresh activation still works, including the very first tap in the menu.
-    const now = Date.now();
-    await local.clock.install({ time: now });
-    await local.clock.pauseAt(now + 1000);
+    await local.clock.pauseAt((await local.evaluate(() => Date.now())) + 1000);
     await menu.press('Enter');
     const quick = button(local, 'Quick add Burger');
     await quick.waitFor();
