@@ -1,13 +1,11 @@
 import {
-    useContext,
+    useEffect,
     useId,
-    useLayoutEffect,
     useRef,
     useState,
     type PointerEvent,
     type ReactNode,
 } from 'react';
-import { Gesture } from '@/components/guarded-actions';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +23,6 @@ function inside(event: PointerEvent<HTMLButtonElement>) {
 export default function HoldButton({
     children,
     className,
-    'data-service-focus': focusKey,
     disabled,
     duration = 800,
     variant = 'default',
@@ -33,13 +30,11 @@ export default function HoldButton({
 }: {
     children: ReactNode;
     className: string;
-    'data-service-focus'?: string;
     disabled?: boolean;
     duration?: number;
     variant?: 'default' | 'outline';
     onConfirm: () => void;
 }) {
-    const gesture = useContext(Gesture);
     const fill = useRef<HTMLSpanElement>(null);
     const hold = useRef<{ pointerId: number; animation: Animation } | null>(
         null,
@@ -52,7 +47,7 @@ export default function HoldButton({
         hold.current = null;
         setArmed(null);
     }
-    useLayoutEffect(() => {
+    useEffect(() => {
         window.addEventListener('blur', cancel);
         document.addEventListener('visibilitychange', cancel);
         return () => {
@@ -60,13 +55,12 @@ export default function HoldButton({
             window.removeEventListener('blur', cancel);
             document.removeEventListener('visibilitychange', cancel);
         };
-    }, [disabled, gesture]);
+    }, []);
 
     return (
         <Button
             type="button"
             variant={variant}
-            data-service-focus={focusKey}
             className={cn(
                 className,
                 'relative isolate h-auto min-h-12 touch-manipulation flex-col gap-0 overflow-hidden py-1 whitespace-normal select-none [-webkit-touch-callout:none]',
@@ -119,6 +113,11 @@ export default function HoldButton({
             onBlur={cancel}
             onKeyDown={(event) => {
                 if (event.key === 'Escape') cancel();
+                if (
+                    event.repeat &&
+                    (event.key === 'Enter' || event.key === ' ')
+                )
+                    event.preventDefault();
             }}
             onClick={(event) => {
                 // Pointer release already handled the gesture. Only keyboard and

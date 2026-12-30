@@ -3,7 +3,6 @@ import {
     ReceiptText,
     ChevronDown,
     ChevronRight,
-    CircleX,
     Minus,
     Pencil,
     Plus,
@@ -14,65 +13,94 @@ import {
 import {
     useEffect,
     useEffectEvent,
-    useLayoutEffect,
-    type Dispatch,
     useRef,
     useState,
-    type FocusEvent,
     type ReactNode,
 } from 'react';
-import GuardedActions, { GuardedList } from '@/components/guarded-actions';
 import HoldButton from '@/components/hold-button';
 import ServiceDrawer from '@/components/service-drawer';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useServiceFocus } from '@/hooks/use-service-focus';
-import {
-    type billActions,
-    type BillState,
-    type BillEvent,
-    cancellationReasons,
-    matchesVisit,
-    offerKey,
-    type BillAction,
-    type CancellationForm,
-    type Command,
-    type Dish,
-    type Line,
-    type OrderRequest,
-    type Orders,
-    type Product,
-    type RowActions,
-    type Bill,
-} from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
 import { randomUuid } from '@/lib/uuid';
 
-type RunningRequest = {
-    controller: AbortController;
-    canRetry: boolean;
-    reading: boolean;
+type Product = {
+    id: number;
+    name: string;
+    price: string;
+    category: string;
+    description?: string;
 };
+type Dish = { quantity: number; note: string | null };
+type Line = Dish & {
+    id: number;
+    product_id: number;
+    version: number;
+    name: string;
+    unit_price: string;
+    amount: string;
+    available: boolean;
+    status: string | null;
+    destination: string | null;
+    inactive_area: string | null;
+};
+type Change = { line: number; version: number } & (
+    | { action: 'remove' }
+    | ({ action: 'edit' } & Dish)
+);
+const cancellationReasons = {
+    'opened-by-mistake': 'Opened by mistake',
+    'guests-left-before-ordering': 'Guests left before ordering',
+    'duplicate-seating': 'Duplicate seating',
+    other: 'Other',
+};
+type Operation =
+    | Change
+    | { action: 'view' }
+    | { action: 'cancel'; review: string; reason: string; note: string | null }
+    | {
+          action: 'send' | 'discard' | 'request-payment' | 'resume-ordering';
+          review: string;
+      }
+    | ({ action: 'add'; product: number } & Dish);
+type TicketOperation =
+    | Operation
+    | { action: 'review-checkout' }
+    | { action: 'review-cancel' };
+export type Orders = {
+    cancellationReview?: string;
+    seatingVersion: number;
+    tableName: string;
+    guests: number;
+    canOrder: boolean;
+    awaitingPayment: boolean;
+    checkoutReview?: string | null;
+    currency: string | null;
+    menu: Product[];
+    draft: Line[];
+    review: string;
+    total?: string;
+    rounds?: { number: number; order: number; lines: Line[] }[];
+    issue?: 'unavailable' | 'changed' | 'gone' | 'conflict' | 'bill-changed';
+    alreadySent?: number;
+    sent?: number;
+    warnings?: string[];
+};
+export type OrderRequest = (
+    operation: Operation & { bill: number; operation?: string },
+    signal: AbortSignal,
+    automaticRetry: boolean,
+) => Promise<Orders | { cancelled: true }>;
 
 async function requestWithRetries(
     request: OrderRequest,
     payload: Parameters<OrderRequest>[0],
-    running: RunningRequest,
+    signal: AbortSignal,
     reconnect: () => void,
-    automatic: boolean,
+    resumedOnline: boolean,
 ) {
-    // A poll can remove the ticket before the cancellation receipt arrives.
-    // Give that single attempt its own deadline; only its receipt confirms success.
-    if (payload.action === 'cancel')
-        return request(payload, AbortSignal.timeout(10000), false);
-    const { signal } = running.controller;
     const delays = [500, 1500];
     for (let attempt = 0; ; attempt++) {
         signal.throwIfAborted();
@@ -80,7 +108,7 @@ async function requestWithRetries(
             return await request(
                 payload,
                 AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-                automatic || attempt > 0,
+                resumedOnline || attempt > 0,
             );
         } catch (error) {
             const transient =
@@ -92,8 +120,8 @@ async function requestWithRetries(
             if (
                 !transient ||
                 payload.action === 'view' ||
+                payload.action === 'cancel' ||
                 attempt >= delays.length ||
-                !running.canRetry ||
                 signal.aborted
             )
                 throw error;
@@ -101,7 +129,6 @@ async function requestWithRetries(
             await new Promise((resolve) =>
                 window.setTimeout(resolve, delays[attempt]),
             );
-            if (!running.canRetry) throw error;
         }
     }
 }
@@ -128,27 +155,21 @@ function subtotal(items: { unit_price: string; quantity: number }[]) {
         : digits;
 }
 
-type Filters = { category: string; search: string };
-
 function Catalog({
     orders,
     hidden,
-    filters: { category, search },
-    setFilters,
     pick,
     quick,
-    apply,
     disabled,
 }: {
     orders: Orders;
     hidden: boolean;
-    filters: Filters;
-    setFilters: (filters: Filters) => void;
     pick: (product: Product) => void;
-    quick?: Map<number, BillAction>;
-    apply: (choice: BillAction) => void;
+    quick: (product: Product) => void;
     disabled: boolean;
 }) {
+    const [category, setCategory] = useState<string>();
+    const [search, setSearch] = useState('');
     const categories = [...new Set(orders.menu.map((p) => p.category))].sort();
     const active =
         category && categories.includes(category) ? category : undefined;
@@ -177,13 +198,12 @@ function Catalog({
                     <Search className="absolute top-3 left-3 size-5 text-zinc-500" />
                     <Input
                         type="search"
-                        data-service-focus="search"
                         className="h-11 rounded-full bg-white pl-10 dark:bg-zinc-900"
                         aria-label="Search menu"
                         placeholder="Search menu"
                         value={search}
                         onChange={(e) => {
-                            setFilters({ category, search: e.target.value });
+                            setSearch(e.target.value);
                             e.currentTarget.closest('section')?.scrollTo(0, 0);
                         }}
                     />
@@ -191,10 +211,9 @@ function Catalog({
                 <div className="relative w-[38%] max-w-52">
                     <select
                         aria-label="Category"
-                        data-service-focus="category"
                         value={active ?? ''}
                         onChange={(e) => {
-                            setFilters({ category: e.target.value, search });
+                            setCategory(e.target.value || undefined);
                             e.currentTarget.closest('section')?.scrollTo(0, 0);
                         }}
                         className="h-11 w-full appearance-none truncate rounded-full border bg-background pr-7 pl-3 text-sm font-medium"
@@ -207,7 +226,7 @@ function Catalog({
                     <ChevronDown className="pointer-events-none absolute top-3.5 right-3 size-4" />
                 </div>
             </div>
-            <GuardedList
+            <fieldset
                 disabled={disabled}
                 className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 lg:gap-3"
             >
@@ -220,84 +239,72 @@ function Catalog({
                 )}
                 {products.map((p) => {
                     const count = quantities.get(p.id);
-                    const choice = quick?.get(p.id);
-                    const offer = offerKey(p, orders.currency);
                     return (
-                        <GuardedActions
+                        <article
                             key={p.id}
-                            identity={offer}
-                            guardOnMount={false}
-                            className="contents"
+                            className={cn(
+                                'relative rounded-[20px] border border-zinc-200 bg-white shadow-xs hover:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900',
+                                count &&
+                                    'border-orange-600 ring-1 ring-orange-600',
+                            )}
                         >
-                            <article
-                                className={cn(
-                                    'relative rounded-[20px] border border-zinc-200 bg-white shadow-xs hover:border-orange-400 dark:border-zinc-700 dark:bg-zinc-900',
-                                    count &&
-                                        'border-orange-600 ring-1 ring-orange-600',
-                                )}
+                            <button
+                                className="flex min-h-28 w-full flex-col items-start gap-1 rounded-[20px] p-2.5 text-left wrap-anywhere sm:min-h-32 sm:p-4"
+                                onClick={() => pick(p)}
                             >
-                                <button
-                                    data-service-focus={`product:${offer}`}
-                                    className="flex min-h-28 w-full flex-col items-start gap-1 rounded-[20px] p-2.5 text-left wrap-anywhere sm:min-h-32 sm:p-4"
-                                    onClick={() => pick(p)}
-                                >
-                                    <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
-                                        <span
-                                            className={cn(
-                                                'rounded-full px-2.5 py-1',
-                                                [
-                                                    'bg-sky-50 text-sky-900',
-                                                    'bg-emerald-50 text-emerald-900',
-                                                    'bg-violet-50 text-violet-900',
-                                                    'bg-amber-50 text-amber-900',
-                                                ][
-                                                    categories.indexOf(
-                                                        p.category,
-                                                    ) % 4
-                                                ],
-                                            )}
-                                        >
-                                            {p.category}
-                                        </span>
-                                        {count && (
-                                            <span className="rounded-full bg-orange-700 px-2 py-0.5 text-white">
-                                                {count}
-                                            </span>
+                                <span className="flex w-full items-start justify-between gap-1 text-xs font-medium">
+                                    <span
+                                        className={cn(
+                                            'rounded-full px-2.5 py-1',
+                                            [
+                                                'bg-sky-50 text-sky-900',
+                                                'bg-emerald-50 text-emerald-900',
+                                                'bg-violet-50 text-violet-900',
+                                                'bg-amber-50 text-amber-900',
+                                            ][
+                                                categories.indexOf(p.category) %
+                                                    4
+                                            ],
                                         )}
+                                    >
+                                        {p.category}
                                     </span>
-                                    <strong className="grow text-base leading-tight tracking-tight sm:text-xl">
-                                        {p.name}
-                                    </strong>
-                                    <span className="flex min-h-10 items-center pr-9 text-sm font-medium tabular-nums sm:text-base">
-                                        {p.price}
-                                    </span>
-                                </button>
-                                <Button
-                                    variant="ghost"
-                                    className="absolute right-2 bottom-2 size-11 rounded-full bg-orange-50 text-orange-800 hover:bg-orange-700 hover:text-white sm:right-4 sm:bottom-4"
-                                    aria-label={`Quick add ${p.name}`}
-                                    data-service-focus={choice?.id}
-                                    disabled={!choice}
-                                    onClick={() => choice && apply(choice)}
-                                >
-                                    <Plus className="size-5" />
-                                </Button>
-                            </article>
-                        </GuardedActions>
+                                    {count && (
+                                        <span className="rounded-full bg-orange-700 px-2 py-0.5 text-white">
+                                            {count}
+                                        </span>
+                                    )}
+                                </span>
+                                <strong className="grow text-base leading-tight tracking-tight sm:text-xl">
+                                    {p.name}
+                                </strong>
+                                <span className="flex min-h-10 items-center pr-9 text-sm font-medium tabular-nums sm:text-base">
+                                    {p.price}
+                                </span>
+                            </button>
+                            <Button
+                                variant="ghost"
+                                className="absolute right-2 bottom-2 size-11 rounded-full bg-orange-50 text-orange-800 hover:bg-orange-700 hover:text-white sm:right-4 sm:bottom-4"
+                                aria-label={`Quick add ${p.name}`}
+                                onClick={() => quick(p)}
+                            >
+                                <Plus className="size-5" />
+                            </Button>
+                        </article>
                     );
                 })}
-            </GuardedList>
+            </fieldset>
         </section>
     );
 }
 
 function DishDetail({
     table,
-    updating,
-    recovery,
-    editor,
     dish,
+    savedNote,
     review,
+    retry,
+    failedEdit,
     reconnecting,
     setDish,
     product,
@@ -308,11 +315,11 @@ function DishDetail({
     apply,
 }: {
     table: string;
-    updating: boolean;
-    recovery: ReactNode;
-    editor: NonNullable<ReturnType<typeof billActions>['editor']>;
     dish: Dish;
+    savedNote?: string | null;
     review?: () => void;
+    retry?: () => void;
+    failedEdit?: Dish;
     reconnecting: boolean;
     setDish: (dish: Dish) => void;
     product?: Product;
@@ -320,34 +327,41 @@ function DishDetail({
     currency: string | null;
     busy: boolean;
     close: () => void;
-    apply: (choice: BillAction) => void;
+    apply: (operation: Operation) => void;
 }) {
-    const { retry, add } = editor;
-    const failedEdit =
-        retry?.intent.action === 'edit' ? retry.intent : undefined;
     const price = line?.unit_price ?? product!.price;
-    const adding = updating || ((busy || !!retry) && !line);
+    const adding = (busy || !!retry) && !line;
     const newerDraft =
         failedEdit &&
         (dish.quantity !== failedEdit.quantity ||
             dish.note !== failedEdit.note);
-    const pending = !busy && editor.save;
-    function saveOnBlur(event: FocusEvent) {
-        // Switching tabs blurs the field before the document is hidden. Only
-        // moving focus within the page should accelerate the pending save.
-        if (pending && event.relatedTarget) apply(pending);
+    const changed =
+        line &&
+        !retry &&
+        !review &&
+        (dish.quantity !== line.quantity ||
+            (dish.note !== savedNote &&
+                (dish.note?.trim() || null) !== line.note));
+    const pending = changed && !!dish.quantity && !busy;
+    function save() {
+        if (line && pending)
+            apply({
+                action: 'edit',
+                line: line.id,
+                version: line.version,
+                ...dish,
+            });
     }
-    const autosave = useEffectEvent((choice: BillAction) => apply(choice));
+    const autosave = useEffectEvent(save);
     useEffect(() => {
         if (!pending) return;
-        const timer = window.setTimeout(() => autosave(pending), 500);
+        const timer = window.setTimeout(autosave, 500);
         return () => window.clearTimeout(timer);
-    }, [pending]);
-    const saving = busy || !!pending;
+    }, [pending, dish]);
+    const saving = busy || changed;
     function actionLabel() {
-        if (updating) return recovery ? 'Last known' : 'Updating…';
         if (reconnecting) return 'Reconnecting…';
-        if (retry) return retry.label;
+        if (retry) return 'Retry';
         if (review) return 'Review changes';
         if (!line) return adding ? 'Adding…' : 'Add to unsent';
         return saving && dish.quantity ? 'Saving…' : 'Done';
@@ -472,9 +486,8 @@ function DishDetail({
                     </Label>
                     <textarea
                         id="dish-note"
-                        data-service-focus={`note:${editor.id}`}
                         disabled={adding}
-                        onBlur={saveOnBlur}
+                        onBlur={save}
                         placeholder="e.g. No onion"
                         rows={4}
                         className={cn(
@@ -490,8 +503,7 @@ function DishDetail({
                 </div>
             </div>
             <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
-                {recovery}
-                {!updating && (review || retry) && (
+                {(review || retry) && (
                     <p
                         role="alert"
                         className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
@@ -517,7 +529,6 @@ function DishDetail({
                         variant="ghost"
                         className={icon}
                         aria-label="Decrease quantity"
-                        data-service-focus={`decrease:${editor.id}`}
                         disabled={adding || dish.quantity <= 1}
                         onClick={() =>
                             setDish({
@@ -530,9 +541,8 @@ function DishDetail({
                     </Button>
                     <Input
                         aria-label="Quantity"
-                        data-service-focus={`quantity:${editor.id}`}
                         disabled={adding}
-                        onBlur={saveOnBlur}
+                        onBlur={save}
                         aria-invalid={!dish.quantity}
                         aria-describedby={
                             !dish.quantity ? 'quantity-error' : undefined
@@ -552,7 +562,6 @@ function DishDetail({
                         variant="ghost"
                         className={icon}
                         aria-label="Increase quantity"
-                        data-service-focus={`increase:${editor.id}`}
                         disabled={adding || dish.quantity >= 9999}
                         onClick={() =>
                             setDish({
@@ -564,34 +573,32 @@ function DishDetail({
                         <Plus />
                     </Button>
                 </div>
-                <GuardedActions
-                    identity={editor.id}
-                    content={JSON.stringify(dish)}
-                    busy={saving}
-                    className="contents"
+                <Button
+                    className={cn(
+                        primary,
+                        'grow basis-52 max-lg:rounded-full lg:max-w-80',
+                    )}
+                    disabled={saving || (!retry && !dish.quantity)}
+                    onClick={
+                        retry ??
+                        review ??
+                        (() =>
+                            line
+                                ? dismiss()
+                                : apply({
+                                      action: 'add',
+                                      product: product!.id,
+                                      ...dish,
+                                  }))
+                    }
                 >
-                    <Button
-                        data-service-focus={`accept:${editor.id}`}
-                        className={cn(
-                            primary,
-                            'grow basis-52 max-lg:rounded-full lg:max-w-80',
-                        )}
-                        disabled={!retry && !dish.quantity}
-                        onClick={() => {
-                            if (retry) return apply(retry);
-                            if (review) return review();
-                            if (add) return apply(add);
-                            dismiss();
-                        }}
-                    >
-                        {actionLabel()}
-                        {!review &&
-                            !retry &&
-                            !reconnecting &&
-                            dish.quantity > 0 &&
-                            ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
-                    </Button>
-                </GuardedActions>
+                    {actionLabel()}
+                    {!review &&
+                        !retry &&
+                        !reconnecting &&
+                        dish.quantity > 0 &&
+                        ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
+                </Button>
             </footer>
         </ServiceDrawer>
     );
@@ -606,7 +613,6 @@ function Item({ line, edit }: { line: Line; edit?: () => void }) {
                     <button
                         className="text-left underline decoration-dotted underline-offset-4 hover:text-orange-700"
                         aria-label={`Edit ${line.name}`}
-                        data-service-focus={`edit:${line.id}:${line.version}`}
                         onClick={edit}
                     >
                         {name}
@@ -647,177 +653,225 @@ function Item({ line, edit }: { line: Line; edit?: () => void }) {
 
 function DraftItem({
     item,
-    notice,
     canOrder,
-    actions,
     edit,
     apply,
 }: {
     item: Line;
-    notice: ReactNode;
     canOrder: boolean;
-    actions?: RowActions;
-    edit: () => void;
-    apply: (choice: BillAction) => void;
+    edit?: () => void;
+    apply: (change: Change) => void;
 }) {
+    const change = { line: item.id, version: item.version };
+    function adjust(quantity: number) {
+        apply({ action: 'edit', ...change, quantity, note: item.note });
+    }
     return (
         <div className="space-y-2 border-b border-dashed pb-3">
-            {notice}
-            <GuardedActions
-                identity={String(item.id)}
-                content={String(item.version)}
-                guardOnMount={false}
-                className="min-w-0 space-y-2"
-            >
-                <Item line={item} edit={actions && edit} />
-                {canOrder && !item.available && (
-                    <p className="text-red-600">Unavailable</p>
-                )}
-                {actions && (
-                    <div className="flex items-center gap-2">
-                        <Button
-                            variant="outline"
-                            className={icon}
-                            disabled={!actions.decrease}
-                            data-service-focus={`decrease:${item.id}:${item.version}`}
-                            aria-label={`Decrease ${item.name}`}
-                            onClick={() =>
-                                actions.decrease && apply(actions.decrease)
-                            }
-                        >
-                            <Minus />
-                        </Button>
-                        <span className="min-w-6 text-center font-semibold">
-                            {item.quantity}
-                        </span>
-                        <Button
-                            variant="outline"
-                            className={icon}
-                            disabled={!actions.increase}
-                            data-service-focus={`increase:${item.id}:${item.version}`}
-                            aria-label={`Increase ${item.name}`}
-                            onClick={() =>
-                                actions.increase && apply(actions.increase)
-                            }
-                        >
-                            <Plus />
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            className={cn(icon, 'ml-auto')}
-                            data-service-focus={actions.remove.id}
-                            aria-label={`Remove ${item.name}`}
-                            onClick={() => apply(actions.remove)}
-                        >
-                            <Trash2 />
-                        </Button>
-                    </div>
-                )}
-            </GuardedActions>
+            <Item line={item} edit={edit} />
+            {canOrder && !item.available && (
+                <p className="text-red-600">Unavailable</p>
+            )}
+            {edit && (
+                <div className="flex items-center gap-2">
+                    <Button
+                        variant="outline"
+                        className={icon}
+                        disabled={item.quantity === 1}
+                        aria-label={`Decrease ${item.name}`}
+                        onClick={() => adjust(item.quantity - 1)}
+                    >
+                        <Minus />
+                    </Button>
+                    <span className="min-w-6 text-center font-semibold">
+                        {item.quantity}
+                    </span>
+                    <Button
+                        variant="outline"
+                        className={icon}
+                        disabled={item.quantity >= 9999}
+                        aria-label={`Increase ${item.name}`}
+                        onClick={() => adjust(item.quantity + 1)}
+                    >
+                        <Plus />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        className={cn(icon, 'ml-auto')}
+                        aria-label={`Remove ${item.name}`}
+                        onClick={() => apply({ action: 'remove', ...change })}
+                    >
+                        <Trash2 />
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }
 
-function ActionButton({
-    choice,
-    apply,
-    orders,
+// Start each replacement set of actions disabled, even when a floor update
+// remounts the ticket. A repeated tap must not activate the new control.
+function GuardedActions({
+    children,
+    guarded,
+    busy = false,
+    className,
 }: {
-    choice: BillAction;
-    apply: (choice: BillAction) => void;
-    orders?: Orders;
+    children: ReactNode;
+    guarded: boolean;
+    busy?: boolean;
+    className: string;
 }) {
-    const { action } = choice.intent;
-    const reviewing = orders && action === 'review-bill';
-    const cancel = reviewing && orders.cancellationReview;
-    const destructive = cancel || action === 'discard' || action === 'remove';
-    const outline = destructive || (reviewing && orders.draft.length);
-    const props = {
-        'data-service-focus': choice.id,
-        disabled: choice.disabled,
-        className: cn(
-            outline ? 'h-auto min-h-12 rounded-2xl whitespace-normal' : primary,
-            destructive &&
-                'text-red-800 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200',
-        ),
-        variant: outline ? ('outline' as const) : ('default' as const),
-    };
-    const label = (
-        <>
-            {reviewing && (cancel ? <CircleX /> : <ReceiptText />)}
-            {(action === 'discard' || action === 'remove') && <Trash2 />}
-            {choice.label}
-            {orders && action === 'send' && ` · ${subtotal(orders.draft)}`}
-        </>
+    const [settling, setSettling] = useState(guarded);
+    const pressed = useRef<HTMLButtonElement | null>(null);
+    useEffect(() => {
+        if (!settling) return;
+        const timer = window.setTimeout(() => setSettling(false), 500);
+        return () => window.clearTimeout(timer);
+    }, [settling]);
+    return (
+        <fieldset
+            className={className}
+            disabled={busy || settling}
+            onPointerDownCapture={(event) => {
+                pressed.current = (event.target as Element).closest(
+                    'button:enabled',
+                );
+            }}
+            onPointerCancelCapture={() => {
+                pressed.current = null;
+            }}
+            onClickCapture={(event) => {
+                // Touch release can synthesize a click on a replacement after a floor refresh.
+                const button = (event.target as Element).closest('button');
+                const startedHere = pressed.current === button;
+                pressed.current = null;
+                if (event.detail && button && !startedHere) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
+            }}
+        >
+            {children}
+        </fieldset>
     );
-    const choose = () => apply(choice);
-    return choice.hold ? (
-        <HoldButton {...props} duration={choice.hold} onConfirm={choose}>
-            {label}
-        </HoldButton>
-    ) : (
-        <Button {...props} onClick={choose}>
-            {label}
-        </Button>
+}
+
+function CheckoutActions({
+    orders,
+    review,
+    checkout,
+    apply,
+    onReview,
+}: {
+    orders: Orders;
+    review: string;
+    checkout: boolean;
+    apply: (operation: Operation) => void;
+    onReview: (active: boolean) => void;
+}) {
+    if (orders.awaitingPayment)
+        return (
+            <Button
+                className={primary}
+                onClick={() => apply({ action: 'resume-ordering', review })}
+            >
+                Resume ordering
+            </Button>
+        );
+    if (!checkout)
+        return (
+            <Button
+                variant={orders.draft.length ? 'outline' : 'default'}
+                className={orders.draft.length ? 'h-12 rounded-2xl' : primary}
+                onClick={() => onReview(true)}
+            >
+                <ReceiptText /> Guest requested bill
+            </Button>
+        );
+    return (
+        <>
+            {!orders.draft.length ? (
+                <HoldButton
+                    className={primary}
+                    onConfirm={() =>
+                        apply({ action: 'request-payment', review })
+                    }
+                >
+                    Confirm bill request
+                </HoldButton>
+            ) : (
+                orders.canOrder && (
+                    <HoldButton
+                        variant="outline"
+                        duration={1200}
+                        className="h-12 rounded-2xl text-red-800 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200"
+                        onConfirm={() => apply({ action: 'discard', review })}
+                    >
+                        <Trash2 /> Discard unsent items
+                    </HoldButton>
+                )
+            )}
+            <Button
+                variant="ghost"
+                className="h-11 rounded-2xl"
+                onClick={() => onReview(false)}
+            >
+                Back to order
+            </Button>
+        </>
     );
 }
 
 function CancellationReview({
-    decision,
-    draft,
-    form,
-    change,
-    rejected,
+    orders,
     busy,
+    rejected,
     apply,
     back,
     children,
 }: {
-    decision: NonNullable<ReturnType<typeof billActions>['cancellation']>;
-    draft: Line[];
-    form: CancellationForm;
-    change: (form: CancellationForm) => void;
-    rejected: boolean;
+    orders: Orders;
     busy: boolean;
-    apply: (choice: BillAction) => void;
+    rejected: boolean;
+    apply: (operation: Operation) => void;
     back: () => void;
     children: ReactNode;
 }) {
-    const { reason, note } = form;
-    const { error, choice } = decision;
+    const [reason, setReason] = useState('');
+    const [note, setNote] = useState('');
     const other = reason === 'other';
-    const noteInput = useRef<HTMLInputElement>(null);
-    const attention = useRef('');
-    useLayoutEffect(() => {
-        const event = other ? JSON.stringify([error, rejected]) : '';
-        if (event === attention.current) return;
-        attention.current = event;
-        if (rejected && error)
-            noteInput.current?.focus({ preventScroll: true });
-        noteInput.current?.scrollIntoView({ block: 'nearest' });
-    }, [other, error, rejected]);
+    const invalid =
+        other &&
+        (note.includes('\0') ||
+            !/[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(
+                note,
+            ));
+    const input = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (rejected) input.current?.focus();
+        input.current?.scrollIntoView({ block: 'nearest' });
+    }, [other, rejected, invalid]);
     return (
         <>
             <div className="min-h-0 grow space-y-4 overflow-y-auto overscroll-contain border-t py-3">
-                <div className="space-y-1">
-                    <h3 className="text-lg font-bold">Cancel bill?</h3>
-                    <fieldset
-                        disabled={busy}
-                        className="min-w-0 space-y-1 text-muted-foreground"
-                    >
-                        {children}
-                    </fieldset>
-                </div>
+                <h3 className="text-lg font-bold">Cancel bill?</h3>
+                <fieldset
+                    disabled={busy}
+                    className="min-w-0 space-y-1 text-muted-foreground"
+                >
+                    {children}
+                </fieldset>
                 <p className="rounded-2xl bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
                     This ends the visit without taking payment. Only active
                     tables become available again.
                 </p>
-                {draft.length > 0 && (
+                {orders.draft.length > 0 && (
                     <section className="space-y-3">
                         <h4 className="font-semibold text-red-800 dark:text-red-300">
-                            Unsent items to discard · {draft.length}
+                            Unsent items to discard · {orders.draft.length}
                         </h4>
-                        {draft.map((line) => (
+                        {orders.draft.map((line) => (
                             <Item key={line.id} line={line} />
                         ))}
                     </section>
@@ -829,24 +883,25 @@ function CancellationReview({
                     <legend className="mb-2 font-semibold">
                         Reason for cancellation
                     </legend>
-                    {cancellationReasons.map(([value, label]) => (
-                        <label
-                            key={value}
-                            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 has-checked:border-orange-600 has-checked:bg-orange-50 dark:has-checked:bg-orange-950"
-                        >
-                            <input
-                                type="radio"
-                                name="reason"
-                                data-service-focus={`${decision.id}:${value}`}
-                                value={value}
-                                required
-                                checked={reason === value}
-                                onChange={() => change({ reason: value, note })}
-                                className="size-4 shrink-0 accent-orange-700"
-                            />
-                            {label}
-                        </label>
-                    ))}
+                    {Object.entries(cancellationReasons).map(
+                        ([value, label]) => (
+                            <label
+                                key={value}
+                                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 has-checked:border-orange-600 has-checked:bg-orange-50 dark:has-checked:bg-orange-950"
+                            >
+                                <input
+                                    type="radio"
+                                    name="reason"
+                                    required
+                                    value={value}
+                                    checked={reason === value}
+                                    onChange={() => setReason(value)}
+                                    className="size-4 shrink-0 accent-orange-700"
+                                />
+                                {label}
+                            </label>
+                        ),
+                    )}
                 </fieldset>
                 {other && (
                     <div className="grid gap-2">
@@ -854,55 +909,55 @@ function CancellationReview({
                             Note (required)
                         </Label>
                         <Input
-                            ref={noteInput}
+                            ref={input}
                             id="cancellation-note"
-                            data-service-focus={`${decision.id}:note`}
-                            className="h-11 scroll-mb-3 rounded-xl focus-visible:ring-inset"
-                            value={note}
+                            className="h-11 scroll-mb-3 rounded-xl"
+                            readOnly={busy}
                             required
                             maxLength={1000}
-                            aria-invalid={!!error}
-                            aria-describedby={
-                                error ? 'cancellation-error' : undefined
-                            }
-                            readOnly={busy}
-                            onChange={(event) =>
-                                change({ reason, note: event.target.value })
-                            }
+                            value={note}
+                            onChange={(event) => setNote(event.target.value)}
                         />
                     </div>
                 )}
             </div>
             <GuardedActions
-                identity={decision.id}
-                content={JSON.stringify([reason, note])}
+                guarded={false}
                 busy={busy}
                 className="grid min-w-0 gap-1.5 border-t pt-2"
             >
-                {error && (
-                    <p
-                        id="cancellation-error"
-                        role="alert"
-                        className="text-destructive"
-                    >
-                        {error}
+                {rejected ? (
+                    <p role="alert">
+                        Check the cancellation reason and note, then try again.
                     </p>
+                ) : (
+                    invalid &&
+                    note && (
+                        <p role="alert">
+                            Enter a note with visible text and no null
+                            characters.
+                        </p>
+                    )
                 )}
                 <HoldButton
-                    duration={choice?.hold}
-                    data-service-focus={decision.id}
+                    key={JSON.stringify([reason, note])}
+                    disabled={!reason || invalid}
+                    duration={1200}
                     className="rounded-2xl bg-red-700 font-semibold text-white hover:bg-red-800"
-                    disabled={!choice}
-                    onConfirm={() => choice && apply(choice)}
+                    onConfirm={() =>
+                        apply({
+                            action: 'cancel',
+                            review: orders.cancellationReview!,
+                            reason,
+                            note: other ? note.trim() : null,
+                        })
+                    }
                 >
-                    <CircleX />
-                    <span aria-live="polite">
-                        {busy
-                            ? 'Cancelling…'
-                            : draft.length
-                              ? 'Discard items and cancel bill'
-                              : 'Confirm cancellation'}
-                    </span>
+                    {busy
+                        ? 'Cancelling…'
+                        : orders.draft.length
+                          ? 'Discard items and cancel bill'
+                          : 'Confirm cancellation'}
                 </HoldButton>
                 <Button
                     variant="ghost"
@@ -917,464 +972,341 @@ function CancellationReview({
 }
 
 export default function BillOrders({
-    state,
-    dispatch,
-    actions,
     inactive,
-    visit,
-    canViewDetails,
+    guests,
+    seatingVersion,
+    onCancelled,
     bill,
     table,
-    request: transport,
-    seatingPending,
+    request,
     editGuests,
     close,
     children,
 }: {
-    state: BillState;
-    dispatch: Dispatch<BillEvent>;
-    actions: ReturnType<typeof billActions>;
     inactive: boolean;
-    visit: Bill;
-    canViewDetails: boolean;
+    guests: number;
+    seatingVersion: number;
+    onCancelled: () => void;
     bill: number;
     table: string;
-    request: OrderRequest | undefined;
-    seatingPending: boolean;
+    request: OrderRequest;
     editGuests?: () => void;
-    close: (cancelled?: boolean) => void;
+    close: () => void;
     children: ReactNode;
 }) {
-    const { guests } = visit;
-    const paused = !transport;
-    const request = seatingPending ? undefined : transport;
-    const { snapshot, order, proposal, filters, panel, invalidCancellation } =
-        state;
-    const {
-        decision,
-        layer,
-        displayable,
-        stale,
-        task,
-        recovery,
-        reconnect,
-        permits,
-        issue,
-        reviewChanges,
-        confirming,
-        cancellation,
-        original,
-        saved,
-        product,
-        conflict,
-        editor,
-        menuGuard,
-        footer,
-        footerId,
-    } = actions;
-    const authorized = useRef<typeof permits | null>(null);
-    useLayoutEffect(() => {
-        authorized.current = request ? permits : null;
-        return () => {
-            authorized.current = null;
-        };
-    }, [permits, request]);
-    useLayoutEffect(() => {
-        if (
-            snapshot &&
-            (snapshot.verifiedThrough.seatingVersion < visit.seatingVersion ||
-                (state.review && snapshot.orders.tableName !== table))
-        )
-            dispatch({ type: 'floor-advanced', visit, table });
-    }, [dispatch, snapshot, visit, table, state.review]);
-    const orders = snapshot?.orders;
-    const updating = paused || stale;
-    const busy = !request || (!!task && task.status !== 'failed');
-    const reconnecting = task?.status === 'reconnecting';
-    const failed = recovery && task?.command;
-    const cancellationReview = orders?.cancellationReview;
-    const { receipt } = state;
+    const [orders, setOrders] = useState<Orders>();
+    const [pending, setPending] = useState<TicketOperation['action']>();
+    const busy = pending !== undefined;
+    const [failed, setFailed] = useState<{
+        operation: TicketOperation;
+        id?: string;
+    }>();
+    const [reconnecting, setReconnecting] = useState(false);
+    const [detail, setDetail] = useState<{
+        product?: Product;
+        line?: number;
+        dish: Dish;
+        savedNote?: string | null;
+    }>();
+    const [rejected, setRejected] = useState<Change>();
+    const [review, setReview] = useState(false);
+    const [checkout, setCheckout] = useState(false);
+    const [cancellation, setCancellation] = useState<'review' | 'invalid'>();
+    const changed =
+        !!cancellation &&
+        !!orders &&
+        (seatingVersion > orders.seatingVersion ||
+            orders.tableName !== table ||
+            orders.guests !== guests);
+    const reviewChanges =
+        changed ||
+        (orders?.issue === 'bill-changed' && !orders.awaitingPayment);
     const items = useRef<HTMLDivElement>(null);
-    const running = useRef<RunningRequest | null>(null);
-    useLayoutEffect(() => {
-        if (!paused) return;
-        if (running.current?.reading) {
-            running.current.controller.abort();
-            running.current = null;
-        }
-        dispatch({ type: 'suspend' });
-    }, [dispatch, paused]);
-    useLayoutEffect(() => {
-        // Wait for the receipt, but never repeat a write across a payment pause.
-        if ((stale || !request) && running.current)
-            running.current.canRetry = false;
-    }, [stale, request]);
-    useLayoutEffect(() => {
-        if (visit.canOrder || visit.awaitingPayment) return;
-        if (order && order.status !== 'failed') {
-            running.current?.controller.abort();
-            running.current = null;
-        }
-        dispatch({ type: 'ordering-revoked' });
-    }, [visit.canOrder, visit.awaitingPayment, order]);
-    // The editor and the comparison are two views of the same local proposal.
-    const detail = proposal?.kind !== 'remove' ? proposal : undefined;
-    const adding = detail?.kind === 'add' ? detail.product : undefined;
-    const missing = layer?.kind === 'missing';
-    const work = layer?.kind === 'work' ? layer : undefined;
-    function edit(line: Line) {
-        dispatch({
-            type: 'propose',
-            proposal: {
-                kind: 'edit',
-                line,
-                dish: { quantity: line.quantity, note: line.note },
-            },
-        });
+    const running = useRef<AbortController | null>(null);
+    // An autosave can return after the waiter has continued typing.
+    const conflict =
+        rejected?.action === 'edit' && detail
+            ? { ...rejected, ...detail.dish }
+            : rejected;
+    const saved = orders?.draft.find((line) => line.id === conflict?.line);
+    const line = orders?.draft.find((item) => item.id === detail?.line);
+    function edit({ id, quantity, note }: Line) {
+        setDetail({ line: id, dish: { quantity, note } });
     }
     function showTicket() {
-        dispatch({ type: 'show', panel: 'ticket' });
-    }
-    useLayoutEffect(() => {
-        if (panel !== 'ticket') return;
+        setReview(true);
         items.current?.parentElement?.scrollTo({ top: 0 });
         items.current?.scrollTo({ top: 0 });
-    }, [panel]);
-    const receiptNotice = useRef<HTMLParagraphElement>(null);
-    const problem = useRef<HTMLHeadingElement>(null);
-    const instructions = useRef<HTMLHeadingElement>(null);
-    const heading = useRef<HTMLHeadingElement>(null);
-    const focus = useServiceFocus(paused || stale, heading);
-    const revealed = useRef<string | typeof receipt>(undefined);
-    // Give a newly required decision priority over the previous focus target.
-    useLayoutEffect(() => {
-        if (!request || (stale && !recovery)) return;
-        const target =
-            editor && !stale
-                ? null
-                : (problem.current ??
-                  (issue && receiptNotice.current) ??
-                  instructions.current ??
-                  receiptNotice.current);
-        const decision =
-            recovery?.id ??
-            conflict?.id ??
-            (reviewChanges
-                ? footerId
-                : instructions.current
-                  ? (orders?.checkoutReview ?? 'paused')
-                  : receipt);
-        if (target && decision !== revealed.current) {
-            revealed.current = decision;
-            // Keep the receipt and its next instruction together, with focus
-            // on the decision rather than the preceding success message.
-            const start =
-                target === instructions.current
-                    ? (receiptNotice.current ?? target)
-                    : target;
-            start.scrollIntoView({ block: 'start' });
-            if (document.activeElement === document.body)
-                target.focus({ preventScroll: true });
-        }
-        if (!target && !editor) revealed.current = undefined;
-    }, [
-        request,
-        stale,
-        recovery,
-        conflict,
-        editor,
-        reviewChanges,
-        footerId,
-        orders,
-        issue,
-        receipt,
-        panel,
-        confirming,
-    ]);
+    }
     function dismiss() {
-        dispatch({ type: missing ? 'acknowledge-missing' : 'dismiss' });
+        setDetail(undefined);
+        setRejected(undefined);
     }
-    function apply(choice: BillAction, automatic = false) {
-        if (
-            document.hidden ||
-            document.body.inert ||
-            running.current ||
-            !authorized.current?.(choice)
-        )
-            return;
-        const { intent } = choice;
-        const command: Command =
-            !('operation' in intent) &&
-            ('line' in intent || intent.action === 'add')
-                ? { ...intent, operation: randomUuid() }
+    async function apply(
+        intent: TicketOperation,
+        id?: string,
+        resumedOnline = false,
+    ) {
+        if (running.current) return;
+        const controller = new AbortController();
+        running.current = controller;
+        const operation: Operation =
+            intent.action === 'review-checkout' ||
+            intent.action === 'review-cancel'
+                ? { action: 'view' }
                 : intent;
-        void run(command, automatic);
-    }
-    async function run(command: Command, automatic: boolean) {
-        if (!request) return;
-        const reading =
-            command.action === 'review-bill' || command.action === 'view';
-        const active = {
-            controller: new AbortController(),
-            canRetry: true,
-            reading,
-        };
-        running.current = active;
-        const operation = reading ? { action: 'view' as const } : command;
-        dispatch({ type: 'sending', command });
+        if (operation.action !== 'view' && !('review' in operation))
+            id ??= randomUuid();
+        const payload = { bill, ...operation, operation: id };
+        setPending(intent.action);
+        setFailed(undefined);
         try {
             const response = await requestWithRetries(
                 request,
-                { bill, ...operation },
-                active,
-                () => dispatch({ type: 'reconnecting', command }),
-                automatic,
+                payload,
+                controller.signal,
+                () => setReconnecting(true),
+                resumedOnline,
             );
-            if ('cancelled' in response) return close(true);
-            if (active.controller.signal.aborted) return;
-            const { issue, sent, alreadySent, warnings, ...next } = response;
-            // A read that cannot even satisfy its starting visit needs a manual
-            // retry. A newer floor arriving in flight is checked during render.
+            if (controller.signal.aborted) return;
+            if ('cancelled' in response) {
+                onCancelled();
+                return;
+            }
+            setCancellation(
+                intent.action === 'review-cancel' && response.cancellationReview
+                    ? 'review'
+                    : undefined,
+            );
+            const checking = intent.action === 'review-checkout';
+            const next: Orders =
+                (checking || (reviewChanges && operation.action === 'view')) &&
+                response.checkoutReview !== orders?.checkoutReview
+                    ? { ...response, issue: 'bill-changed' }
+                    : response;
+            setOrders(next);
             if (
-                operation.action === 'view' &&
-                next.seatingVersion <= visit.seatingVersion &&
-                !matchesVisit(next, visit)
+                !next.checkoutReview ||
+                next.awaitingPayment ||
+                next.issue ||
+                next.alreadySent
             )
-                throw new Error('Stale bill read');
-            dispatch({
-                type: 'received',
-                command,
-                generation: state.generation,
-                orders: next,
-                canViewDetails,
-                receipt: {
-                    issue,
-                    sent,
-                    alreadySent,
-                    warnings,
-                },
-                refresh: stale,
-            });
-        } catch (error) {
-            if (active.controller.signal.aborted) return;
+                setCheckout(false);
+            else if (checking) setCheckout(true);
+            if (operation.action === 'resume-ordering' && !next.issue)
+                setReview(false);
             if (
-                command.action === 'cancel' &&
+                next.issue ||
+                next.sent ||
+                next.alreadySent ||
+                operation.action === 'discard'
+            )
+                requestAnimationFrame(showTicket);
+            if (next.issue === 'conflict' && 'line' in operation)
+                setRejected(operation);
+            else if (
+                operation.action !== 'edit' ||
+                next.issue ||
+                rejected ||
+                !next.canOrder
+            )
+                dismiss();
+            else {
+                // Remember the raw input the server normalized without moving the caret.
+                setDetail(
+                    (current) =>
+                        current && { ...current, savedNote: operation.note },
+                );
+            }
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            if (
+                intent.action === 'cancel' &&
                 error instanceof Response &&
                 error.status === 422
-            )
-                dispatch({ type: 'invalid-cancellation', command });
-            else dispatch({ type: 'failed', command });
+            ) {
+                setCancellation('invalid');
+                return;
+            }
+            setCancellation(undefined);
+            setFailed({ operation: intent, id });
+            if (!detail) requestAnimationFrame(showTicket);
         } finally {
-            if (running.current === active) running.current = null;
+            if (running.current === controller) {
+                running.current = null;
+                setPending(undefined);
+                setReconnecting(false);
+            }
         }
     }
-    const load = useEffectEvent(() => {
-        if (decision.kind === 'read') apply(decision.choice, !!snapshot);
-    });
-    const catalog =
-        orders?.canOrder && panel === 'menu' && (work || editor || missing);
-    const backToMenu =
-        !stale && !catalog && orders?.canOrder && !failed && !reviewChanges;
+    const retry = failed
+        ? () =>
+              void apply(
+                  failed.operation.action === 'cancel'
+                      ? { action: 'view' }
+                      : failed.operation,
+                  failed.id,
+              )
+        : undefined;
+    const load = useEffectEvent(() => void apply({ action: 'view' }));
+    const catalog = orders?.canOrder && !review && !failed && !conflict;
+    const backToMenu = !catalog && orders?.canOrder && !failed;
     function showMenu() {
-        dispatch({ type: 'show', panel: 'menu' });
+        setCancellation(undefined);
+        setCheckout(false);
+        setReview(false);
     }
     useEffect(() => {
+        load();
         return () => {
-            running.current?.controller.abort();
+            running.current?.abort();
             running.current = null;
         };
     }, [bill]);
-    // A guest save or an access check can reserve the transport. Re-evaluate
-    // the current visit when it returns instead of queueing stale reads.
-    const needsRead = decision.kind === 'read' && !decision.failed && !busy;
     useEffect(() => {
-        if (needsRead) load();
-    }, [needsRead]);
-    const resume = useEffectEvent(() => {
-        if (reconnect && recovery) apply(recovery, true);
-    });
-    useEffect(() => {
-        if (!reconnect || navigator.onLine) return;
+        if (!failed || failed.operation.action === 'cancel' || navigator.onLine)
+            return;
+        const resume = () => void apply(failed.operation, failed.id, true);
         window.addEventListener('online', resume);
         return () => window.removeEventListener('online', resume);
-    }, [reconnect]);
-    const changedRound = issue === 'changed';
-    const message =
-        issue === 'bill-changed'
-            ? cancellationReview
-                ? 'This bill changed. Review the table name, guest count and unsent items before continuing.'
-                : 'This bill changed. Review the current total and items before continuing.'
-            : receipt.alreadySent
-              ? `Round ${receipt.alreadySent} was already sent.`
-              : receipt.sent
-                ? `Round ${receipt.sent} sent.`
-                : changedRound
+    }, [failed]);
+    const notice =
+        changed || orders?.issue === 'bill-changed'
+            ? 'This bill changed. Review the current total and items before continuing.'
+            : orders?.alreadySent
+              ? `Round ${orders.alreadySent} was already sent.`
+              : orders?.sent
+                ? `Round ${orders.sent} sent.`
+                : orders?.issue === 'changed'
                   ? 'The round changed on another device. Review the updated items and send again.'
-                  : issue === 'gone'
+                  : orders?.issue === 'gone'
                     ? 'This item was removed or sent on another device.'
-                    : issue === 'unavailable'
+                    : orders?.issue === 'unavailable'
                       ? 'An item is unavailable. Nothing was submitted.'
                       : '';
-    const notice = message && (
-        <p
-            key={changedRound ? orders?.review : undefined}
-            ref={receiptNotice}
-            tabIndex={-1}
-            role={changedRound ? 'alert' : 'status'}
-            className="scroll-mt-3 rounded-xl bg-orange-50 p-3 text-orange-950"
+    return (
+        <section
+            data-workspace
+            className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col bg-white dark:bg-zinc-900"
         >
-            {message} {!orders?.rounds && receipt.warnings?.join(' ')}
-        </p>
-    );
-    const failure = recovery && (
-        <div role="alert" className="grid gap-3">
-            <h3 ref={problem} tabIndex={-1}>
-                {failed?.action === 'cancel'
-                    ? 'Could not confirm cancellation. Check the bill before trying again.'
-                    : failed?.action === 'view' ||
-                        failed?.action === 'review-bill'
-                      ? 'Could not load the bill.'
-                      : 'Could not confirm the change. You can safely retry.'}
-            </h3>
-            <GuardedActions
-                identity={recovery.id}
-                busy={busy}
-                className="grid min-w-0"
-            >
-                <ActionButton choice={recovery} apply={apply} />
-            </GuardedActions>
-        </div>
-    );
-    const header = (
-        <header className="flex items-center gap-2 px-3 py-1 md:px-5">
-            <Button
-                variant="ghost"
-                disabled={
-                    (busy &&
-                        (!updating ||
-                            seatingPending ||
-                            !!state.order ||
-                            !!state.transition)) ||
-                    (backToMenu && !!conflict)
-                }
-                className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
-                aria-label={backToMenu ? 'Back to menu' : 'Tables'}
-                onClick={backToMenu ? showMenu : () => close()}
-            >
-                <ArrowLeft />
-                {backToMenu ? 'Menu' : 'Tables'}
-            </Button>
-            <div className="ml-auto flex min-w-0 items-baseline gap-x-2">
-                <h2
-                    ref={heading}
-                    tabIndex={-1}
-                    className="max-h-[3lh] overflow-y-auto text-right text-lg leading-tight font-bold tracking-tight wrap-anywhere"
+            <header className="flex items-center gap-2 px-3 py-1 md:px-5">
+                <Button
+                    variant="ghost"
+                    disabled={busy || (backToMenu && !!conflict)}
+                    className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
+                    aria-label={backToMenu ? 'Back to menu' : 'Tables'}
+                    onClick={backToMenu ? showMenu : close}
                 >
-                    Table {table}
-                </h2>
-                {catalog && (
-                    <span className="shrink-0 text-sm text-muted-foreground">
-                        {guests} {guests === 1 ? 'guest' : 'guests'}
-                    </span>
-                )}
-            </div>
-            {updating && displayable ? (
-                <span
-                    role="status"
-                    className="shrink-0 text-xs font-medium text-amber-800 dark:text-amber-300"
+                    <ArrowLeft />
+                    {backToMenu ? 'Menu' : 'Tables'}
+                </Button>
+                <div className="ml-auto flex min-w-0 items-baseline gap-x-2">
+                    <h2 className="max-h-[3lh] overflow-y-auto text-right text-lg leading-tight font-bold tracking-tight wrap-anywhere">
+                        Table {table}
+                    </h2>
+                    {catalog && (
+                        <span className="shrink-0 text-sm text-muted-foreground">
+                            {guests} {guests === 1 ? 'guest' : 'guests'}
+                        </span>
+                    )}
+                </div>
+                {!catalog &&
+                    !failed &&
+                    !conflict &&
+                    !checkout &&
+                    !cancellation && (
+                        <Button
+                            variant="ghost"
+                            className={icon}
+                            disabled={busy}
+                            aria-label="Refresh bill"
+                            onClick={() => void apply({ action: 'view' })}
+                        >
+                            <RefreshCw />
+                        </Button>
+                    )}
+            </header>
+            {orders?.canOrder && (
+                <GuardedActions
+                    className="contents"
+                    guarded={!!orders.checkoutReview}
                 >
-                    {failure ? 'Last known' : 'Updating…'}
-                </span>
-            ) : (
-                !stale &&
-                work?.refresh && (
-                    <Button
-                        variant="ghost"
-                        className={icon}
-                        disabled={busy}
-                        aria-label="Refresh bill"
-                        data-service-focus={work.refresh.id}
-                        onClick={() => work.refresh && apply(work.refresh)}
-                    >
-                        <RefreshCw />
-                    </Button>
-                )
-            )}
-        </header>
-    );
-    const workspace = (
-        <>
-            <GuardedActions className="contents" busy={updating} {...menuGuard}>
-                {orders?.canOrder && (
                     <Catalog
                         orders={orders}
                         hidden={!catalog}
-                        filters={filters}
-                        setFilters={(filters) =>
-                            dispatch({ type: 'filter', filters })
-                        }
                         pick={(product) =>
-                            dispatch({
-                                type: 'propose',
-                                proposal: {
-                                    kind: 'add',
-                                    product,
-                                    dish: { quantity: 1, note: null },
-                                },
+                            setDetail({
+                                product,
+                                dish: { quantity: 1, note: null },
                             })
                         }
-                        quick={work?.quick}
-                        apply={apply}
+                        quick={(p) =>
+                            void apply({
+                                action: 'add',
+                                product: p.id,
+                                quantity: 1,
+                                note: null,
+                            })
+                        }
                         disabled={busy}
                     />
-                )}
-                {catalog && orders && (
-                    <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-                        <Button
-                            data-service-focus="ticket"
-                            className={cn(primary, 'w-full rounded-full')}
-                            onClick={showTicket}
-                        >
-                            <ReceiptText />
-                            Review order{' '}
-                            {orders.draft.length > 0 &&
-                                `· ${subtotal(orders.draft)}`}
-                        </Button>
-                    </div>
-                )}
-            </GuardedActions>
+                    {catalog && (
+                        <div className="border-t px-3 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+                            <Button
+                                className={cn(primary, 'w-full rounded-full')}
+                                onClick={showTicket}
+                            >
+                                <ReceiptText />
+                                Review order{' '}
+                                {orders.draft.length > 0 &&
+                                    `· ${subtotal(orders.draft)}`}
+                            </Button>
+                        </div>
+                    )}
+                </GuardedActions>
+            )}
             {!catalog && (
                 <aside
                     id="order-ticket"
                     aria-label="Ticket"
-                    className={cn(
-                        'flex min-h-0 flex-1 flex-col px-3 pb-[max(8px,env(safe-area-inset-bottom))] text-sm wrap-anywhere tabular-nums md:px-5',
-                        confirming &&
-                            cancellationReview &&
-                            'mx-auto w-full max-w-2xl',
-                    )}
+                    className="flex min-h-0 flex-1 flex-col px-3 pb-[max(8px,env(safe-area-inset-bottom))] text-sm wrap-anywhere tabular-nums md:px-5"
                 >
-                    {!stale && !editor && failure ? (
-                        failure
-                    ) : task?.command.action === 'review-bill' ? (
+                    {failed?.operation.action === 'cancel' ? (
+                        <div role="alert" className="grid gap-3">
+                            Could not confirm cancellation.
+                            <Button onClick={retry}>Check bill</Button>
+                        </div>
+                    ) : failed ? (
+                        <div role="alert" className="grid gap-3">
+                            {failed.operation.action === 'view' ||
+                            failed.operation.action === 'review-cancel' ||
+                            failed.operation.action === 'review-checkout'
+                                ? 'Could not load the bill.'
+                                : 'Could not confirm the change. You can safely retry.'}
+                            <Button onClick={retry}>Retry</Button>
+                        </div>
+                    ) : pending === 'review-checkout' ||
+                      pending === 'review-cancel' ? (
                         <p role="status">Checking total and unsent items…</p>
                     ) : !orders ? (
                         <p role="status">Loading items…</p>
-                    ) : cancellation ? (
-                        <CancellationReview
-                            decision={cancellation}
-                            draft={orders.draft}
-                            form={state.cancellation}
-                            change={(form) =>
-                                dispatch({ type: 'change-cancellation', form })
-                            }
-                            rejected={!!invalidCancellation}
-                            busy={busy}
-                            apply={apply}
-                            back={showTicket}
+                    ) : cancellation &&
+                      !changed &&
+                      orders.cancellationReview ? (
+                        <div
+                            className="contents"
+                            onChange={() => setCancellation('review')}
                         >
-                            {children}
-                        </CancellationReview>
+                            <CancellationReview
+                                orders={orders}
+                                busy={pending === 'cancel'}
+                                rejected={cancellation === 'invalid'}
+                                apply={apply}
+                                back={() => setCancellation(undefined)}
+                            >
+                                {children}
+                            </CancellationReview>
+                        </div>
                     ) : (
                         <>
                             <div
@@ -1396,41 +1328,44 @@ export default function BillOrders({
                                             {guests === 1 ? 'guest' : 'guests'}
                                         </span>
                                     </summary>
-                                    <fieldset
-                                        disabled={busy}
-                                        className="min-w-0 space-y-1 pb-2"
-                                    >
+                                    <div className="space-y-1 pb-2">
                                         <strong>Table {table}</strong>
                                         {children}
                                         {editGuests &&
                                             !orders.awaitingPayment &&
                                             !reviewChanges &&
-                                            !confirming && (
+                                            !checkout && (
                                                 <Button
                                                     variant="ghost"
                                                     className="-ml-3 h-11 text-orange-700 dark:text-orange-400"
+                                                    disabled={busy}
                                                     onClick={editGuests}
                                                 >
                                                     <Pencil />
                                                     Update guest count
                                                 </Button>
                                             )}
-                                    </fieldset>
+                                    </div>
                                 </details>
-                                {receipt.changedLine === undefined && notice}
+                                {notice && (
+                                    <p
+                                        role="status"
+                                        className="rounded-xl bg-orange-50 p-3 text-orange-950"
+                                    >
+                                        {notice}{' '}
+                                        {!orders.rounds &&
+                                            orders.warnings?.join(' ')}
+                                    </p>
+                                )}
                                 {reconnecting && (
                                     <p role="status">Reconnecting…</p>
                                 )}
-                                {(orders.awaitingPayment || confirming) && (
+                                {(orders.awaitingPayment || checkout) && (
                                     <div
                                         role="status"
                                         className="space-y-1 rounded-2xl bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-100"
                                     >
-                                        <h3
-                                            ref={instructions}
-                                            tabIndex={-1}
-                                            className="scroll-mt-5 text-base font-bold"
-                                        >
+                                        <h3 className="text-base font-bold">
                                             {orders.awaitingPayment
                                                 ? 'Awaiting payment'
                                                 : orders.draft.length
@@ -1447,53 +1382,50 @@ export default function BillOrders({
                                     </div>
                                 )}
                                 {conflict && saved ? (
-                                    <div
+                                    <fieldset
+                                        disabled={busy}
                                         role="alert"
                                         className="grid min-w-0 gap-3 rounded-2xl border border-amber-400 p-4"
                                     >
-                                        <h3
-                                            ref={problem}
-                                            tabIndex={-1}
-                                            className="scroll-mt-5 font-bold"
-                                        >
-                                            {receipt.issue === 'conflict'
+                                        <strong>
+                                            {orders.issue === 'conflict'
                                                 ? `${saved.name} changed on another device`
                                                 : `Review changes to ${saved.name}`}
-                                        </h3>
+                                        </strong>
                                         <p>
                                             Saved: {saved.quantity} ·{' '}
                                             {saved.note || 'No note'}
                                         </p>
                                         <p>
                                             Proposed:{' '}
-                                            {conflict.intent.action === 'edit'
-                                                ? `${conflict.intent.quantity} · ${conflict.intent.note || 'No note'}`
-                                                : 'Remove item'}
+                                            {conflict.action === 'remove'
+                                                ? 'Remove item'
+                                                : `${conflict.quantity} · ${conflict.note || 'No note'}`}
                                         </p>
-                                        <GuardedActions
-                                            identity={conflict.id}
-                                            busy={busy}
-                                            className="grid min-w-0 gap-3"
+                                        <Button
+                                            variant="outline"
+                                            className="h-11 rounded-xl"
+                                            onClick={dismiss}
                                         >
-                                            <Button
-                                                variant="outline"
-                                                className="h-11 rounded-xl"
-                                                onClick={dismiss}
-                                            >
-                                                Keep saved
-                                            </Button>
-                                            <ActionButton
-                                                choice={conflict}
-                                                apply={apply}
-                                            />
-                                        </GuardedActions>
-                                    </div>
+                                            Keep saved
+                                        </Button>
+                                        <Button
+                                            className={primary}
+                                            onClick={() =>
+                                                void apply({
+                                                    ...conflict,
+                                                    version: saved.version,
+                                                })
+                                            }
+                                        >
+                                            Use proposed change
+                                        </Button>
+                                    </fieldset>
                                 ) : (
                                     <>
                                         {(orders.draft.length > 0 ||
-                                            (orders.canOrder &&
-                                                !confirming)) && (
-                                            <GuardedList
+                                            (orders.canOrder && !checkout)) && (
+                                            <fieldset
                                                 disabled={busy}
                                                 className="min-w-0 space-y-3"
                                             >
@@ -1511,22 +1443,21 @@ export default function BillOrders({
                                                     <DraftItem
                                                         key={item.id}
                                                         item={item}
-                                                        notice={
-                                                            receipt.changedLine ===
-                                                                item.id &&
-                                                            notice
-                                                        }
                                                         canOrder={
                                                             orders.canOrder
                                                         }
-                                                        actions={work?.rows.get(
-                                                            item.id,
-                                                        )}
-                                                        edit={() => edit(item)}
+                                                        edit={
+                                                            orders.canOrder &&
+                                                            !checkout &&
+                                                            !reviewChanges
+                                                                ? () =>
+                                                                      edit(item)
+                                                                : undefined
+                                                        }
                                                         apply={apply}
                                                     />
                                                 ))}
-                                            </GuardedList>
+                                            </fieldset>
                                         )}
                                         {!orders.canOrder &&
                                             !orders.draft.length &&
@@ -1560,116 +1491,121 @@ export default function BillOrders({
                             <footer className="border-t pt-2">
                                 <GuardedActions
                                     className="grid min-w-0 gap-1.5"
-                                    identity={footerId}
-                                    busy={busy || updating}
+                                    key={`${orders.checkoutReview}:${checkout}:${reviewChanges}`}
+                                    guarded={!!orders.checkoutReview}
+                                    busy={busy}
                                 >
                                     {orders.total !== undefined && (
                                         <strong className="flex flex-wrap justify-between gap-1 text-base">
-                                            <span>
-                                                {updating
-                                                    ? 'Last known total'
-                                                    : 'Confirmed total'}
-                                            </span>
+                                            <span>Confirmed total</span>
                                             <span>
                                                 {orders.currency} {orders.total}
                                             </span>
                                         </strong>
                                     )}
-                                    {footer.map((choice) => (
-                                        <ActionButton
-                                            key={choice.id}
-                                            choice={choice}
-                                            apply={apply}
-                                            orders={orders}
-                                        />
-                                    ))}
-                                    {confirming && (
+                                    {reviewChanges && (
                                         <Button
-                                            variant="ghost"
-                                            className="h-11 rounded-2xl"
-                                            onClick={showTicket}
+                                            className={primary}
+                                            onClick={() =>
+                                                void apply({ action: 'view' })
+                                            }
                                         >
-                                            Back to order
+                                            Review changes
                                         </Button>
                                     )}
+                                    {orders.cancellationReview &&
+                                        !reviewChanges &&
+                                        !conflict &&
+                                        !checkout && (
+                                            <Button
+                                                variant="outline"
+                                                className="min-h-11 rounded-2xl text-red-700 dark:text-red-300"
+                                                onClick={() =>
+                                                    void apply({
+                                                        action: 'review-cancel',
+                                                    })
+                                                }
+                                            >
+                                                Cancel bill
+                                            </Button>
+                                        )}
+                                    {orders.canOrder &&
+                                        !reviewChanges &&
+                                        !conflict &&
+                                        orders.draft.length > 0 && (
+                                            <HoldButton
+                                                key={orders.review}
+                                                className={primary}
+                                                disabled={orders.draft.some(
+                                                    (item) => !item.available,
+                                                )}
+                                                onConfirm={() =>
+                                                    void apply({
+                                                        action: 'send',
+                                                        review: orders.review,
+                                                    })
+                                                }
+                                            >
+                                                Send to preparation ·{' '}
+                                                {subtotal(orders.draft)}
+                                            </HoldButton>
+                                        )}
+                                    {orders.checkoutReview &&
+                                        !conflict &&
+                                        !reviewChanges && (
+                                            <CheckoutActions
+                                                orders={orders}
+                                                review={orders.checkoutReview}
+                                                checkout={checkout}
+                                                apply={apply}
+                                                onReview={(active) => {
+                                                    showTicket();
+                                                    if (active)
+                                                        void apply({
+                                                            action: 'review-checkout',
+                                                        });
+                                                    else setCheckout(false);
+                                                }}
+                                            />
+                                        )}
                                 </GuardedActions>
                             </footer>
                         </>
                     )}
                 </aside>
             )}
-            {detail && missing && (
-                <Dialog open onOpenChange={dismiss}>
-                    <DialogContent className="max-h-[90dvh] overflow-auto rounded-2xl p-5 wrap-anywhere sm:max-w-sm">
-                        <DialogTitle className="pr-6 leading-snug">
-                            Table {table} ·{' '}
-                            {detail.dish.quantity > 0 &&
-                                `${detail.dish.quantity} × `}
-                            {original?.name ?? adding?.name}
-                        </DialogTitle>
-                        <DialogDescription role="alert">
-                            {original
-                                ? 'This item was removed or sent. You can no longer edit it.'
-                                : 'This product is no longer available. Nothing was added.'}
-                        </DialogDescription>
-                        {detail.dish.note && (
-                            <div className="grid gap-2">
-                                <Label htmlFor="dish-note">Your note</Label>
-                                <textarea
-                                    id="dish-note"
-                                    readOnly
-                                    rows={3}
-                                    className="w-full resize-none rounded-xl border bg-muted/50 p-3"
-                                    value={detail.dish.note}
-                                />
-                            </div>
-                        )}
-                        <Button className={primary} onClick={dismiss}>
-                            Done
-                        </Button>
-                    </DialogContent>
-                </Dialog>
-            )}
-            {orders && detail && editor && (
+            {orders && detail && (
                 <DishDetail
                     table={table}
-                    updating={updating}
-                    recovery={stale && failure}
-                    editor={editor}
                     dish={detail.dish}
-                    reconnecting={reconnecting}
-                    review={
-                        editor.review
-                            ? () => dispatch({ type: 'review-change' })
+                    savedNote={detail.savedNote}
+                    retry={retry}
+                    failedEdit={
+                        failed?.operation.action === 'edit'
+                            ? failed.operation
                             : undefined
                     }
-                    setDish={(dish) => dispatch({ type: 'change-dish', dish })}
-                    product={product}
-                    line={saved}
+                    reconnecting={reconnecting}
+                    review={
+                        conflict?.action === 'edit'
+                            ? () => {
+                                  setRejected(conflict);
+                                  setDetail(undefined);
+                                  requestAnimationFrame(showTicket);
+                              }
+                            : undefined
+                    }
+                    setDish={(dish) => setDetail({ ...detail, dish })}
+                    product={
+                        detail.product ??
+                        orders.menu.find((p) => p.id === line?.product_id)
+                    }
+                    line={line}
                     currency={orders.currency}
-                    busy={busy || stale}
+                    busy={busy}
                     close={dismiss}
                     apply={apply}
                 />
-            )}
-        </>
-    );
-    return (
-        <section
-            {...focus}
-            data-workspace
-            className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col bg-white dark:bg-zinc-900"
-        >
-            {header}
-            {stale && (!displayable || (failure && !editor)) && (
-                <div className="px-3 text-sm md:px-5">
-                    {failure ?? <p role="status">Loading items…</p>}
-                </div>
-            )}
-            {(!stale || displayable) && (
-                <fieldset className="contents" disabled={updating}>
-                    {workspace}
-                </fieldset>
             )}
         </section>
     );
