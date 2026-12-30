@@ -36,17 +36,15 @@ export type Cancellation = {
     note: string | null;
 };
 type Item = Change | ({ action: 'add'; product: number } & Dish);
-type BillAction =
-    | Cancellation
-    | { action: 'view' }
-    | {
-          action: 'send' | 'discard' | 'request-payment' | 'resume-ordering';
-          review: string;
-      };
 type ItemCommand = Item & { operation: string };
-type TicketCommand = BillAction | { action: 'review-bill' };
-export type Operation = Item | TicketCommand;
-export type Command = ItemCommand | TicketCommand;
+type Read = { action: 'view' } | { action: 'review-bill' };
+type RoundCommand = { action: 'send' | 'discard'; review: string };
+type VisitCommand =
+    | Cancellation
+    | { action: 'request-payment' | 'resume-ordering'; review: string };
+type OrderCommand = ItemCommand | RoundCommand;
+export type Operation = Item | RoundCommand | VisitCommand | Read;
+export type Command = OrderCommand | VisitCommand | Read;
 export type Visit = {
     canOrder: boolean;
     seatingVersion: number;
@@ -64,7 +62,7 @@ export type Orders = Visit & {
     total?: string;
     rounds?: { number: number; order: number; lines: Line[] }[];
 };
-export type Receipt = {
+type Receipt = {
     issue?: 'unavailable' | 'changed' | 'gone' | 'conflict' | 'bill-changed';
     alreadySent?: number;
     sent?: number;
@@ -72,7 +70,9 @@ export type Receipt = {
 };
 export type OrderResult = (Orders & Receipt) | { cancelled: true };
 export type OrderRequest = (
-    operation: (ItemCommand | BillAction) & { bill: number },
+    operation: (OrderCommand | VisitCommand | { action: 'view' }) & {
+        bill: number;
+    },
     signal: AbortSignal,
     automaticRetry: boolean,
 ) => Promise<OrderResult>;
@@ -110,11 +110,16 @@ type Snapshot = {
 };
 type BillState = {
     snapshot?: Snapshot;
-    receipt: Receipt;
-    panel: 'menu' | 'ticket' | 'confirm';
+    receipt: Receipt & { changedLine?: number };
+    panel: 'menu' | 'ticket';
+    // The signed review the waiter chose to resolve, including through retries.
+    review?: string;
     invalidCancellation?: Cancellation;
-    request?: Transmission<TicketCommand>;
-    item?: Transmission<ItemCommand>;
+    // One request runs at a time. A read or a payment transition can run
+    // while an earlier order still needs its own receipt.
+    read?: Transmission<Read>;
+    transition?: Transmission<VisitCommand>;
+    order?: Transmission<OrderCommand> & { draft?: Line[] };
     proposal?: Proposal;
     filters: { category: string; search: string };
 };
@@ -150,6 +155,18 @@ type BillEvent =
               | 'ordering-revoked';
       };
 
+function isRead(command: Command): command is Read {
+    return command.action === 'view' || command.action === 'review-bill';
+}
+
+function isOrder(command: Command): command is OrderCommand {
+    return (
+        'operation' in command ||
+        command.action === 'send' ||
+        command.action === 'discard'
+    );
+}
+
 // Only an item receipt can advance the editor's baseline. Keep any input
 // typed since autosave sent the command, including its unnormalized note.
 function savedProposal(
@@ -160,14 +177,15 @@ function savedProposal(
 ): Proposal | undefined {
     if (command.action === 'add') return issue ? proposal : undefined;
     const line = orders.draft.find((item) => item.id === command.line);
-    if (issue === 'conflict' && line && !proposal) {
-        return command.action === 'remove'
-            ? { kind: 'remove', line }
-            : {
-                  kind: 'review',
-                  line,
-                  dish: { quantity: command.quantity, note: command.note },
-              };
+    if (issue === 'conflict' && line) {
+        if (command.action === 'remove') return { kind: 'remove', line };
+        if (proposal && 'line' in proposal && proposal.line.id === line.id)
+            return proposal;
+        return {
+            kind: 'review',
+            line,
+            dish: { quantity: command.quantity, note: command.note },
+        };
     }
     if (issue) return proposal;
     if (command.action === 'edit' && proposal?.kind === 'edit' && line)
@@ -177,54 +195,104 @@ function savedProposal(
 function receive(state: BillState, reply: Reply): BillState {
     const { command, receipt, orders, canViewDetails } = reply;
     const snapshot = { orders, canViewDetails, verifiedThrough: orders };
-    if ('operation' in command) {
-        const item = state.item;
-        if (item?.command.operation !== command.operation) return state;
-        // A payment rejection precedes the server's receipt lookup. On replay
-        // it cannot settle an earlier attempt whose response was lost.
-        const unresolved =
-            item.status === 'reconnecting' && receipt.issue === 'bill-changed';
+    // A vanished edit still has text to recover. A removal has no meaning
+    // outside the line it targeted, even when a read reveals the change.
+    const previous = state.proposal;
+    const proposal =
+        previous?.kind === 'remove' &&
+        !orders.draft.some((line) => line.id === previous.line.id)
+            ? undefined
+            : previous;
+    const next: BillState = {
+        ...state,
+        snapshot,
+        proposal,
+        receipt,
+        review: undefined,
+    };
+
+    if (isRead(command)) {
+        if (state.read?.command !== command) return state;
+        const resumed = orders.canOrder && !state.snapshot?.orders.canOrder;
+        const checking =
+            command.action === 'review-bill' &&
+            !receipt.issue &&
+            !orders.awaitingPayment;
+        // Only an explicit check opens a review. A refresh may keep the
+        // purpose of an unresolved order, never authorize a new confirmation.
+        const review = checking
+            ? (orders.cancellationReview ?? orders.checkoutReview ?? undefined)
+            : state.order && state.review === orders.checkoutReview
+              ? state.review
+              : undefined;
         return {
-            ...state,
-            snapshot,
-            receipt,
-            item: unresolved ? { status: 'failed', command } : undefined,
-            proposal: savedProposal(
-                state.proposal,
-                command,
-                orders,
-                receipt.issue,
-            ),
-            panel: receipt.issue ? 'ticket' : state.panel,
+            ...next,
+            read: undefined,
+            review,
+            transition:
+                state.transition?.command.action !== 'cancel' &&
+                state.transition?.command.review === orders.checkoutReview
+                    ? state.transition
+                    : undefined,
+            order:
+                state.order?.command.action === 'discard' &&
+                !orders.awaitingPayment &&
+                !orders.checkoutReview
+                    ? undefined
+                    : state.order,
+            panel: resumed ? 'menu' : state.panel,
+            receipt:
+                reply.refresh && !state.receipt.issue ? state.receipt : receipt,
         };
     }
 
-    // A read or a signed bill action never acknowledges an item operation.
-    const next = { ...state, snapshot, request: undefined, receipt };
-    if (reply.refresh) {
-        // A refresh invalidates a confirmation, not the user's choice of view.
-        const resumed = orders.canOrder && !state.snapshot?.orders.canOrder;
+    if (isOrder(command)) {
+        if (state.order?.command !== command) return state;
+        if (receipt.issue === 'changed') {
+            // Compare with the draft sent for review, even after a refresh and Retry.
+            const versions = new Map(
+                state.order.draft?.map((line) => [line.id, line.version]),
+            );
+            const changed = orders.draft.find(
+                (line) => versions.get(line.id) !== line.version,
+            );
+            next.receipt = { ...receipt, changedLine: changed?.id };
+        }
+        // A payment rejection happens before receipt lookup. It cannot settle
+        // an earlier attempt whose response was lost.
+        const paused =
+            state.order.status === 'reconnecting' && orders.awaitingPayment;
+        const checkout =
+            state.review &&
+            state.review === state.snapshot?.orders.checkoutReview &&
+            !receipt.issue &&
+            !receipt.alreadySent &&
+            !orders.awaitingPayment &&
+            !orders.draft.length;
         return {
             ...next,
-            panel: resumed || state.panel === 'menu' ? 'menu' : 'ticket',
-            receipt: state.receipt.issue ? {} : state.receipt,
+            order: paused ? { ...state.order, status: 'failed' } : undefined,
+            proposal:
+                'operation' in command
+                    ? savedProposal(proposal, command, orders, receipt.issue)
+                    : proposal,
+            panel:
+                receipt.issue || !('operation' in command)
+                    ? 'ticket'
+                    : state.panel,
+            review: checkout ? (orders.checkoutReview ?? undefined) : undefined,
         };
     }
-    if (receipt.issue || receipt.alreadySent || orders.awaitingPayment)
-        return { ...next, panel: 'ticket' };
-    if (command.action === 'resume-ordering') return { ...next, panel: 'menu' };
-    // Sending or discarding the draft continues checkout. A fresh read
-    // alone never authorizes the next confirmation.
-    if (command.action === 'review-bill' || state.panel === 'confirm')
-        return {
-            ...next,
-            panel:
-                command.action !== 'view' &&
-                (orders.checkoutReview || orders.cancellationReview)
-                    ? 'confirm'
-                    : 'ticket',
-        };
-    return next;
+
+    if (state.transition?.command !== command) return state;
+    return {
+        ...next,
+        transition: undefined,
+        panel:
+            command.action === 'resume-ordering' && !receipt.issue
+                ? 'menu'
+                : 'ticket',
+    };
 }
 
 export function billReducer(state: BillState, event: BillEvent): BillState {
@@ -233,25 +301,29 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         case 'reconnecting':
         case 'failed': {
             const { command, type } = event;
-            if ('operation' in command) {
-                const replay =
-                    type === 'sending' &&
-                    state.item?.command.operation === command.operation;
-                return {
-                    ...state,
-                    item: { command, status: replay ? 'reconnecting' : type },
-                    panel:
-                        type === 'failed' && !state.proposal
-                            ? 'ticket'
-                            : state.panel,
-                };
-            }
-            return {
+            const next: BillState = {
                 ...state,
-                request: { command, status: type },
                 invalidCancellation: undefined,
-                panel: type === 'failed' ? 'ticket' : state.panel,
+                panel:
+                    type === 'failed' && !state.proposal
+                        ? 'ticket'
+                        : state.panel,
             };
+            if (isRead(command)) next.read = { command, status: type };
+            else if (isOrder(command)) {
+                const replay =
+                    type === 'sending' && state.order?.command === command;
+                next.order = {
+                    command,
+                    status: replay ? 'reconnecting' : type,
+                    draft:
+                        command.action === 'send'
+                            ? (state.order?.draft ??
+                              state.snapshot?.orders.draft)
+                            : undefined,
+                };
+            } else next.transition = { command, status: type };
+            return next;
         }
         case 'received':
             return receive(state, event);
@@ -270,11 +342,11 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         case 'invalid-cancellation':
             return {
                 ...state,
-                request: undefined,
+                transition: undefined,
                 invalidCancellation: event.command,
             };
         case 'show':
-            return { ...state, panel: event.panel };
+            return { ...state, panel: event.panel, review: undefined };
         case 'filter':
             return { ...state, filters: event.filters };
         case 'propose':
@@ -296,12 +368,12 @@ export function billReducer(state: BillState, event: BillEvent): BillState {
         case 'dismiss':
             return { ...state, proposal: undefined };
         case 'acknowledge-missing':
-            return { ...state, proposal: undefined, item: undefined };
+            return { ...state, proposal: undefined, order: undefined };
         case 'ordering-revoked':
             return {
                 ...state,
                 proposal: undefined,
-                item: undefined,
+                order: undefined,
                 filters: initialBill.filters,
             };
     }

@@ -1888,6 +1888,34 @@ test('an owner cancels only the reviewed visit, including a waiter’s draft, in
     await personal.close();
 });
 
+test('checking an uncertain cancellation can retry the read but requires a fresh cancellation review', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Mulberry');
+    const confirm = await reviewCancellation(page, 'Mulberry');
+    const actions: string[] = [];
+    await page.route('**/orders', (route) => {
+        actions.push(route.request().postDataJSON().action);
+        if (actions.length <= 2) return route.fulfill({ status: 503 });
+        return route.continue();
+    });
+    await confirm.press('Enter');
+    await confirm.press('Enter');
+    await expect(button(page, 'Check bill')).toBeEnabled();
+    await expect(button(page, 'Retry')).toHaveCount(0);
+    await button(page, 'Check bill').click();
+    await expect(page.getByRole('alert')).toContainText(
+        'Could not load the bill',
+    );
+    await button(page, 'Retry').click();
+    await expect(button(page, 'Cancel bill')).toBeEnabled();
+    await expect(confirm).toHaveCount(0);
+    await button(page, 'Cancel bill').click();
+    await expect(page.getByLabel('Duplicate seating')).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+    expect(actions).toEqual(['cancel', 'view', 'view', 'view']);
+});
+
 test('a corrected guest count requires a new reason and confirmation, with or without a floor refresh', async ({
     page,
     context,
@@ -2357,12 +2385,25 @@ test('an unconfirmed add keeps its operation through a failed bill refresh after
     await expect(button(remote, 'Send to preparation · 120.00')).toBeEnabled();
 });
 
+async function loseWriteReplies(page: Page, loss: 'before' | 'after') {
+    const writes: Request[] = [];
+    await page.route('**/orders', async (route) => {
+        if (route.request().postDataJSON().action === 'view')
+            return route.continue();
+        writes.push(route.request());
+        if (writes.length > 3) return route.continue();
+        if (loss === 'after') expect((await route.fetch()).ok()).toBe(true);
+        await route.fulfill({ status: 503 });
+    });
+    return writes;
+}
+
 for (const [action, loss, table] of [
     ['Increase', 'before', 'Pine'],
     ['Remove', 'before', 'Maple'],
     ['Increase', 'after', 'Spruce'],
     ['Remove', 'after', 'Willow'],
-]) {
+] as const) {
     test(`a bill refresh keeps Retry for ${action} when the response is lost ${loss} commit`, async ({
         page,
         context,
@@ -2373,15 +2414,7 @@ for (const [action, loss, table] of [
         await button(page, `Open menu · ${table}`).click();
         await button(page, 'Quick add Burger').click();
         await reviewOrder(page);
-        const writes: Request[] = [];
-        await page.route('**/orders', async (route) => {
-            if (route.request().postDataJSON().action === 'view')
-                return route.continue();
-            writes.push(route.request());
-            if (writes.length > 3) return route.continue();
-            if (loss === 'after') expect((await route.fetch()).ok()).toBe(true);
-            await route.fulfill({ status: 503 });
-        });
+        const writes = await loseWriteReplies(page, loss);
         await button(page, `${action} Burger`).click();
         const retry = button(page, 'Retry');
         await expect(retry).toBeVisible();
@@ -2410,6 +2443,116 @@ for (const [action, loss, table] of [
     });
 }
 
+test('a waiter without bill details recovers the send receipt and routing warning after a refresh', async ({
+    page,
+    context,
+    browser,
+    baseURL,
+}) => {
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    const kitchen = (active: boolean) =>
+        sql(`UPDATE work_areas SET effective=json_set(effective,'$.active',json('${active}'))
+            WHERE json_extract(effective,'$.name')='Kitchen' AND branch_id IN
+            (SELECT id FROM branches WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre'))`);
+    addServiceTable('Cedar');
+    try {
+        await signIn(owner, '/login?dashboard=1', 'terminal@example.test');
+        await grantServiceRole(
+            owner,
+            'Alma Vidal',
+            {
+                permissions: [
+                    'View floor',
+                    'Open bill',
+                    'Take orders',
+                    'Update guest count',
+                ],
+            },
+            'Order entry',
+        );
+        kitchen(false);
+        await signIn(page, '/service-login', 'alma-vidal@example.test');
+        await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+        await openBill(page, 'Cedar', '2');
+        await button(page, 'Open menu · Cedar').click();
+        await button(page, 'Quick add Burger').click();
+        await reviewOrder(page);
+        const peer = await context.newPage();
+        await peer.goto(page.url());
+        const writes = await loseWriteReplies(page, 'after');
+        await hold(page, 'Send to preparation · 120.00');
+        const retry = button(page, 'Retry');
+        await expect(retry).toBeEnabled();
+        await correctGuests(peer, 'Cedar', '3', '4');
+        const view = page.waitForResponse('**/orders');
+        await refreshFloor(page);
+        const bill = await (await view).json();
+        expect(bill).toMatchObject({ guests: 4, draft: [] });
+        expect(bill.rounds).toBeUndefined();
+        await expect(retry).toBeEnabled();
+        expect(writes).toHaveLength(3);
+        await retry.click();
+        await expect(page.getByText(/Round 1 was already sent/)).toContainText(
+            'Kitchen is inactive. Sent Burger to General preparation.',
+        );
+        expect(writes.map((write) => write.postDataJSON())).toEqual(
+            Array(4).fill(writes[0].postDataJSON()),
+        );
+        await signIn(owner, '/service-login', 'terminal@example.test');
+        await owner.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+        await button(owner, 'View bill details · Cedar').click();
+        await expect(owner.getByText('1 × Burger')).toHaveCount(1);
+        await expect(owner.getByText('MXN 120.00')).toBeVisible();
+    } finally {
+        kitchen(true);
+        almaRoles().revoke('Order entry');
+        await owner.close();
+    }
+});
+
+test('a vanished removal cannot hide a conflict on the next line', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Birch');
+    await button(page, 'Open menu · Birch').click();
+    await button(page, 'Quick add Burger').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Birch').click();
+    await reviewOrder(peer);
+    await button(peer, 'Increase Burger').click();
+    await expect(peer.getByText('2 × Burger')).toBeVisible();
+    await button(page, 'Remove Burger').click();
+    await expect(
+        page.getByText('Burger changed on another device'),
+    ).toBeVisible();
+    await button(peer, 'Remove Burger').click();
+    await expect(peer.getByText('Unsent · 1')).toBeVisible();
+    await button(page, 'Use proposed change').click();
+    await expect(
+        page.getByText(/removed or sent on another device/),
+    ).toBeVisible();
+
+    await button(peer, 'Increase Water').click();
+    await expect(peer.getByText('2 × Water')).toBeVisible();
+    await button(page, 'Remove Water').click();
+    await expect(
+        page.getByText('Water changed on another device'),
+    ).toBeVisible();
+    await expect(page.getByText('Saved: 2 · No note')).toBeVisible();
+    await expect(page.getByText('Proposed: Remove item')).toBeVisible();
+    await button(peer, 'Increase Water').click();
+    await expect(peer.getByText('3 × Water')).toBeVisible();
+    await button(page, 'Use proposed change').click();
+    await expect(page.getByText('Saved: 3 · No note')).toBeVisible();
+    await button(page, 'Keep saved').click();
+    await expect(page.getByText('3 × Water')).toBeVisible();
+    await expect(page.getByText('Unsent · 1')).toBeVisible();
+});
+
 async function sendFirstRound(tab: Page, table: string) {
     await button(tab, `Open menu · ${table}`).click();
     await button(tab, 'Quick add Burger').click();
@@ -2423,6 +2566,208 @@ async function requestPayment(tab: Page) {
     await hold(tab, 'Confirm bill request');
     await expect(button(tab, 'Resume ordering')).toBeEnabled();
 }
+
+for (const [action, table, total] of [
+    ['Send to preparation · 10.00', 'Dahlia', '130.00'],
+    ['Discard unsent items', 'Ivy', '120.00'],
+]) {
+    test(`retrying ${action} during a bill request returns to total review without confirming`, async ({
+        page,
+    }) => {
+        await startOwnerVisit(page, table);
+        await sendFirstRound(page, table);
+        await button(page, 'Back to menu').click();
+        await button(page, 'Quick add Water').click();
+        await reviewOrder(page);
+        await button(page, 'Guest requested bill').click();
+        await expect(page.getByText('You have unsent items')).toBeVisible();
+        const writes = await loseWriteReplies(page, 'before');
+        const resolve = button(page, action);
+        await expect(resolve).toBeEnabled();
+        await resolve.press('Enter');
+        await resolve.press('Enter');
+        await button(page, 'Retry').click();
+        await expect(button(page, 'Confirm bill request')).toBeEnabled();
+        await expect(page.getByText(`MXN ${total}`)).toBeVisible();
+        expect(writes.map((write) => write.postDataJSON())).toEqual(
+            Array(4).fill(writes[0].postDataJSON()),
+        );
+        await hold(page, 'Confirm bill request');
+        await expect(button(page, 'Resume ordering')).toBeEnabled();
+    });
+}
+
+test('a long ticket reveals each send result without moving on a poll', async ({
+    page,
+    context,
+}) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.clock.install();
+    await startOwnerVisit(page, 'Tulip');
+    await button(page, 'Open menu · Tulip').click();
+    await button(page, 'Quick add Burger').click();
+    for (let i = 0; i < 9; i++) await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Tulip').click();
+    await reviewOrder(peer);
+    const first = button(page, 'Edit Burger');
+    const last = button(page, 'Edit Water').last();
+    const send = 'Send to preparation · 210.00';
+    const notice = page
+        .getByRole('alert')
+        .filter({ hasText: 'The round changed' });
+    for (const [dish, note, price] of [
+        ['Burger', 'No onion', '120.00'],
+        ['Water', 'No ice', '10.00'],
+    ]) {
+        const opposite = dish === 'Burger' ? last : first;
+        await opposite.scrollIntoViewIfNeeded();
+        await expect(dish === 'Burger' ? first : last).not.toBeInViewport();
+        await button(peer, `Edit ${dish}`).last().click();
+        await peer.getByLabel('Note (optional)').fill(note);
+        await button(peer, `Done · ${price}`).click();
+        await hold(page, send);
+        await expect(page.getByText(note, { exact: true })).toBeInViewport({
+            ratio: 1,
+        });
+        await expect(notice).toBeInViewport({ ratio: 1 });
+        await expect(button(page, send)).toBeEnabled();
+    }
+    const middle = button(page, 'Edit Water').nth(3);
+    await middle.focus();
+    await middle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const position = await middle.boundingBox();
+    await expect(notice).not.toBeInViewport();
+    const poll = page.waitForResponse('**/bills');
+    await page.clock.fastForward(15000);
+    await (await poll).finished();
+    await page.clock.runFor(50);
+    await expect(middle).toBeFocused();
+    expect(await middle.boundingBox()).toEqual(position);
+
+    await button(peer, 'Remove Water').last().click();
+    await expect(peer.getByText('Unsent · 9')).toBeVisible();
+    await last.scrollIntoViewIfNeeded();
+    await hold(page, send);
+    await expect(page.getByText('Unsent · 9')).toBeInViewport({ ratio: 1 });
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('No ice')).toHaveCount(0);
+    await last.scrollIntoViewIfNeeded();
+    await expect(notice).not.toBeInViewport();
+    await hold(page, 'Send to preparation · 200.00');
+    await expect(page.getByText('Round 1 sent.')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('MXN 200.00')).toBeVisible();
+});
+
+test.describe('Restoring a product after payment', () => {
+    test.use({
+        hasTouch: true,
+        reducedMotion: 'reduce',
+        viewport: { width: 375, height: 812 },
+    });
+
+    for (const [gesture, table] of [
+        ['a repeated tap', 'Juniper'],
+        ['a held touch', 'Clover'],
+    ]) {
+        test(`${gesture} on Resume cannot add the restored product`, async ({
+            page,
+            context,
+        }) => {
+            await startOwnerVisit(page, table);
+            await sendFirstRound(page, table);
+            const peer = await context.newPage();
+            await peer.goto(page.url());
+            await button(peer, `Open menu · ${table}`).click();
+            await reviewOrder(peer);
+            await button(page, 'Back to menu').click();
+            await page.getByRole('button', { name: /Food Burger/ }).click();
+            await requestPayment(peer);
+            await refreshFloor(page);
+            const resume = button(page, 'Resume ordering');
+            await expect(resume).toBeEnabled();
+            const box = (await resume.boundingBox())!;
+            const point = {
+                x: box.x + box.width / 2,
+                y: box.y + box.height / 2,
+            };
+            const now = Date.now();
+            await page.clock.install({ time: now });
+            await page.clock.pauseAt(now + 1000);
+            const touch = await context.newCDPSession(page);
+            const held = gesture === 'a held touch';
+            const release = Promise.withResolvers<void>();
+            const adds: Request[] = [];
+            await page.route('**/orders', async (route) => {
+                if (route.request().postDataJSON().action === 'add') {
+                    adds.push(route.request());
+                    await release.promise;
+                }
+                await route.continue();
+            });
+            if (held) {
+                await touch.send('Input.dispatchTouchEvent', {
+                    type: 'touchStart',
+                    touchPoints: [point],
+                });
+                await button(peer, 'Resume ordering').click();
+                await expect(peer.getByLabel('Search menu')).toBeVisible();
+                await refreshFloor(page);
+            } else await page.touchscreen.tap(point.x, point.y);
+            const add = page.getByRole('button', { name: /Add to unsent/ });
+            await add.waitFor();
+            await page.clock.runFor(180);
+            if (!held) {
+                await page.touchscreen.tap(point.x, point.y);
+                await expect(add).toBeDisabled();
+                const plus = button(page, 'Increase quantity');
+                await plus.tap();
+                await plus.tap();
+                await expect(
+                    page.getByLabel('Quantity', { exact: true }),
+                ).toHaveValue('3');
+            }
+            await page.clock.runFor(319);
+            await expect(add).toBeDisabled();
+            await page.clock.runFor(31);
+            await expect(add).toBeEnabled();
+            expect(
+                await add.evaluate(
+                    (button, { x, y }) =>
+                        button.contains(document.elementFromPoint(x, y)),
+                    point,
+                ),
+            ).toBe(true);
+            if (held)
+                await touch.send('Input.dispatchTouchEvent', {
+                    type: 'touchEnd',
+                    touchPoints: [],
+                });
+            await touch.detach();
+            await expect(add).toBeEnabled();
+            expect(adds).toHaveLength(0);
+            try {
+                if (held) await add.press('Enter');
+                else await add.tap();
+                await expect.poll(() => adds.length).toBe(1);
+                await page.clock.runFor(600);
+                await expect(
+                    page.getByRole('dialog').locator('button:enabled'),
+                ).toHaveCount(0);
+            } finally {
+                release.resolve();
+            }
+            await reviewOrder(page);
+            await expect(button(page, 'Edit Burger')).toHaveText(
+                `${held ? 1 : 3} × Burger`,
+            );
+            await expect(page.getByText('Unsent · 1')).toBeVisible();
+            expect(adds).toHaveLength(1);
+        });
+    }
+});
 
 for (const [change, table] of [
     ['guest corrections', 'Windowsill'],
@@ -3591,6 +3936,7 @@ async function grantServiceRole(
     admin: Page,
     employee: string,
     grants: { permissions: string[] } | { stations: string[] },
+    name = `${employee} ${'stations' in grants ? 'tickets' : 'tables'}`,
 ) {
     const click = (name: string) =>
         admin.getByRole('button', { name, exact: true }).click();
@@ -3609,7 +3955,6 @@ async function grantServiceRole(
                 .check();
         }
     }
-    const name = `${employee} ${'stations' in grants ? 'tickets' : 'tables'}`;
     await admin.getByLabel('Role name').fill(name);
     await click('Review role');
     await expect(admin.getByText(/Service: No/)).toBeVisible();

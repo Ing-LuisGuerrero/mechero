@@ -20,6 +20,7 @@ import {
     useState,
     type ReactNode,
 } from 'react';
+import GuardedActions from '@/components/guarded-actions';
 import HoldButton from '@/components/hold-button';
 import ServiceDrawer from '@/components/service-drawer';
 import { Button } from '@/components/ui/button';
@@ -46,7 +47,6 @@ import {
     type OrderRequest,
     type Orders,
     type Product,
-    type Receipt,
     type Visit,
 } from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
@@ -543,32 +543,39 @@ function DishDetail({
                         <Plus />
                     </Button>
                 </div>
-                <Button
-                    className={cn(
-                        primary,
-                        'grow basis-52 max-lg:rounded-full lg:max-w-80',
-                    )}
-                    disabled={saving || (!retry && !dish.quantity)}
-                    onClick={
-                        retry ??
-                        review ??
-                        (() =>
-                            line
-                                ? dismiss()
-                                : apply({
-                                      action: 'add',
-                                      product: product!.id,
-                                      ...dish,
-                                  }))
-                    }
+                <GuardedActions
+                    key={retry ? 'retry' : review ? 'review' : 'apply'}
+                    guarded
+                    busy={!!saving}
+                    className="contents"
                 >
-                    {actionLabel()}
-                    {!review &&
-                        !retry &&
-                        !reconnecting &&
-                        dish.quantity > 0 &&
-                        ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
-                </Button>
+                    <Button
+                        className={cn(
+                            primary,
+                            'grow basis-52 max-lg:rounded-full lg:max-w-80',
+                        )}
+                        disabled={!retry && !dish.quantity}
+                        onClick={
+                            retry ??
+                            review ??
+                            (() =>
+                                line
+                                    ? dismiss()
+                                    : apply({
+                                          action: 'add',
+                                          product: product!.id,
+                                          ...dish,
+                                      }))
+                        }
+                    >
+                        {actionLabel()}
+                        {!review &&
+                            !retry &&
+                            !reconnecting &&
+                            dish.quantity > 0 &&
+                            ` · ${subtotal([{ unit_price: price, quantity: dish.quantity }])}`}
+                    </Button>
+                </GuardedActions>
             </footer>
         </ServiceDrawer>
     );
@@ -623,11 +630,13 @@ function Item({ line, edit }: { line: Line; edit?: () => void }) {
 
 function DraftItem({
     item,
+    notice,
     canOrder,
     edit,
     apply,
 }: {
     item: Line;
+    notice: ReactNode;
     canOrder: boolean;
     edit?: () => void;
     apply: (change: Change) => void;
@@ -638,6 +647,7 @@ function DraftItem({
     }
     return (
         <div className="space-y-2 border-b border-dashed pb-3">
+            {notice}
             <Item line={item} edit={edit} />
             {canOrder && !item.available && (
                 <p className="text-red-600">Unavailable</p>
@@ -676,54 +686,6 @@ function DraftItem({
                 </div>
             )}
         </div>
-    );
-}
-
-// Start each replacement set of actions disabled, even when a floor update
-// remounts the ticket. A repeated tap must not activate the new control.
-function GuardedActions({
-    children,
-    guarded,
-    busy = false,
-    className,
-}: {
-    children: ReactNode;
-    guarded: boolean;
-    busy?: boolean;
-    className: string;
-}) {
-    const [settling, setSettling] = useState(guarded);
-    const pressed = useRef<HTMLButtonElement | null>(null);
-    useEffect(() => {
-        if (!settling) return;
-        const timer = window.setTimeout(() => setSettling(false), 500);
-        return () => window.clearTimeout(timer);
-    }, [settling]);
-    return (
-        <fieldset
-            className={className}
-            disabled={busy || settling}
-            onPointerDownCapture={(event) => {
-                pressed.current = (event.target as Element).closest(
-                    'button:enabled',
-                );
-            }}
-            onPointerCancelCapture={() => {
-                pressed.current = null;
-            }}
-            onClickCapture={(event) => {
-                // Touch release can synthesize a click on a replacement after a floor refresh.
-                const button = (event.target as Element).closest('button');
-                const startedHere = pressed.current === button;
-                pressed.current = null;
-                if (event.detail && button && !startedHere) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                }
-            }}
-        >
-            {children}
-        </fieldset>
     );
 }
 
@@ -969,7 +931,7 @@ export default function BillOrders({
 }) {
     const { guests } = visit;
     const [state, dispatch] = useReducer(billReducer, initialBill);
-    const { snapshot, item, proposal, filters, panel, invalidCancellation } =
+    const { snapshot, order, proposal, filters, panel, invalidCancellation } =
         state;
     // Access can change without a new visit. Refresh the ticket without
     // treating the change as a manual opening on a shared terminal.
@@ -986,27 +948,25 @@ export default function BillOrders({
             dispatch({ type: 'floor-advanced', visit });
     }, [snapshot, visit]);
     const orders = stale ? undefined : snapshot?.orders;
-    // Recover the ticket before offering to retry a write against it.
-    const task = state.request ?? item;
+    // Recover the ticket and resolve payment before retrying an order.
+    const task = state.read ?? state.transition ?? order;
     const busy = !request || (!!task && task.status !== 'failed');
     const reconnecting = task?.status === 'reconnecting';
     const failed =
         task?.status === 'failed' &&
         (task.command.action === 'view' ||
-            (orders && (!('operation' in task.command) || orders.canOrder)))
+            (orders && (task !== order || orders.canOrder)))
             ? task.command
             : undefined;
     const cancellationReview = orders?.cancellationReview;
     const tableChanged =
         orders?.cancellationReview !== undefined &&
         (orders.guests !== guests || orders.tableName !== table);
-    const confirming = panel === 'confirm' && !tableChanged;
-    const receipt: Receipt =
-        panel === 'confirm' && tableChanged
-            ? { issue: 'bill-changed' }
-            : state.receipt;
+    const confirming = !!state.review && !tableChanged;
+    const { receipt } = state;
+    const issue = state.review && tableChanged ? 'bill-changed' : receipt.issue;
     const reviewChanges =
-        receipt.issue === 'bill-changed' && !!orders && !orders.awaitingPayment;
+        issue === 'bill-changed' && !!orders && !orders.awaitingPayment;
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<RunningRequest | null>(null);
     useLayoutEffect(() => {
@@ -1016,12 +976,12 @@ export default function BillOrders({
     }, [stale, request]);
     useLayoutEffect(() => {
         if (visit.canOrder || visit.awaitingPayment) return;
-        if (item && item.status !== 'failed') {
+        if (order && order.status !== 'failed') {
             running.current?.controller.abort();
             running.current = null;
         }
         dispatch({ type: 'ordering-revoked' });
-    }, [visit.canOrder, visit.awaitingPayment, item]);
+    }, [visit.canOrder, visit.awaitingPayment, order]);
     // The editor and the comparison are two views of the same local proposal.
     const detail = proposal?.kind !== 'remove' ? proposal : undefined;
     const original = proposal && 'line' in proposal ? proposal.line : undefined;
@@ -1032,7 +992,7 @@ export default function BillOrders({
     const product =
         orders?.menu.find(
             (p) => p.id === (adding?.id ?? original?.product_id),
-        ) ?? (item ? adding : undefined);
+        ) ?? (order ? adding : undefined);
     const missing = original ? !saved : !product;
     const conflict: Change | undefined =
         saved &&
@@ -1065,6 +1025,10 @@ export default function BillOrders({
         items.current?.parentElement?.scrollTo({ top: 0 });
         items.current?.scrollTo({ top: 0 });
     }, [panel]);
+    const receiptNotice = useRef<HTMLParagraphElement>(null);
+    useLayoutEffect(() => {
+        receiptNotice.current?.scrollIntoView({ block: 'start' });
+    }, [receipt]);
     function dismiss() {
         dispatch({ type: missing ? 'acknowledge-missing' : 'dismiss' });
     }
@@ -1078,14 +1042,7 @@ export default function BillOrders({
     async function run(command: Command, automatic = false) {
         if (!request || running.current || (stale && command.action !== 'view'))
             return;
-        if (
-            item &&
-            orders?.canOrder &&
-            command.action !== 'view' &&
-            (!('operation' in command) ||
-                command.operation !== item.command.operation)
-        )
-            return;
+        if (failed && command !== failed && command.action !== 'view') return;
         const active = { controller: new AbortController(), canRetry: true };
         running.current = active;
         const checking = command.action === 'review-bill';
@@ -1150,7 +1107,10 @@ export default function BillOrders({
             if (running.current === active) running.current = null;
         }
     }
-    const retry = failed ? () => void run(failed) : undefined;
+    const retry =
+        failed && failed.action !== 'cancel'
+            ? () => void run(failed)
+            : undefined;
     const load = useEffectEvent(() => void run({ action: 'view' }, !!snapshot));
     const catalog =
         orders?.canOrder && panel === 'menu' && !failed && !conflict;
@@ -1181,8 +1141,9 @@ export default function BillOrders({
         window.addEventListener('online', resume);
         return () => window.removeEventListener('online', resume);
     }, [failed, stale]);
-    const notice =
-        receipt.issue === 'bill-changed'
+    const changedRound = issue === 'changed';
+    const message =
+        issue === 'bill-changed'
             ? cancellationReview
                 ? 'This bill changed. Review the table name, guest count and unsent items before continuing.'
                 : 'This bill changed. Review the current total and items before continuing.'
@@ -1190,13 +1151,23 @@ export default function BillOrders({
               ? `Round ${receipt.alreadySent} was already sent.`
               : receipt.sent
                 ? `Round ${receipt.sent} sent.`
-                : receipt.issue === 'changed'
+                : changedRound
                   ? 'The round changed on another device. Review the updated items and send again.'
-                  : receipt.issue === 'gone'
+                  : issue === 'gone'
                     ? 'This item was removed or sent on another device.'
-                    : receipt.issue === 'unavailable'
+                    : issue === 'unavailable'
                       ? 'An item is unavailable. Nothing was submitted.'
                       : '';
+    const notice = message && (
+        <p
+            key={changedRound ? orders?.review : undefined}
+            ref={receiptNotice}
+            role={changedRound ? 'alert' : 'status'}
+            className="scroll-mt-3 rounded-xl bg-orange-50 p-3 text-orange-950"
+        >
+            {message} {!orders?.rounds && receipt.warnings?.join(' ')}
+        </p>
+    );
     return (
         <section
             data-workspace
@@ -1372,16 +1343,7 @@ export default function BillOrders({
                                             )}
                                     </fieldset>
                                 </details>
-                                {notice && (
-                                    <p
-                                        role="status"
-                                        className="rounded-xl bg-orange-50 p-3 text-orange-950"
-                                    >
-                                        {notice}{' '}
-                                        {!orders.rounds &&
-                                            receipt.warnings?.join(' ')}
-                                    </p>
-                                )}
+                                {receipt.changedLine === undefined && notice}
                                 {reconnecting && (
                                     <p role="status">Reconnecting…</p>
                                 )}
@@ -1464,6 +1426,11 @@ export default function BillOrders({
                                                     <DraftItem
                                                         key={item.id}
                                                         item={item}
+                                                        notice={
+                                                            receipt.changedLine ===
+                                                                item.id &&
+                                                            notice
+                                                        }
                                                         canOrder={
                                                             orders.canOrder
                                                         }
@@ -1512,7 +1479,7 @@ export default function BillOrders({
                             <footer className="border-t pt-2">
                                 <GuardedActions
                                     className="grid min-w-0 gap-1.5"
-                                    key={`${orders.checkoutReview}:${confirming}:${reviewChanges}`}
+                                    key={`${orders.awaitingPayment}:${!!orders.draft.length}:${confirming}:${reviewChanges}`}
                                     guarded={
                                         !!(
                                             orders.checkoutReview ||
@@ -1638,7 +1605,7 @@ export default function BillOrders({
                         }
                         reconnecting={reconnecting}
                         review={
-                            conflict && detail.kind === 'edit' && !item
+                            conflict && detail.kind === 'edit' && !order
                                 ? () => dispatch({ type: 'review-change' })
                                 : undefined
                         }
