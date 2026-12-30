@@ -5,18 +5,13 @@ import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
     accountLoggedOut,
+    concealService as conceal,
     notifyServiceTabs,
     useAccountLogout,
     useServiceLoginLock,
     watchServiceTabs,
 } from '@/lib/browser-mode';
 import { logout, serviceSignIn } from '@/routes';
-
-function conceal(hidden: boolean) {
-    // Include dialogs rendered outside the React root and block keyboard input.
-    document.body.inert = hidden;
-    document.body.style.opacity = hidden ? '0' : '';
-}
 
 type Props =
     | { area: 'dashboard' }

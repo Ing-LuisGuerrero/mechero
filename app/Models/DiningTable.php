@@ -241,6 +241,7 @@ class DiningTable extends Model
         }
         if ($this->queued_active !== null) {
             $this->is_active = $this->queued_active;
+            $this->seating_version++;
             $this->applied_at = $now;
             $this->queued_active = null;
         }

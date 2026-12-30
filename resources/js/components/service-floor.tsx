@@ -15,8 +15,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { OrderRequest } from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
-import BillOrders, { type OrderRequest } from './bill-orders';
+import BillOrders from './bill-orders';
 import ServiceDrawer from './service-drawer';
 
 export type FloorTable = {
@@ -48,7 +49,7 @@ export type Seating = { table: number; guests: number } & (
 );
 
 export type FloorProps = {
-    orderRequest: OrderRequest;
+    orderRequest: OrderRequest | undefined;
     tables: FloorTable[];
     canOpen?: boolean;
     saveSeating: (party: Seating, signal: AbortSignal) => Promise<boolean>;
@@ -280,29 +281,36 @@ export default function ServiceFloor({
             window.removeEventListener('blur', cancel);
         };
     }, []);
-    const current = tables.find((table) => table.id === selection?.id);
-    const bill = current?.orderBill ?? current?.bill?.id;
-    const sameBill = !!selection?.bill && selection.bill === bill;
-    // A pending opening may see its own visit. A correction always belongs to one visit.
-    if (
-        selection &&
-        (!current ||
-            (selection.bill && !sameBill) ||
-            (selection.seatingVersion !== undefined &&
-                !pending &&
-                (current.visit ||
-                    !canOpen ||
-                    selection.seatingVersion !== current.seatingVersion)) ||
-            (correction && correction.visit !== current.visit?.editableId))
-    ) {
+    const target = tables.find((table) => table.id === selection?.id);
+    const bill = target?.orderBill ?? target?.bill?.id;
+    // A pending opening may see its own visit before the receipt arrives.
+    const openingVersion = selection?.seatingVersion;
+    const lostOpening =
+        openingVersion !== undefined &&
+        !pending &&
+        (!canOpen ||
+            !!target?.visit ||
+            target?.seatingVersion !== openingVersion);
+    const lostCorrection =
+        !!correction && correction.visit !== target?.visit?.editableId;
+    const lostSelection =
+        !!selection &&
+        (!target ||
+            lostOpening ||
+            (selection.bill !== undefined
+                ? selection.bill !== bill
+                : lostCorrection));
+    const current = lostSelection ? undefined : target;
+    useLayoutEffect(() => {
+        if (!lostSelection && !lostCorrection) return;
         setSubmission(undefined);
         setCorrection(undefined);
         // Payment can end guest editing without ending access to the bill.
-        if (!sameBill) {
+        if (lostSelection) {
             selectTable(undefined);
             setNotice('This table changed. Check the updated floor.');
         }
-    }
+    }, [lostSelection, lostCorrection]);
     function editGuests(visit: NonNullable<FloorTable['visit']>) {
         if (!visit.editableId) return;
         setCompact(true);
@@ -465,9 +473,7 @@ export default function ServiceFloor({
     );
     const intent =
         correction ??
-        (selection?.seatingVersion !== undefined && {
-            seatingVersion: selection.seatingVersion,
-        });
+        (openingVersion !== undefined && { seatingVersion: openingVersion });
     const seating =
         current &&
         intent &&
@@ -858,7 +864,7 @@ export default function ServiceFloor({
                     </>
                 )}
             </div>
-            {current?.visit && correction && (
+            {current?.visit && correction && !lostCorrection && (
                 <ServiceDrawer
                     label="table"
                     compact={compact}
@@ -895,7 +901,7 @@ export default function ServiceFloor({
                         awaitingPayment: !!current.visit.awaitingPayment,
                         canOrder: current.orderBill === selection.bill,
                     }}
-                    request={orderRequest}
+                    request={pending ? undefined : orderRequest}
                     table={current.name}
                     editGuests={
                         current.visit.editableId

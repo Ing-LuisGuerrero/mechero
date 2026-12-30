@@ -15,6 +15,7 @@ import {
     useEffect,
     useEffectEvent,
     useLayoutEffect,
+    useReducer,
     useRef,
     useState,
     type ReactNode,
@@ -30,97 +31,28 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+    billReducer,
+    cancellationReasons,
+    initialBill,
+    matchesVisit,
+    type Cancellation,
+    type CancellationReason,
+    type Change,
+    type Command,
+    type Dish,
+    type Line,
+    type Operation,
+    type OrderRequest,
+    type Orders,
+    type Product,
+    type Receipt,
+    type Visit,
+} from '@/lib/bill-state';
 import { cn } from '@/lib/utils';
 import { randomUuid } from '@/lib/uuid';
 
-type Product = {
-    id: number;
-    name: string;
-    price: string;
-    category: string;
-    description?: string;
-};
-type Dish = { quantity: number; note: string | null };
-type Line = Dish & {
-    id: number;
-    product_id: number;
-    version: number;
-    name: string;
-    unit_price: string;
-    amount: string;
-    available: boolean;
-    status: string | null;
-    destination: string | null;
-    inactive_area: string | null;
-};
-type Change = { line: number; version: number } & (
-    | { action: 'remove' }
-    | ({ action: 'edit' } & Dish)
-);
-const cancellationReasons = [
-    ['opened-by-mistake', 'Opened by mistake'],
-    ['guests-left-before-ordering', 'Guests left before ordering'],
-    ['duplicate-seating', 'Duplicate seating'],
-    ['other', 'Other'],
-] as const;
-type CancellationReason = (typeof cancellationReasons)[number][0];
-type Cancellation = {
-    action: 'cancel';
-    review: string;
-    reason: CancellationReason;
-    note: string | null;
-};
-type Operation =
-    | Change
-    | Cancellation
-    | { action: 'view' }
-    | {
-          action: 'send' | 'discard' | 'request-payment' | 'resume-ordering';
-          review: string;
-      }
-    | ({ action: 'add'; product: number } & Dish);
-type TicketOperation = Operation | { action: 'review-bill' };
-type Visit = {
-    canOrder: boolean;
-    seatingVersion: number;
-    guests: number;
-    awaitingPayment: boolean;
-};
-type Orders = Visit & {
-    tableName: string;
-    checkoutReview?: string | null;
-    cancellationReview?: string;
-    currency: string | null;
-    menu: Product[];
-    draft: Line[];
-    review: string;
-    total?: string;
-    rounds?: { number: number; order: number; lines: Line[] }[];
-};
-type Receipt = {
-    issue?: 'unavailable' | 'changed' | 'gone' | 'conflict' | 'bill-changed';
-    alreadySent?: number;
-    sent?: number;
-    warnings?: string[];
-};
-export type OrderResult = (Orders & Receipt) | { cancelled: true };
-export type OrderRequest = (
-    operation: Operation & { bill: number; operation?: string },
-    signal: AbortSignal,
-    automaticRetry: boolean,
-) => Promise<OrderResult>;
 type RunningRequest = { controller: AbortController; canRetry: boolean };
-
-function matchesVisit(ticket: Visit, visit: Visit) {
-    // A single guest correction leaves the draft and checkout state alone.
-    // A gap can hide a complete request/resume cycle, even at the same total.
-    return (
-        ticket.awaitingPayment === visit.awaitingPayment &&
-        (ticket.seatingVersion === visit.seatingVersion ||
-            (ticket.seatingVersion + 1 === visit.seatingVersion &&
-                ticket.guests !== visit.guests))
-    );
-}
 
 async function requestWithRetries(
     request: OrderRequest,
@@ -1027,160 +959,146 @@ export default function BillOrders({
     canViewDetails: boolean;
     bill: number;
     table: string;
-    request: OrderRequest;
+    request: OrderRequest | undefined;
     editGuests?: () => void;
     close: (cancelled?: boolean) => void;
     children: ReactNode;
 }) {
     const { guests } = visit;
-    const [snapshot, setSnapshot] = useState<{
-        visit: Visit;
-        orders: Orders;
-        canViewDetails: boolean;
-    }>();
-    const [receipt, setReceipt] = useState<Receipt>({});
+    const [state, dispatch] = useReducer(billReducer, initialBill);
+    const { snapshot, item, proposal, filters, panel, invalidCancellation } =
+        state;
     // Access can change without a new visit. Refresh the ticket without
     // treating the change as a manual opening on a shared terminal.
     const stale =
         !!snapshot &&
         (snapshot.canViewDetails !== canViewDetails ||
-            snapshot.visit.canOrder !== visit.canOrder ||
-            !matchesVisit(snapshot.visit, visit));
-    // Keep the count signed by the server for cancellation review, even when
-    // the floor can advance the visit without replacing a reviewed draft.
-    if (
-        snapshot &&
-        !stale &&
-        snapshot.visit.seatingVersion !== visit.seatingVersion
-    )
-        setSnapshot({ ...snapshot, visit });
+            snapshot.orders.canOrder !== visit.canOrder ||
+            !matchesVisit(snapshot.verifiedThrough, visit));
+    useLayoutEffect(() => {
+        if (
+            snapshot &&
+            snapshot.verifiedThrough.seatingVersion < visit.seatingVersion
+        )
+            dispatch({ type: 'floor-advanced', visit });
+    }, [snapshot, visit]);
     const orders = stale ? undefined : snapshot?.orders;
-    const [pending, setPending] = useState<TicketOperation['action']>();
-    const busy = pending !== undefined;
-    const [failure, setFailed] = useState<{
-        operation: TicketOperation;
-        id?: string;
-    }>();
-    const [interruptedAdd, setInterruptedAdd] = useState<typeof failure>();
+    // Recover the ticket before offering to retry a write against it.
+    const task = state.request ?? item;
+    const busy = !request || (!!task && task.status !== 'failed');
+    const reconnecting = task?.status === 'reconnecting';
     const failed =
-        stale && failure?.operation.action !== 'view'
-            ? undefined
-            : (failure ??
-              (orders?.canOrder && !busy ? interruptedAdd : undefined));
-    const [reconnecting, setReconnecting] = useState(false);
-    const [filters, setFilters] = useState({ category: '', search: '' });
-    const [detail, setDetail] = useState<{
-        product?: Product;
-        line?: Line;
-        dish: Dish;
-        savedNote?: string | null;
-    }>();
-    const [rejected, setRejected] = useState<Change>();
-    const [invalidCancellation, setInvalidCancellation] =
-        useState<Cancellation>();
-    const [review, setReview] = useState(false);
-    const [confirming, setConfirming] = useState(false);
+        task?.status === 'failed' &&
+        (task.command.action === 'view' ||
+            (orders && (!('operation' in task.command) || orders.canOrder)))
+            ? task.command
+            : undefined;
     const cancellationReview = orders?.cancellationReview;
     const tableChanged =
         orders?.cancellationReview !== undefined &&
         (orders.guests !== guests || orders.tableName !== table);
-    if (confirming && !busy && tableChanged) {
-        setConfirming(false);
-        setReceipt({ issue: 'bill-changed' });
-    }
+    const confirming = panel === 'confirm' && !tableChanged;
+    const receipt: Receipt =
+        panel === 'confirm' && tableChanged
+            ? { issue: 'bill-changed' }
+            : state.receipt;
     const reviewChanges =
         receipt.issue === 'bill-changed' && !!orders && !orders.awaitingPayment;
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<RunningRequest | null>(null);
     useLayoutEffect(() => {
         // Wait for the receipt, but never repeat a write across a payment pause.
-        if (stale && running.current) running.current.canRetry = false;
-    }, [stale]);
-    if (!visit.canOrder && !visit.awaitingPayment) {
-        if (detail || rejected) dismiss();
-        if (interruptedAdd) setInterruptedAdd(undefined);
-        if (filters.search || filters.category)
-            setFilters({ category: '', search: '' });
-    }
-    // Revalidate the original item, never turn an interrupted edit into an add.
-    const line = orders?.draft.find((item) => item.id === detail?.line?.id);
-    // A withdrawn offer says nothing about whether an earlier add committed.
+        if ((stale || !request) && running.current)
+            running.current.canRetry = false;
+    }, [stale, request]);
+    useLayoutEffect(() => {
+        if (visit.canOrder || visit.awaitingPayment) return;
+        if (item && item.status !== 'failed') {
+            running.current?.controller.abort();
+            running.current = null;
+        }
+        dispatch({ type: 'ordering-revoked' });
+    }, [visit.canOrder, visit.awaitingPayment, item]);
+    // The editor and the comparison are two views of the same local proposal.
+    const detail = proposal?.kind !== 'remove' ? proposal : undefined;
+    const original = proposal && 'line' in proposal ? proposal.line : undefined;
+    const saved = orders?.canOrder
+        ? orders.draft.find((line) => line.id === original?.id)
+        : undefined;
+    const adding = detail?.kind === 'add' ? detail.product : undefined;
     const product =
         orders?.menu.find(
-            (item) =>
-                item.id === (detail?.product?.id ?? detail?.line?.product_id),
-        ) ??
-        (pending === 'add' || failed?.operation.action === 'add'
-            ? detail?.product
-            : undefined);
-    const missing = detail?.line ? !line : !product;
-    if (stale && detail?.line && !rejected)
-        setRejected({
-            action: 'edit',
-            line: detail.line.id,
-            version: detail.line.version,
-            ...detail.dish,
-        });
-    // An autosave can return after the waiter has continued typing.
-    const saved =
-        orders?.canOrder &&
-        orders.draft.find((item) => item.id === rejected?.line);
-    if (orders && rejected && !detail && !saved) setRejected(undefined);
-    const conflict =
+            (p) => p.id === (adding?.id ?? original?.product_id),
+        ) ?? (item ? adding : undefined);
+    const missing = original ? !saved : !product;
+    const conflict: Change | undefined =
         saved &&
-        (rejected?.action === 'edit' && detail
-            ? { ...rejected, ...detail.dish }
-            : rejected);
+        proposal &&
+        'line' in proposal &&
+        (proposal.kind !== 'edit' || proposal.line.version !== saved.version)
+            ? {
+                  line: saved.id,
+                  version: saved.version,
+                  ...(proposal.kind === 'remove'
+                      ? { action: 'remove' as const }
+                      : { action: 'edit' as const, ...proposal.dish }),
+              }
+            : undefined;
     function edit(line: Line) {
-        setDetail({ line, dish: { quantity: line.quantity, note: line.note } });
+        dispatch({
+            type: 'propose',
+            proposal: {
+                kind: 'edit',
+                line,
+                dish: { quantity: line.quantity, note: line.note },
+            },
+        });
     }
     function showTicket() {
-        setReview(true);
+        dispatch({ type: 'show', panel: 'ticket' });
+    }
+    useLayoutEffect(() => {
+        if (panel !== 'ticket') return;
         items.current?.parentElement?.scrollTo({ top: 0 });
         items.current?.scrollTo({ top: 0 });
-    }
+    }, [panel]);
     function dismiss() {
-        setDetail(undefined);
-        setRejected(undefined);
+        dispatch({ type: missing ? 'acknowledge-missing' : 'dismiss' });
     }
-    async function apply(
-        intent: TicketOperation,
-        id?: string,
-        automatic = false,
-    ) {
-        if (running.current || (stale && intent.action !== 'view')) return;
+    function apply(intent: Operation) {
+        const command =
+            'line' in intent || intent.action === 'add'
+                ? { ...intent, operation: randomUuid() }
+                : intent;
+        void run(command);
+    }
+    async function run(command: Command, automatic = false) {
+        if (!request || running.current || (stale && command.action !== 'view'))
+            return;
+        if (
+            item &&
+            orders?.canOrder &&
+            command.action !== 'view' &&
+            (!('operation' in command) ||
+                command.operation !== item.command.operation)
+        )
+            return;
         const active = { controller: new AbortController(), canRetry: true };
         running.current = active;
-        const checking = intent.action === 'review-bill';
-        const operation: Operation = checking ? { action: 'view' } : intent;
-        if (operation.action !== 'view' && !('review' in operation))
-            id ??= randomUuid();
-        const payload = { bill, ...operation, operation: id };
-        const attempt = { operation: intent, id };
-        // Neither a refresh nor a payment pause can confirm a lost add receipt.
-        // Keep its payload and UUID until the server resolves that same operation.
-        function rememberUnconfirmedAdd() {
-            if (intent.action === 'add') setInterruptedAdd(attempt);
-        }
-        setPending(intent.action);
-        setFailed(undefined);
-        setInvalidCancellation(undefined);
+        const checking = command.action === 'review-bill';
+        const operation = checking ? { action: 'view' as const } : command;
+        dispatch({ type: 'sending', command });
         try {
             const response = await requestWithRetries(
                 request,
-                payload,
+                { bill, ...operation },
                 active,
-                () => {
-                    rememberUnconfirmedAdd();
-                    setReconnecting(true);
-                },
+                () => dispatch({ type: 'reconnecting', command }),
                 automatic,
             );
             if ('cancelled' in response) return close(true);
             if (active.controller.signal.aborted) return;
             const { issue, sent, alreadySent, warnings, ...next } = response;
-            if (operation.action === 'add' && issue !== 'bill-changed')
-                setInterruptedAdd(undefined);
             // A read that cannot even satisfy its starting visit needs a manual
             // retry. A newer floor arriving in flight is checked during render.
             if (
@@ -1189,13 +1107,6 @@ export default function BillOrders({
                 !matchesVisit(next, visit)
             )
                 throw new Error('Stale bill read');
-            setSnapshot({ visit: next, orders: next, canViewDetails });
-            if (stale) {
-                setConfirming(false);
-                setReview(false);
-                if (receipt.issue) setReceipt({});
-                return;
-            }
             // A floor refresh can show the new name or count before the ticket catches up.
             const reviewedTable =
                 tableChanged &&
@@ -1210,94 +1121,63 @@ export default function BillOrders({
                         !reviewedTable)) &&
                 (next.checkoutReview !== orders?.checkoutReview ||
                     next.cancellationReview !== cancellationReview);
-            const result = changed ? 'bill-changed' : issue;
-            setReceipt({ issue: result, sent, alreadySent, warnings });
-            if (
-                (!next.checkoutReview && !next.cancellationReview) ||
-                next.awaitingPayment ||
-                result ||
-                alreadySent
-            )
-                setConfirming(false);
-            else if (checking) setConfirming(true);
-            if (operation.action === 'resume-ordering' && !result)
-                setReview(false);
-            if (result || sent || alreadySent || operation.action === 'discard')
-                showTicket();
-            if (result === 'conflict' && 'line' in operation)
-                setRejected(operation);
-            else if (operation.action === 'edit' && !result && !rejected) {
-                // Remember the raw input the server normalized without moving the caret.
-                setDetail(
-                    (current) =>
-                        current && { ...current, savedNote: operation.note },
-                );
-            } else if (
-                (operation.action === 'add' || 'line' in operation) &&
-                (!result || !detail)
-            )
-                dismiss();
+            dispatch({
+                type: 'received',
+                command,
+                orders: next,
+                canViewDetails,
+                receipt: {
+                    issue: changed ? 'bill-changed' : issue,
+                    sent,
+                    alreadySent,
+                    warnings,
+                },
+                refresh: stale,
+            });
         } catch (error) {
             if (active.controller.signal.aborted) return;
-            if (operation.action === 'cancel') {
-                if (error instanceof Response && error.status === 422) {
-                    setInvalidCancellation(operation);
-                    return;
-                }
-                setConfirming(false);
-            }
-            rememberUnconfirmedAdd();
-            setFailed(attempt);
-            if (!detail) showTicket();
+            if (
+                command.action === 'cancel' &&
+                error instanceof Response &&
+                error.status === 422
+            )
+                dispatch({ type: 'invalid-cancellation', command });
+            else dispatch({ type: 'failed', command });
         } finally {
-            if (running.current === active) {
-                running.current = null;
-                setPending(undefined);
-                setReconnecting(false);
-            }
+            if (running.current === active) running.current = null;
         }
     }
-    const retry = failed
-        ? () => void apply(failed.operation, failed.id)
-        : undefined;
-    const load = useEffectEvent(
-        (automatic: boolean) =>
-            void apply({ action: 'view' }, undefined, automatic),
-    );
-    const catalog = orders?.canOrder && !review && !failed && !conflict;
+    const retry = failed ? () => void run(failed) : undefined;
+    const load = useEffectEvent(() => void run({ action: 'view' }, !!snapshot));
+    const catalog =
+        orders?.canOrder && panel === 'menu' && !failed && !conflict;
     const backToMenu = !catalog && orders?.canOrder && !failed;
     function showMenu() {
-        setConfirming(false);
-        setReview(false);
+        dispatch({ type: 'show', panel: 'menu' });
     }
     function reviewBill(active: boolean) {
         showTicket();
-        if (active) void apply({ action: 'review-bill' });
-        else setConfirming(false);
+        if (active) apply({ action: 'review-bill' });
     }
     useEffect(() => {
-        load(false);
         return () => {
             running.current?.controller.abort();
             running.current = null;
         };
     }, [bill]);
-    const needsRead = stale && !busy && !failed;
+    // A guest save or an access check can reserve the transport. Re-evaluate
+    // the current visit when it returns instead of queueing stale reads.
+    const needsRead = !orders && !busy && !failed;
     useEffect(() => {
-        if (needsRead) load(true);
+        if (needsRead) load();
     }, [needsRead]);
     useEffect(() => {
-        if (
-            !failure ||
-            failure.operation.action === 'cancel' ||
-            stale ||
-            navigator.onLine
-        )
+        if (!failed || failed.action === 'cancel' || stale || navigator.onLine)
             return;
-        const resume = () => void apply(failure.operation, failure.id, true);
+        const resume = () => void run(failed, true);
         window.addEventListener('online', resume);
         return () => window.removeEventListener('online', resume);
-    }, [failure, stale]);
+    }, [failed, stale]);
     const notice =
         receipt.issue === 'bill-changed'
             ? cancellationReview
@@ -1346,7 +1226,7 @@ export default function BillOrders({
                         className={icon}
                         disabled={busy}
                         aria-label="Refresh bill"
-                        onClick={() => void apply({ action: 'view' })}
+                        onClick={() => apply({ action: 'view' })}
                     >
                         <RefreshCw />
                     </Button>
@@ -1361,15 +1241,21 @@ export default function BillOrders({
                         orders={orders}
                         hidden={!catalog}
                         filters={filters}
-                        setFilters={setFilters}
+                        setFilters={(filters) =>
+                            dispatch({ type: 'filter', filters })
+                        }
                         pick={(product) =>
-                            setDetail({
-                                product,
-                                dish: { quantity: 1, note: null },
+                            dispatch({
+                                type: 'propose',
+                                proposal: {
+                                    kind: 'add',
+                                    product,
+                                    dish: { quantity: 1, note: null },
+                                },
                             })
                         }
                         quick={(p) =>
-                            void apply({
+                            apply({
                                 action: 'add',
                                 product: p.id,
                                 quantity: 1,
@@ -1404,25 +1290,23 @@ export default function BillOrders({
                             'mx-auto w-full max-w-2xl',
                     )}
                 >
-                    {failed?.operation.action === 'cancel' ? (
+                    {failed?.action === 'cancel' ? (
                         <div role="alert" className="grid gap-3">
                             Could not confirm cancellation. Check the bill
                             before trying again.
-                            <Button
-                                onClick={() => void apply({ action: 'view' })}
-                            >
+                            <Button onClick={() => apply({ action: 'view' })}>
                                 Check bill
                             </Button>
                         </div>
                     ) : failed ? (
                         <div role="alert" className="grid gap-3">
-                            {failed.operation.action === 'view' ||
-                            failed.operation.action === 'review-bill'
+                            {failed.action === 'view' ||
+                            failed.action === 'review-bill'
                                 ? 'Could not load the bill.'
                                 : 'Could not confirm the change. You can safely retry.'}
                             <Button onClick={retry}>Retry</Button>
                         </div>
-                    ) : pending === 'review-bill' ? (
+                    ) : task?.command.action === 'review-bill' ? (
                         <p role="status">Checking total and unsent items…</p>
                     ) : !orders ? (
                         <p role="status">Loading items…</p>
@@ -1432,7 +1316,7 @@ export default function BillOrders({
                             rejected={invalidCancellation}
                             busy={busy}
                             confirm={(reason, note) =>
-                                void apply({
+                                apply({
                                     action: 'cancel',
                                     review: cancellationReview,
                                     reason,
@@ -1547,12 +1431,7 @@ export default function BillOrders({
                                         </Button>
                                         <Button
                                             className={primary}
-                                            onClick={() =>
-                                                void apply({
-                                                    ...conflict,
-                                                    version: saved.version,
-                                                })
-                                            }
+                                            onClick={() => apply(conflict)}
                                         >
                                             Use proposed change
                                         </Button>
@@ -1649,7 +1528,7 @@ export default function BillOrders({
                                         <Button
                                             className={primary}
                                             onClick={() =>
-                                                void apply({ action: 'view' })
+                                                apply({ action: 'view' })
                                             }
                                         >
                                             Review changes
@@ -1666,7 +1545,7 @@ export default function BillOrders({
                                                     (item) => !item.available,
                                                 )}
                                                 onConfirm={() =>
-                                                    void apply({
+                                                    apply({
                                                         action: 'send',
                                                         review: orders.review,
                                                     })
@@ -1711,10 +1590,10 @@ export default function BillOrders({
                             Table {table} ·{' '}
                             {detail.dish.quantity > 0 &&
                                 `${detail.dish.quantity} × `}
-                            {detail.line?.name ?? detail.product?.name}
+                            {original?.name ?? adding?.name}
                         </DialogTitle>
                         <DialogDescription role="alert">
-                            {detail.line
+                            {original
                                 ? 'This item was removed or sent. You can no longer edit it.'
                                 : 'This product is no longer available. Nothing was added.'}
                         </DialogDescription>
@@ -1736,36 +1615,39 @@ export default function BillOrders({
                     </DialogContent>
                 </Dialog>
             )}
-            {orders?.canOrder && detail && !missing && (
-                <DishDetail
-                    table={table}
-                    dish={detail.dish}
-                    savedNote={detail.savedNote}
-                    retry={retry}
-                    failedEdit={
-                        failed?.operation.action === 'edit'
-                            ? failed.operation
-                            : undefined
-                    }
-                    reconnecting={reconnecting}
-                    review={
-                        conflict && conflict.action === 'edit'
-                            ? () => {
-                                  setRejected(conflict);
-                                  setDetail(undefined);
-                                  showTicket();
-                              }
-                            : undefined
-                    }
-                    setDish={(dish) => setDetail({ ...detail, dish })}
-                    product={product}
-                    line={line}
-                    currency={orders.currency}
-                    busy={busy}
-                    close={dismiss}
-                    apply={apply}
-                />
-            )}
+            {orders?.canOrder &&
+                detail &&
+                detail.kind !== 'review' &&
+                !missing && (
+                    <DishDetail
+                        table={table}
+                        dish={detail.dish}
+                        savedNote={
+                            detail.kind === 'edit'
+                                ? detail.savedNote
+                                : undefined
+                        }
+                        retry={retry}
+                        failedEdit={
+                            failed?.action === 'edit' ? failed : undefined
+                        }
+                        reconnecting={reconnecting}
+                        review={
+                            conflict && detail.kind === 'edit' && !item
+                                ? () => dispatch({ type: 'review-change' })
+                                : undefined
+                        }
+                        setDish={(dish) =>
+                            dispatch({ type: 'change-dish', dish })
+                        }
+                        product={product}
+                        line={saved}
+                        currency={orders.currency}
+                        busy={busy}
+                        close={dismiss}
+                        apply={apply}
+                    />
+                )}
         </section>
     );
 }

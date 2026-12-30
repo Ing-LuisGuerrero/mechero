@@ -46,7 +46,7 @@ it('shows only effective active tables to an owner before and after a resource c
         new DashboardManagement($this->restaurant, $this->employee, true), $branch->fresh()->cutoffRevision());
     expect($apply())->toBeTrue();
     $this->get($url)->assertInertia(fn ($page) => $page->where('tables', [
-        ['id' => $new->id, 'name' => '2', 'capacity' => null, 'zone' => null, 'seatingVersion' => 0],
+        ['id' => $new->id, 'name' => '2', 'capacity' => null, 'zone' => null, 'seatingVersion' => 1],
         ['id' => $table->id, 'name' => '10', 'capacity' => 8, 'zone' => null, 'seatingVersion' => 0],
     ]));
     foreach ($branch->tables()->get() as $active) {
@@ -55,7 +55,8 @@ it('shows only effective active tables to an owner before and after a resource c
     }
     $this->get($url)->assertInertia(fn ($page) => $page->has('tables', 2));
     expect($apply())->toBeTrue();
-    $this->get($url)->assertInertia(fn ($page) => $page->where('sections', ['Mesas'])->where('tables', []));
+    $this->get($url)->assertInertia(fn ($page) => $page->where('sections', ['Mesas'])->where('tables', [])
+        ->where('hiddenTableVersions', [$table->id => 1, $new->id => 2]));
 });
 
 it('requires a separate Service sign-in even when the account and Dashboard are open', function () {

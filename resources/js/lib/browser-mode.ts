@@ -24,6 +24,12 @@ function openChannel(name: string) {
 const accountChannel = openChannel('mechero-dashboard');
 const serviceSignal = 'mechero-service';
 
+export function concealService(hidden: boolean) {
+    // Include dialogs rendered outside the React root and block keyboard input.
+    document.body.inert = hidden;
+    document.body.style.visibility = hidden ? 'hidden' : '';
+}
+
 export function useServiceLoginLock() {
     const { localHttp } = usePage().props;
     const hasLocks =

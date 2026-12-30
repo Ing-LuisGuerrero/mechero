@@ -2,12 +2,12 @@ import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
-import type { OrderRequest } from '@/components/bill-orders';
 import type { FloorTable, Seating } from '@/components/service-floor';
 import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
 import { Button } from '@/components/ui/button';
+import type { OrderRequest } from '@/lib/bill-state';
 import { type Floor, withNewerSeating } from '@/lib/service-seating';
 import { index } from '@/routes/service';
 
