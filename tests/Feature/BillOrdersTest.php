@@ -466,6 +466,28 @@ it('rejects the entire round if a dish is no longer published', function () {
     $this->assertDatabaseEmpty('preparation_requests')->assertDatabaseEmpty('order_rounds');
 });
 
+it('keeps the same-numbered table and its unsent items intact when another branch cancels a bill', function () {
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $south->forceFill(['table_service' => true])->save();
+    $table = $south->tables()->create(['name' => $this->table->name]);
+    $table->forceFill(['is_active' => true, 'applied_at' => now()])->save();
+    $url = "https://localhost/service/{$this->team->slug}/branches/{$south->id}";
+    $floor = $this->postJson($url.'/bills', ['table' => $table->id, 'guests' => 9, 'seatingVersion' => 0])->assertJsonPath('opened', true);
+    $bill = $floor->json('tables.0.orderBill');
+    $draft = $this->postJson($url.'/orders', [
+        'bill' => $bill, 'action' => 'add', 'operation' => (string) Str::uuid(),
+        'product' => $this->burger->id, 'quantity' => 2, 'note' => 'No onions',
+    ])->assertOk()->assertJsonPath('draft.0.quantity', 2)->json('draft');
+
+    $review = ($this->add)($this->burger)->json('cancellationReview');
+    ($this->order)('cancel', ['review' => $review, 'reason' => 'duplicate-seating'])->assertJsonPath('cancelled', true);
+
+    $this->getJson($url.'/bills')->assertOk()->assertJsonPath('tables.0.orderBill', $bill)
+        ->assertJsonPath('tables.0.visit.guests', 9)->assertJsonPath('tables.0.seatingVersion', $floor->json('tables.0.seatingVersion'));
+    $this->postJson($url.'/orders', ['bill' => $bill, 'action' => 'view'])->assertOk()->assertJsonPath('draft', $draft);
+    $this->assertDatabaseCount('bill_cancellations', 1)->assertDatabaseHas('bill_cancellations', ['bill_id' => $this->bill]);
+});
+
 it('numbers rounds per visit and orders per branch without accepting another branch’s visit or assignment', function () {
     $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     $south->forceFill(['table_service' => true])->save();
