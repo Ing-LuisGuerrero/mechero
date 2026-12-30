@@ -28,6 +28,7 @@ export default function ServiceBranch({
     );
     const generation = useRef(0);
     const invalidated = useRef(0);
+    const recheck = useRef<() => void>(undefined);
     const refreshFloor = useCallback(
         async (verify = false) => {
             if (document.hidden || (!verify && document.body.inert))
@@ -105,7 +106,7 @@ export default function ServiceBranch({
             ) {
                 // Another tab may have ended this visit. Recheck access without
                 // reloading over unsaved edits to the next bill.
-                void refreshFloor();
+                recheck.current?.();
                 throw response;
             }
             if (
@@ -223,6 +224,7 @@ export default function ServiceBranch({
                     revision={revision}
                     refreshFloor={refreshFloor}
                     setAccessCheck={setAccessCheck}
+                    recheck={recheck}
                 />
             </ServiceWorkspace>
         </>

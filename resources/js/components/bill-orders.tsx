@@ -12,7 +12,6 @@ import {
     Trash2,
 } from 'lucide-react';
 import {
-    Activity,
     useEffect,
     useEffectEvent,
     useLayoutEffect,
@@ -22,7 +21,7 @@ import {
     type FocusEvent,
     type ReactNode,
 } from 'react';
-import GuardedActions from '@/components/guarded-actions';
+import GuardedActions, { GuardedList } from '@/components/guarded-actions';
 import HoldButton from '@/components/hold-button';
 import ServiceDrawer from '@/components/service-drawer';
 import { Button } from '@/components/ui/button';
@@ -208,7 +207,7 @@ function Catalog({
                     <ChevronDown className="pointer-events-none absolute top-3.5 right-3 size-4" />
                 </div>
             </div>
-            <fieldset
+            <GuardedList
                 disabled={disabled}
                 className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 lg:gap-3"
             >
@@ -287,13 +286,15 @@ function Catalog({
                         </GuardedActions>
                     );
                 })}
-            </fieldset>
+            </GuardedList>
         </section>
     );
 }
 
 function DishDetail({
     table,
+    updating,
+    recovery,
     editor,
     dish,
     review,
@@ -307,6 +308,8 @@ function DishDetail({
     apply,
 }: {
     table: string;
+    updating: boolean;
+    recovery: ReactNode;
     editor: NonNullable<ReturnType<typeof billActions>['editor']>;
     dish: Dish;
     review?: () => void;
@@ -323,7 +326,7 @@ function DishDetail({
     const failedEdit =
         retry?.intent.action === 'edit' ? retry.intent : undefined;
     const price = line?.unit_price ?? product!.price;
-    const adding = (busy || !!retry) && !line;
+    const adding = updating || ((busy || !!retry) && !line);
     const newerDraft =
         failedEdit &&
         (dish.quantity !== failedEdit.quantity ||
@@ -342,6 +345,7 @@ function DishDetail({
     }, [pending]);
     const saving = busy || !!pending;
     function actionLabel() {
+        if (updating) return recovery ? 'Last known' : 'Updating…';
         if (reconnecting) return 'Reconnecting…';
         if (retry) return retry.label;
         if (review) return 'Review changes';
@@ -486,7 +490,8 @@ function DishDetail({
                 </div>
             </div>
             <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t p-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-6">
-                {(review || retry) && (
+                {recovery}
+                {!updating && (review || retry) && (
                     <p
                         role="alert"
                         className="w-full text-sm font-medium text-amber-800 dark:text-amber-300"
@@ -948,6 +953,7 @@ export default function BillOrders({
     const {
         decision,
         layer,
+        displayable,
         stale,
         task,
         recovery,
@@ -982,6 +988,7 @@ export default function BillOrders({
             dispatch({ type: 'floor-advanced', visit, table });
     }, [dispatch, snapshot, visit, table, state.review]);
     const orders = snapshot?.orders;
+    const updating = paused || stale;
     const busy = !request || (!!task && task.status !== 'failed');
     const reconnecting = task?.status === 'reconnecting';
     const failed = recovery && task?.command;
@@ -1039,7 +1046,6 @@ export default function BillOrders({
     const heading = useRef<HTMLHeadingElement>(null);
     const focus = useServiceFocus(paused || stale, heading);
     const revealed = useRef<string | typeof receipt>(undefined);
-    // Activity preserves the scroll containers underneath a passive read.
     // Give a newly required decision priority over the previous focus target.
     useLayoutEffect(() => {
         if (!request || (stale && !recovery)) return;
@@ -1243,7 +1249,14 @@ export default function BillOrders({
         <header className="flex items-center gap-2 px-3 py-1 md:px-5">
             <Button
                 variant="ghost"
-                disabled={busy || (backToMenu && !!conflict)}
+                disabled={
+                    (busy &&
+                        (!updating ||
+                            seatingPending ||
+                            !!state.order ||
+                            !!state.transition)) ||
+                    (backToMenu && !!conflict)
+                }
                 className="-ml-2 h-11 rounded-full px-2 text-orange-700 dark:text-orange-400"
                 aria-label={backToMenu ? 'Back to menu' : 'Tables'}
                 onClick={backToMenu ? showMenu : () => close()}
@@ -1265,23 +1278,33 @@ export default function BillOrders({
                     </span>
                 )}
             </div>
-            {!stale && work?.refresh && (
-                <Button
-                    variant="ghost"
-                    className={icon}
-                    disabled={busy}
-                    aria-label="Refresh bill"
-                    data-service-focus={work.refresh.id}
-                    onClick={() => work.refresh && apply(work.refresh)}
+            {updating && displayable ? (
+                <span
+                    role="status"
+                    className="shrink-0 text-xs font-medium text-amber-800 dark:text-amber-300"
                 >
-                    <RefreshCw />
-                </Button>
+                    {failure ? 'Last known' : 'Updating…'}
+                </span>
+            ) : (
+                !stale &&
+                work?.refresh && (
+                    <Button
+                        variant="ghost"
+                        className={icon}
+                        disabled={busy}
+                        aria-label="Refresh bill"
+                        data-service-focus={work.refresh.id}
+                        onClick={() => work.refresh && apply(work.refresh)}
+                    >
+                        <RefreshCw />
+                    </Button>
+                )
             )}
         </header>
     );
     const workspace = (
         <>
-            <GuardedActions className="contents" {...menuGuard}>
+            <GuardedActions className="contents" busy={updating} {...menuGuard}>
                 {orders?.canOrder && (
                     <Catalog
                         orders={orders}
@@ -1470,7 +1493,7 @@ export default function BillOrders({
                                         {(orders.draft.length > 0 ||
                                             (orders.canOrder &&
                                                 !confirming)) && (
-                                            <fieldset
+                                            <GuardedList
                                                 disabled={busy}
                                                 className="min-w-0 space-y-3"
                                             >
@@ -1503,7 +1526,7 @@ export default function BillOrders({
                                                         apply={apply}
                                                     />
                                                 ))}
-                                            </fieldset>
+                                            </GuardedList>
                                         )}
                                         {!orders.canOrder &&
                                             !orders.draft.length &&
@@ -1538,11 +1561,15 @@ export default function BillOrders({
                                 <GuardedActions
                                     className="grid min-w-0 gap-1.5"
                                     identity={footerId}
-                                    busy={busy}
+                                    busy={busy || updating}
                                 >
                                     {orders.total !== undefined && (
                                         <strong className="flex flex-wrap justify-between gap-1 text-base">
-                                            <span>Confirmed total</span>
+                                            <span>
+                                                {updating
+                                                    ? 'Last known total'
+                                                    : 'Confirmed total'}
+                                            </span>
                                             <span>
                                                 {orders.currency} {orders.total}
                                             </span>
@@ -1606,6 +1633,8 @@ export default function BillOrders({
             {orders && detail && editor && (
                 <DishDetail
                     table={table}
+                    updating={updating}
+                    recovery={stale && failure}
                     editor={editor}
                     dish={detail.dish}
                     reconnecting={reconnecting}
@@ -1632,12 +1661,16 @@ export default function BillOrders({
             className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col bg-white dark:bg-zinc-900"
         >
             {header}
-            {stale && (
+            {stale && (!displayable || (failure && !editor)) && (
                 <div className="px-3 text-sm md:px-5">
                     {failure ?? <p role="status">Loading items…</p>}
                 </div>
             )}
-            <Activity mode={stale ? 'hidden' : 'visible'}>{workspace}</Activity>
+            {(!stale || displayable) && (
+                <fieldset className="contents" disabled={updating}>
+                    {workspace}
+                </fieldset>
+            )}
         </section>
     );
 }

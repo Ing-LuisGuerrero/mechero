@@ -1,6 +1,6 @@
 import { Form } from '@inertiajs/react';
 import { LogOut } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { type RefObject, useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
@@ -22,6 +22,7 @@ type Props =
           revision: string;
           refreshFloor?: (verify: boolean) => Promise<boolean>;
           setAccessCheck?: (check?: AccessCheck) => void;
+          recheck?: RefObject<(() => void) | undefined>;
       };
 
 export default function AreaSignOut(props: Props) {
@@ -65,6 +66,7 @@ function ServiceSignOut({
     revision,
     refreshFloor,
     setAccessCheck,
+    recheck,
 }: Extract<Props, { area: 'service' }>) {
     const lock = useServiceLoginLock();
 
@@ -99,12 +101,18 @@ function ServiceSignOut({
         let generation = 0;
         let expiry: number;
         let deadline = 0;
+        let verifiedAt = -Infinity;
+        let checking = false;
         let lastActivity = -Infinity;
 
         async function check(activity = false) {
             const current = ++generation;
             const started = Date.now();
             const floor = refreshFloor?.(!activity);
+            if (!activity)
+                void floor?.then((ok) => {
+                    if (!ok && current === generation) cover();
+                });
             try {
                 const response = await send(activity ? 'POST' : 'GET');
                 if (current !== generation || document.hidden) return;
@@ -126,12 +134,14 @@ function ServiceSignOut({
                 // Count transit time against the server budget. Another tab
                 // may have extended idle time, so recheck rather than renew.
                 deadline = started + remaining_ms;
+                verifiedAt = started;
                 clearTimeout(expiry);
                 expiry = window.setTimeout(
                     resume,
                     Math.max(0, deadline - Date.now()),
                 );
                 if (!activity && deadline > Date.now()) {
+                    checking = false;
                     if (setAccessCheck) setAccessCheck(undefined);
                     else concealService(false);
                 }
@@ -143,19 +153,48 @@ function ServiceSignOut({
             }
         }
 
-        function hide() {
-            generation++;
-            clearTimeout(expiry);
+        function cover() {
+            verifiedAt = -Infinity;
             concealService(true);
             setAccessCheck?.('checking');
+        }
+        function hide() {
+            checking = true;
+            generation++;
+            clearTimeout(expiry);
+            cover();
         }
         function resume() {
             hide();
             if (!document.hidden) void check();
         }
+        function visibility() {
+            const now = Date.now();
+            const until = Math.min(deadline, verifiedAt + 15000);
+            if (
+                !setAccessCheck ||
+                now < verifiedAt ||
+                now >= until ||
+                !document.querySelector('[data-service-floor]')
+            )
+                return resume();
+            checking = true;
+            generation++;
+            clearTimeout(expiry);
+            if (document.hidden) {
+                concealService(true);
+                setAccessCheck('checking');
+                return;
+            }
+            // The deadline covers the screen, without cancelling the current read.
+            setAccessCheck('updating');
+            expiry = window.setTimeout(cover, until - now);
+            void check();
+        }
         function activity(event: Event) {
             if (
                 !event.isTrusted ||
+                checking ||
                 document.hidden ||
                 document.body.inert ||
                 (event.target instanceof Element &&
@@ -189,23 +228,25 @@ function ServiceSignOut({
         window.addEventListener('pagehide', hide);
         window.addEventListener('pageshow', restore);
         window.addEventListener('popstate', resume, true);
-        document.addEventListener('visibilitychange', resume);
+        document.addEventListener('visibilitychange', visibility);
+        if (recheck) recheck.current = resume;
         for (const name of events)
             window.addEventListener(name, activity, true);
         resume();
         return () => {
             generation++;
+            if (recheck) recheck.current = undefined;
             clearTimeout(expiry);
             stopWatching();
             window.removeEventListener('pagehide', hide);
             window.removeEventListener('pageshow', restore);
             window.removeEventListener('popstate', resume, true);
-            document.removeEventListener('visibilitychange', resume);
+            document.removeEventListener('visibilitychange', visibility);
             for (const name of events)
                 window.removeEventListener(name, activity, true);
             concealService(false);
         };
-    }, [session, revision, refreshFloor, setAccessCheck]);
+    }, [session, revision, refreshFloor, setAccessCheck, recheck]);
 
     async function signOut() {
         setPending(true);

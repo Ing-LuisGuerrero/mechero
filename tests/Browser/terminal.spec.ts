@@ -2379,8 +2379,11 @@ test('an unconfirmed add keeps its operation through a failed bill refresh after
             { times: 1 },
         );
         await correctGuests(remote, 'Portico', '3', '4');
+        const floor = page.waitForResponse('**/bills');
         await refreshFloor(page);
-        await expect(page.getByRole('dialog')).toBeHidden();
+        await floor;
+        await expect(note).toBeVisible();
+        await expect(note).toBeDisabled();
     } finally {
         drop();
     }
@@ -3587,7 +3590,9 @@ for (const [target, table] of [
         try {
             await page.clock.fastForward(15000);
             await expect.poll(() => requests).toEqual(['view']);
-            await expect(control).toBeHidden();
+            await expect(control).toBeVisible();
+            await expect(control).toBeDisabled();
+            expect(await control.boundingBox()).toEqual(position);
         } finally {
             release.resolve();
         }
@@ -3680,7 +3685,10 @@ test('a slow return protects a replacement for 500 ms from reveal', async ({
     );
     await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
     await page.clock.runFor(750);
+    await expect(burger).toBeVisible();
+    await expect(burger).toBeDisabled();
     release.resolve();
+    await expect(burger).toHaveCount(0);
     await expect(water).toBeVisible();
     expect(await water.boundingBox()).toEqual(box);
     const click = () =>
@@ -3692,6 +3700,65 @@ test('a slow return protects a replacement for 500 ms from reveal', async ({
     await expect(water).toBeEnabled();
     await click();
     await expect(page.getByText('Unsent · 0')).toBeVisible();
+});
+
+test('a visible empty ticket forgets the previous row before the next return', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Waterfall');
+    await button(page, 'Open menu · Waterfall').click();
+    await button(page, 'Quick add Burger').click();
+    await reviewOrder(page);
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await button(peer, 'Open menu · Waterfall').click();
+    await reviewOrder(peer);
+    await button(peer, 'Remove Burger').click();
+    await expect(peer.getByText('Unsent · 0')).toBeVisible();
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    await refreshFloor(page);
+    await expect(page.getByText('Unsent · 0')).toBeVisible();
+    await page.clock.runFor(500);
+    await button(peer, 'Back to menu').click();
+    await button(peer, 'Quick add Water').click();
+    await reviewOrder(peer);
+    await expect(button(peer, 'Remove Water')).toBeEnabled();
+    await refreshFloor(page);
+    const water = button(page, 'Remove Water');
+    await expect(water).toBeVisible();
+    expect(await water.isEnabled()).toBe(true);
+});
+
+test('navigation during a slow bill read takes precedence over removal focus', async ({
+    page,
+}) => {
+    await moveWaterToFirstRow(page, 'Clover Ridge');
+    const water = button(page, 'Remove Water');
+    await water.focus();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/orders',
+        async (route) => {
+            await release.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
+    await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
+    const branch = page.getByRole('link', { name: 'Switch branch' });
+    try {
+        await page.getByRole('heading', { name: 'Inés Luna' }).click();
+        await page.keyboard.press('Tab');
+        await expect(branch).toBeFocused();
+    } finally {
+        release.resolve();
+    }
+    await expect(button(page, 'Remove Burger')).toHaveCount(0);
+    await expect(water).toBeEnabled();
+    await expect(branch).toBeFocused();
 });
 
 test('moving to the Service header cancels deferred removal focus', async ({
@@ -3726,6 +3793,92 @@ test('a moved line recovers edit focus after its temporary guard expires', async
     await expect(edit).toBeFocused();
 });
 
+for (const [table, remaining, limit] of [
+    ['Sandstone', 60000, 15000],
+    ['Flagstone', 3200, 3200],
+] as const) {
+    test(`personal return keeps a read-only ticket until ${limit} ms`, async ({
+        page,
+    }) => {
+        await startOwnerVisit(page, table);
+        await button(page, `Open menu · ${table}`).click();
+        await button(page, 'Quick add Water').click();
+        await reviewOrder(page);
+        const remove = button(page, 'Remove Water');
+        await expect(remove).toBeEnabled();
+        const now = Date.now();
+        await page.clock.install({ time: now });
+        await page.clock.pauseAt(now + 1000);
+        const route = '**/service-auth/session';
+        await page.route(
+            route,
+            (r) => r.fulfill({ json: { remaining_ms: remaining } }),
+            { times: 1 },
+        );
+        await Promise.all([
+            page.waitForResponse('**/orders'),
+            refreshFloor(page),
+        ]);
+        await expect(remove).toBeEnabled();
+        await page.clock.runFor(limit - 500);
+        const release = Promise.withResolvers<void>();
+        await page.route(
+            route,
+            async (r) => {
+                await release.promise;
+                await r.continue();
+            },
+            { times: 1 },
+        );
+        const writes: string[] = [];
+        page.on('request', (r) => {
+            if (r.url().endsWith('/orders'))
+                writes.push(r.postDataJSON().action);
+        });
+        try {
+            await Promise.all([page.waitForRequest(route), refreshFloor(page)]);
+            await page.clock.runFor(499);
+            await expect(remove).toBeVisible();
+            await expect(remove).toBeDisabled();
+            await expect(
+                page.getByText('Updating…', { exact: true }),
+            ).toBeVisible();
+            await expect(page.getByText('Last known total')).toBeVisible();
+            const box = (await remove.boundingBox())!;
+            await page.mouse.click(box.x + 10, box.y + 10);
+            await page.clock.runFor(1);
+            await expect(page.getByText('Checking access…')).toBeVisible();
+            await expect(remove).toBeHidden();
+        } finally {
+            release.resolve();
+        }
+        await expect(remove).toBeEnabled();
+        await expect(remove).toBeVisible();
+        expect(writes).toEqual(['view']);
+    });
+}
+
+test('a failed returning bill stays read-only until Reload bill succeeds', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Moonrise');
+    await button(page, 'Open menu · Moonrise').click();
+    await button(page, 'Quick add Water').click();
+    await reviewOrder(page);
+    const remove = button(page, 'Remove Water');
+    await expect(remove).toBeEnabled();
+    await page.route('**/orders', (r) => r.fulfill({ status: 503 }), {
+        times: 1,
+    });
+    await refreshFloor(page);
+    const reload = button(page, 'Reload bill');
+    await expect(reload).toBeEnabled();
+    await expect(remove).toBeVisible();
+    await expect(remove).toBeDisabled();
+    await reload.click();
+    await expect(remove).toBeEnabled();
+});
+
 test('ticket recovery gates the guest draft until Reload bill succeeds', async ({
     page,
 }) => {
@@ -3747,7 +3900,9 @@ test('ticket recovery gates the guest draft until Reload bill succeeds', async (
     );
     await Promise.all([page.waitForRequest('**/orders'), refreshFloor(page)]);
     try {
-        await expect(guest).toBeHidden();
+        await expect(guest).toBeVisible();
+        await expect(guest).not.toBeEditable();
+        await expect(button(page, 'Save')).toBeDisabled();
     } finally {
         release.resolve();
     }
@@ -3767,6 +3922,7 @@ test('a hidden guest edit ignores Escape until both the session and floor are ve
     const guest = page.getByRole('spinbutton', { name: 'Guest count' });
     await guest.fill('8');
     await expect(guest).toBeFocused();
+    await page.clock.setFixedTime(Date.now() + 16000);
     const session = await holdFloorRead(
         page,
         () => refreshFloor(page),
@@ -3787,7 +3943,7 @@ test('a hidden guest edit ignores Escape until both the session and floor are ve
     ).toContainText('2 guests');
 });
 
-test('a session response cannot reveal the former party before the floor confirms table reuse', async ({
+test('a returning editor stays read-only until the floor confirms table reuse', async ({
     page,
     context,
 }) => {
@@ -3826,7 +3982,8 @@ test('a session response cannot reveal the former party before the floor confirm
     await openBill(peer, 'Lilac', '7');
     await expect(button(peer, 'Open menu · Lilac')).toBeVisible();
     await floor.read();
-    await expect(note).toBeHidden();
+    await expect(note).toBeVisible();
+    await expect(note).toBeDisabled();
     await floor.deliver();
     await expect(note).toHaveCount(0);
     expect(actions).toEqual([]);
@@ -3855,7 +4012,8 @@ test('only the latest return check can restore the menu search and selection', a
     );
     await current.read();
     await previous.deliver();
-    await expect(search).toBeHidden();
+    await expect(search).toBeVisible();
+    await expect(search).toBeDisabled();
     await current.deliver();
     await expect(search).toBeFocused();
     await expect(search).toHaveValue('Burger');
@@ -3980,13 +4138,14 @@ test('a pending note saves once after personal Service verifies the same session
         // Chrome blurs the focused field before it reports the tab hidden.
         await note.dispatchEvent('focusout');
         await refreshFloor(page);
-        await expect(note).toBeHidden();
+        await expect(note).toBeDisabled();
+        await expect(note).toBeVisible();
         await page.clock.runFor(800);
         expect(orders).toHaveLength(0);
     } finally {
         release.resolve();
     }
-    await expect(note).toBeVisible();
+    await expect(note).toBeEnabled();
     await page.clock.runFor(1000);
     await expect(button(page, 'Done · 10.00')).toBeEnabled();
     await expect(note).toBeFocused();
@@ -5004,58 +5163,87 @@ test('a held Enter cannot open the replacement visit when focus returns to the f
     await expect(page.getByLabel('Search menu')).toBeVisible();
 });
 
-test('a superseded guest save denial rechecks the original terminal employee', async ({
-    page,
-    browser,
-    baseURL,
-}) => {
-    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
-    await openService(page, owner);
-    await startOwnerVisit(owner, 'Prairie');
-    await unlock(page, 'Inés Luna', '731905');
-    await button(page, 'Open menu · Prairie').press('Shift+Enter');
-    const guest = page.getByRole('spinbutton');
-    await guest.fill('5');
-    const release = Promise.withResolvers<void>();
-    await page.route(
-        '**/bills',
-        async (route) => {
-            await release.promise;
-            await route.continue();
-        },
-        { times: 1 },
-    );
-    await Promise.all([
-        page.waitForRequest('**/bills'),
-        button(page, 'Save').click(),
-    ]);
-    await Promise.all([
-        page.waitForResponse('**/terminal/screen'),
-        refreshFloor(page),
-    ]);
-    await expect(page.locator('body')).toHaveJSProperty('inert', false);
-    const other = await browser.newPage({
+for (const [timing, table] of [
+    ['before', 'Prairie'],
+    ['during', 'Orchid Ridge'],
+    ['expired', 'Willow Creek'],
+]) {
+    test(`a superseded guest save denial rechecks the original terminal employee (${timing})`, async ({
+        page,
+        browser,
         baseURL,
-        ignoreHTTPSErrors: true,
-        storageState: await page.context().storageState(),
+    }) => {
+        const owner = await browser.newPage({
+            baseURL,
+            ignoreHTTPSErrors: true,
+        });
+        await openService(page, owner);
+        await startOwnerVisit(owner, table);
+        await unlock(page, 'Inés Luna', '731905');
+        await button(page, `Open menu · ${table}`).press('Shift+Enter');
+        const guest = page.getByRole('spinbutton');
+        await guest.fill('5');
+        await page.route('**/terminal/**', (route) => route.continue());
+        const release = Promise.withResolvers<void>();
+        await page.route(
+            '**/bills',
+            async (route) => {
+                await release.promise;
+                await route.fulfill({ response: await route.fetch() });
+            },
+            { times: 1 },
+        );
+        await Promise.all([
+            page.waitForRequest('**/bills'),
+            button(page, 'Save').click(),
+        ]);
+        const check = await holdFloorRead(
+            page,
+            () => refreshFloor(page),
+            '**/terminal/screen',
+        );
+        await check.read();
+        if (timing !== 'during') await check.deliver();
+        if (timing === 'expired') {
+            sql(
+                `UPDATE terminal_employee_sessions SET idle_expires_at = datetime('now','-1 second')`,
+            );
+            const response = page.waitForResponse('**/bills');
+            release.resolve();
+            const expired = await response;
+            expect(expired.status()).toBe(200);
+            expect((await expired.json()).actor).toBeNull();
+            await expect(
+                page.getByRole('button', { name: 'Inés Luna' }),
+            ).toBeVisible();
+            await expect(page.locator('input#guests')).toHaveCount(0);
+            await owner.close();
+            return;
+        }
+        const other = await browser.newPage({
+            baseURL,
+            ignoreHTTPSErrors: true,
+            storageState: await page.context().storageState(),
+        });
+        await other.goto('/terminal/service');
+        await button(other, 'Switch employee').click();
+        await unlock(other, 'Ana López', '385107');
+        await expect(
+            other.getByRole('heading', { name: 'Ana López' }),
+        ).toBeVisible();
+        const response = page.waitForResponse('**/bills');
+        release.resolve();
+        expect((await response).status()).toBe(409);
+        if (timing === 'during') await check.deliver();
+        await expect(guest).toBeHidden();
+        await expect(
+            page.getByRole('heading', { name: 'Ana López' }),
+        ).toBeVisible();
+        await expect(page.locator('input#guests')).toHaveCount(0);
+        await other.close();
+        await owner.close();
     });
-    await other.goto('/terminal/service');
-    await button(other, 'Switch employee').click();
-    await unlock(other, 'Ana López', '385107');
-    await expect(
-        other.getByRole('heading', { name: 'Ana López' }),
-    ).toBeVisible();
-    const response = page.waitForResponse('**/bills');
-    release.resolve();
-    expect((await response).status()).toBe(409);
-    await expect(guest).toBeHidden();
-    await expect(
-        page.getByRole('heading', { name: 'Ana López' }),
-    ).toBeVisible();
-    await expect(page.locator('input#guests')).toHaveCount(0);
-    await other.close();
-    await owner.close();
-});
+}
 
 test('a terminal reconciles a confirmed guest save after a return read saw the old count', async ({
     page,

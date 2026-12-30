@@ -5,6 +5,7 @@ import {
     useRef,
     useState,
     type ReactNode,
+    type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -21,7 +22,7 @@ type Region = {
 
 // Compare the buttons the user could reach, not list positions. The list's
 // scrollport can move with its drawer, or clamp its scroll after a removal.
-function actionList(viewport: HTMLElement) {
+function actionList(list: RefObject<HTMLFieldSetElement | null>) {
     const rows = new Map<
         HTMLFieldSetElement,
         { identity: string; wait: (until: number) => void }
@@ -32,16 +33,23 @@ function actionList(viewport: HTMLElement) {
     let scheduled = false;
 
     function measure(compare: boolean) {
+        const viewport = list.current?.parentElement;
+        if (!viewport) return;
         const now = performance.now();
-        if (!rows.size) {
-            // A hidden list has not shown the user an empty position.
-            if (viewport.getClientRects().length) emptySince ??= now;
-            viewport.removeEventListener('scroll', baseline);
-            viewport.removeEventListener('pointerdown', baseline, true);
-            return;
-        }
         if (emptySince !== undefined && now - emptySince >= delay)
             previous = [];
+        if (
+            document.hidden ||
+            document.body.inert ||
+            !viewport.getClientRects().length
+        ) {
+            emptySince = undefined;
+            return;
+        }
+        if (!rows.size) {
+            emptySince ??= now;
+            return;
+        }
         emptySince = undefined;
         const bounds = viewport.getBoundingClientRect();
         const current: Region[] = [];
@@ -87,30 +95,52 @@ function actionList(viewport: HTMLElement) {
         });
     }
     const baseline = () => measure(false);
-    return (
+    function register(
         field: HTMLFieldSetElement,
         identity: string,
         wait: (until: number) => void,
-    ) => {
-        if (!rows.size) {
-            viewport.addEventListener('scroll', baseline);
-            viewport.addEventListener('pointerdown', baseline, true);
-        }
+    ) {
         rows.set(field, { identity, wait });
         schedule();
         return () => {
             rows.delete(field);
             schedule();
         };
-    };
+    }
+    return { register, schedule, baseline };
 }
 
-type Lists = WeakMap<HTMLFieldSetElement, ReturnType<typeof actionList>>;
-const ActionLists = createContext<Lists | null>(null);
+const ActionList = createContext<ReturnType<typeof actionList> | null>(null);
 
-export function ServiceActions({ children }: { children: ReactNode }) {
-    const [lists] = useState<Lists>(() => new WeakMap());
-    return <ActionLists value={lists}>{children}</ActionLists>;
+export function GuardedList({
+    children,
+    disabled,
+    className,
+}: {
+    children: ReactNode;
+    disabled: boolean;
+    className: string;
+}) {
+    const field = useRef<HTMLFieldSetElement>(null);
+    const [list] = useState(() => actionList(field));
+    // Empty lists also report their visibility, even without any row effects.
+    useLayoutEffect(list.schedule);
+    useLayoutEffect(() => {
+        const viewport = field.current!.parentElement!;
+        viewport.addEventListener('scroll', list.baseline);
+        viewport.addEventListener('pointerdown', list.baseline, true);
+        document.addEventListener('visibilitychange', list.schedule);
+        return () => {
+            viewport.removeEventListener('scroll', list.baseline);
+            viewport.removeEventListener('pointerdown', list.baseline, true);
+            document.removeEventListener('visibilitychange', list.schedule);
+        };
+    }, [list]);
+    return (
+        <fieldset ref={field} disabled={disabled} className={className}>
+            <ActionList value={list}>{children}</ActionList>
+        </fieldset>
+    );
 }
 
 export default function GuardedActions({
@@ -128,7 +158,7 @@ export default function GuardedActions({
     busy?: boolean;
     className: string;
 }) {
-    const lists = useContext(ActionLists);
+    const list = useContext(ActionList);
     const field = useRef<HTMLFieldSetElement>(null);
     const [until, wait] = useState(0);
     const [ready, setReady] = useState(guardOnMount ? undefined : identity);
@@ -141,15 +171,8 @@ export default function GuardedActions({
         space.current = null;
     }
     useLayoutEffect(() => {
-        const group = field.current!;
-        const list = group.parentElement?.closest('fieldset');
-        if (guardOnMount || !list || !lists) return;
-        let register = lists.get(list);
-        if (!register) {
-            register = actionList(list.parentElement!);
-            lists.set(list, register);
-        }
-        return register(group, identity, wait);
+        if (!guardOnMount)
+            return list?.register(field.current!, identity, wait);
     });
     useLayoutEffect(() => {
         if (!until) return;

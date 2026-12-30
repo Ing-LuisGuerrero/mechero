@@ -48,13 +48,8 @@ export function useTerminalScreen() {
     const screen = access?.screen;
     const version =
         access?.status === 'verified' ? screen?.actor?.screen : undefined;
-    const verified = useRef<string>(undefined);
-    useLayoutEffect(() => {
-        verified.current = version;
-        return () => {
-            verified.current = undefined;
-        };
-    }, [version]);
+    // Track the workspace even while paused, without authorizing new writes.
+    const workspace = useRef<string>(undefined);
     const [error, setError] = useState('');
     const [pending, setPending] = useState('');
     const [retry, setRetry] = useState('');
@@ -76,6 +71,7 @@ export function useTerminalScreen() {
         invalidated.current = ++generation.current;
         window.clearTimeout(expiry.current);
         deadline.current = 0;
+        if (!pause) workspace.current = undefined;
         setAccess((current) =>
             pause && current?.screen.actor
                 ? { status: pause, screen: current.screen }
@@ -144,9 +140,17 @@ export function useTerminalScreen() {
                 if (
                     billRequest &&
                     order?.action !== 'view' &&
-                    next.actor?.screen === activity.screen &&
                     (document.hidden || current !== generation.current)
                 ) {
+                    // Expiry returns a locked screen, not a receipt.
+                    if (
+                        next.actor === null &&
+                        workspace.current === activity.screen
+                    ) {
+                        hide();
+                        void check();
+                    }
+                    if (next.actor?.screen !== activity.screen) return;
                     setAccess((active) =>
                         active &&
                         active.screen.actor?.screen === activity.screen
@@ -204,6 +208,7 @@ export function useTerminalScreen() {
                         void check();
                     }, delay);
                 }
+                workspace.current = next.actor?.screen;
                 setAccess((active) => ({
                     status: 'verified',
                     screen: mergeSeating(next, active?.screen),
@@ -217,12 +222,11 @@ export function useTerminalScreen() {
                 if (billRequest) {
                     const denied =
                         result && [401, 403, 409, 419].includes(result.status);
-                    // A return can supersede a read, but a rejected write still
-                    // invalidates the same employee's verified screen.
+                    // A denial also invalidates an in-flight check of this screen.
                     if (
                         denied &&
                         order?.action !== 'view' &&
-                        verified.current === activity.screen
+                        workspace.current === activity.screen
                     ) {
                         hide('checking');
                         void check();
@@ -301,6 +305,7 @@ export function useTerminalScreen() {
         void check();
         return () => {
             generation.current++;
+            workspace.current = undefined;
             window.clearTimeout(expiry.current);
             window.clearInterval(interval);
             window.removeEventListener('storage', sync);

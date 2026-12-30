@@ -330,11 +330,15 @@ export function billActions(
     canViewDetails: boolean,
 ) {
     const { snapshot, order, proposal } = state;
+    // A stale ticket is safe to display only under the same projection.
+    const displayable =
+        !!snapshot &&
+        snapshot.canViewDetails === canViewDetails &&
+        snapshot.orders.canOrder === visit.canOrder;
     const stale =
         !!snapshot &&
         (snapshot.generation !== state.generation ||
-            snapshot.canViewDetails !== canViewDetails ||
-            snapshot.orders.canOrder !== visit.canOrder ||
+            !displayable ||
             !matchesVisit(snapshot.verifiedThrough, visit));
     const orders = snapshot?.orders;
     const attempt = state.transition ?? order;
@@ -679,6 +683,7 @@ export function billActions(
     return {
         decision,
         layer,
+        displayable,
         stale,
         task,
         recovery,

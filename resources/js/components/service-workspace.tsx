@@ -2,7 +2,6 @@ import { ChefHat, LayoutGrid } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import AppLogo from '@/components/app-logo';
-import { ServiceActions } from '@/components/guarded-actions';
 import Preparation, { type StationAccess } from '@/components/preparation';
 import ServiceFloor, { type FloorProps } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
@@ -44,8 +43,12 @@ export default function ServiceWorkspace({
     const [selected, select] = useState<ServiceSection>();
     const gate = useRef<HTMLDialogElement>(null);
     const paused = !!accessCheck;
+    const covered = paused && accessCheck !== 'updating';
     useLayoutEffect(() => {
-        if (!paused) return;
+        if (!covered) {
+            concealService(false);
+            return;
+        }
         // Only a modal dialog can receive input while the entire document,
         // including portalled drawers, is inert. Reveal after React has
         // committed the verified floor, not when the first response arrives.
@@ -56,7 +59,7 @@ export default function ServiceWorkspace({
             dialog.close();
             concealService(false);
         };
-    }, [paused]);
+    }, [covered]);
     const visible = visibleSections(sections, {
         Preparación: preparation && (
             <Preparation
@@ -97,7 +100,7 @@ export default function ServiceWorkspace({
             }}
             className="@container/service flex min-h-svh flex-col bg-[#f6f7f8] text-[#202326] has-[section[data-preparation]]:h-dvh has-[section[data-workspace]]:h-dvh md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:grid-rows-[auto_1fr] dark:bg-zinc-950 dark:text-zinc-100 has-[section[data-workspace]]:[&>nav]:hidden"
         >
-            {accessCheck &&
+            {covered &&
                 typeof document !== 'undefined' &&
                 createPortal(
                     <dialog
@@ -141,10 +144,10 @@ export default function ServiceWorkspace({
                             aria-hidden
                             className="hidden size-9 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-semibold text-orange-800 sm:grid dark:bg-orange-950 dark:text-orange-200"
                         >
-                            {!paused && initials(employee)}
+                            {!covered && initials(employee)}
                         </span>
                         <h2 className="text-sm font-semibold">
-                            {!paused && employee}
+                            {!covered && employee}
                         </h2>
                     </div>
                     <div className="flex items-center gap-1 max-md:has-[[role=alert]]:col-span-full max-md:has-[[role=alert]]:justify-end [&_[data-slot=button]]:rounded-xl [&_[data-slot=button]]:max-lg:gap-1 [&_[data-slot=button]]:max-lg:px-2 [&_[data-slot=button]]:max-lg:text-xs [&_[data-slot=button]]:max-sm:size-11 [&_[data-slot=button]>span]:max-sm:sr-only [&_button]:min-h-11 [&_svg]:max-sm:size-5">
@@ -162,6 +165,7 @@ export default function ServiceWorkspace({
                             <Button
                                 key={name}
                                 variant="ghost"
+                                disabled={paused}
                                 aria-pressed={active.name === name}
                                 className="h-12 flex-1 rounded-full font-semibold aria-pressed:bg-orange-50 aria-pressed:text-orange-800 md:flex-none md:has-[>svg]:px-5 dark:aria-pressed:bg-orange-950 dark:aria-pressed:text-orange-200"
                                 onClick={() => select(name)}
@@ -177,7 +181,7 @@ export default function ServiceWorkspace({
                         ))}
                     </nav>
                     <main className="flex min-h-0 flex-1 flex-col md:col-span-full">
-                        <ServiceActions>{active.content}</ServiceActions>
+                        {active.content}
                     </main>
                 </>
             ) : (

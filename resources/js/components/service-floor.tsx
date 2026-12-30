@@ -340,7 +340,8 @@ export default function ServiceFloor({
     // An in-flight save owns the transport. Keep its read-only progress visible
     // until it settles; only then can a ticket read unblock further edits.
     const waitingForBill = !pending && !!actions && !actions.canEditGuests;
-    const guestFocus = useServiceFocus(paused || waitingForBill);
+    const guestPaused = paused || waitingForBill;
+    const guestFocus = useServiceFocus(guestPaused);
     useLayoutEffect(() => {
         if (!lostSelection && !lostCorrection) return;
         setSubmission(undefined);
@@ -392,7 +393,7 @@ export default function ServiceFloor({
                 table,
                 <button
                     className={triggerClass}
-                    disabled={pending}
+                    disabled={pending || paused}
                     aria-label={`View table history · ${table.name}`}
                 />,
             );
@@ -407,7 +408,7 @@ export default function ServiceFloor({
         return (
             <button
                 aria-expanded={table.id === selection?.id}
-                disabled={pending}
+                disabled={pending || paused}
                 className={triggerClass}
                 aria-label={`${table.orderBill ? 'Open menu' : table.bill ? 'View bill details' : table.visit ? 'Update guest count' : 'Open bill'} · ${table.name}`}
                 aria-description={
@@ -565,9 +566,8 @@ export default function ServiceFloor({
                 onSubmit={async (event) => {
                     event.preventDefault();
                     if (
-                        paused ||
+                        guestPaused ||
                         pending ||
-                        waitingForBill ||
                         document.body.inert ||
                         document.hidden
                     )
@@ -624,6 +624,14 @@ export default function ServiceFloor({
                     className={correction ? 'text-lg font-semibold' : undefined}
                 >
                     Guest count
+                    {guestPaused && (
+                        <span
+                            role="status"
+                            className="text-xs text-amber-800 dark:text-amber-300"
+                        >
+                            Updating…
+                        </span>
+                    )}
                 </Label>
                 {correction && (
                     <p className="text-muted-foreground">
@@ -644,7 +652,9 @@ export default function ServiceFloor({
                             variant="ghost"
                             className="size-11 rounded-full"
                             aria-label="Decrease guest count"
-                            disabled={pending || Number(guests) <= 1}
+                            disabled={
+                                guestPaused || pending || Number(guests) <= 1
+                            }
                             onClick={() =>
                                 setGuests(String(Math.ceil(Number(guests)) - 1))
                             }
@@ -662,7 +672,7 @@ export default function ServiceFloor({
                         inputMode="numeric"
                         value={guests}
                         onChange={(e) => setGuests(e.target.value)}
-                        readOnly={pending}
+                        readOnly={guestPaused || pending}
                         className={
                             correction
                                 ? 'h-12 [appearance:textfield] border-0 bg-transparent text-center text-lg font-semibold shadow-none [&::-webkit-inner-spin-button]:appearance-none'
@@ -675,7 +685,11 @@ export default function ServiceFloor({
                             variant="ghost"
                             className="size-11 rounded-full"
                             aria-label="Increase guest count"
-                            disabled={pending || Number(guests) >= 2147483647}
+                            disabled={
+                                guestPaused ||
+                                pending ||
+                                Number(guests) >= 2147483647
+                            }
                             onClick={() =>
                                 setGuests(
                                     String(
@@ -712,7 +726,9 @@ export default function ServiceFloor({
                     {back}
                     <Button
                         disabled={
-                            pending || Number(guests) === correction?.previous
+                            guestPaused ||
+                            pending ||
+                            Number(guests) === correction?.previous
                         }
                         className="h-12 rounded-xl bg-orange-700 text-white hover:bg-orange-800"
                     >
@@ -746,7 +762,10 @@ export default function ServiceFloor({
         </>
     );
     return (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row has-[section[data-workspace]]:[&>div]:hidden">
+        <div
+            data-service-floor
+            className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row has-[section[data-workspace]]:[&>div]:hidden"
+        >
             <div className="flex min-w-0 flex-1 flex-col gap-4 p-3 md:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2
@@ -759,7 +778,11 @@ export default function ServiceFloor({
                         role="status"
                         className="flex items-center gap-2 text-xs text-zinc-600 md:text-sm dark:text-zinc-300"
                     >
-                        <span className="size-2 rounded-full bg-emerald-600" />
+                        {paused ? (
+                            'Updating…'
+                        ) : (
+                            <span className="size-2 rounded-full bg-emerald-600" />
+                        )}
                         {visible.filter((table) => !table.visit).length} free /{' '}
                         {visible.length} total
                     </p>
@@ -949,7 +972,10 @@ export default function ServiceFloor({
             {current?.visit &&
                 correction &&
                 !lostCorrection &&
-                !waitingForBill && (
+                (!waitingForBill ||
+                    (actions?.stale &&
+                        actions.displayable &&
+                        !actions.recovery)) && (
                     <ServiceDrawer
                         label="table"
                         compact={compact}
@@ -972,7 +998,7 @@ export default function ServiceFloor({
                                         variant="ghost"
                                         aria-label="View table history"
                                         className="-mr-3 h-11 text-orange-700 dark:text-orange-400"
-                                        disabled={pending}
+                                        disabled={pending || guestPaused}
                                     >
                                         <History />
                                         History

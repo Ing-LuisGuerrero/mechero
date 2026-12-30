@@ -24,7 +24,7 @@ function openChannel(name: string) {
 const accountChannel = openChannel('mechero-dashboard');
 const serviceSignal = 'mechero-service';
 
-export type AccessCheck = 'checking' | { retry: () => void };
+export type AccessCheck = 'checking' | 'updating' | { retry: () => void };
 
 // Dialogs can listen on document even when their controls are inert.
 function blockWorkspaceKeys(event: KeyboardEvent) {

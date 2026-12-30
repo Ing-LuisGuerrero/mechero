@@ -3,7 +3,6 @@ import {
     useLayoutEffect,
     useRef,
     type FocusEvent,
-    type PointerEvent,
 } from 'react';
 
 // Drawers may remount in a portal after a check. Keep the identity of the
@@ -18,6 +17,39 @@ export function useServiceFocus(
     );
 
     useLayoutEffect(() => {
+        // The access dialog can close while the bill is still stale. Track
+        // input across the document, not focus shifts from remounting drawers.
+        function navigate(event: PointerEvent | KeyboardEvent) {
+            const { target } = event;
+            if (
+                document.body.inert ||
+                (target instanceof Element &&
+                    target.closest('[data-access-check]'))
+            )
+                return;
+            if (!restore.current) {
+                if (event instanceof KeyboardEvent) {
+                    if (event.key !== 'Tab') return;
+                } else if (
+                    target instanceof Node &&
+                    document.activeElement !== document.body &&
+                    document.activeElement?.contains(target)
+                )
+                    return;
+            }
+            last.current = undefined;
+            restore.current = null;
+        }
+        document.addEventListener('pointerdown', navigate, true);
+        document.addEventListener('keydown', navigate, true);
+        return () => {
+            document.removeEventListener('pointerdown', navigate, true);
+            document.removeEventListener('keydown', navigate, true);
+        };
+    }, []);
+
+    useLayoutEffect(() => {
+        if (paused && restore.current) return;
         const key = paused ? last.current : restore.current?.key;
         if (!paused && !restore.current) return;
         const control = key
@@ -40,19 +72,14 @@ export function useServiceFocus(
             return;
         }
         const selection = restore.current?.selection;
-        const pending = new AbortController();
+        let stopped = false;
         const observer = new MutationObserver(resume);
         function stop() {
-            pending.abort();
+            stopped = true;
             observer.disconnect();
         }
-        function abandon() {
-            stop();
-            last.current = undefined;
-            restore.current = null;
-        }
         function resume() {
-            if (pending.signal.aborted) return;
+            if (stopped) return;
             if (
                 control?.isConnected &&
                 control.matches(':disabled') &&
@@ -69,6 +96,7 @@ export function useServiceFocus(
                 return;
             }
             control.focus({ preventScroll: true });
+            if (document.activeElement === control) last.current = key;
             if (
                 selection &&
                 (control instanceof HTMLInputElement ||
@@ -83,27 +111,11 @@ export function useServiceFocus(
         });
         // List guards measure the committed layout before the next input task.
         // Do not briefly focus a button that is about to become disabled.
-        queueMicrotask(() => {
-            resume();
-            // While a guard delays focus, navigation anywhere takes priority.
-            if (pending.signal.aborted) return;
-            for (const event of ['pointerdown', 'keydown', 'focusin'])
-                document.addEventListener(event, abandon, {
-                    capture: true,
-                    signal: pending.signal,
-                });
-        });
+        queueMicrotask(resume);
         return stop;
     }, [paused, fallback]);
 
     return {
-        onPointerDownCapture({ target }: PointerEvent<HTMLElement>) {
-            if (paused) return;
-            restore.current = null;
-            const active = document.activeElement;
-            if (!(target instanceof Element && active?.contains(target)))
-                last.current = undefined;
-        },
         onFocusCapture({ target }: FocusEvent<HTMLElement>) {
             if (!paused && !restore.current)
                 last.current = target.dataset.serviceFocus;
