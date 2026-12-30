@@ -2,7 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
-import type { Seating } from '@/components/service-floor';
+import type { SaveSeating, SeatingResult } from '@/components/service-approval';
 import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
@@ -25,6 +25,7 @@ export default function ServiceBranch({
     const refreshFloor = useCallback(async () => {
         if (document.hidden) return;
         const current = ++generation.current;
+        const started = Date.now();
         try {
             const response = await fetch(`${window.location.pathname}/bills`, {
                 cache: 'no-store',
@@ -45,6 +46,7 @@ export default function ServiceBranch({
             }
             const result: Floor = await response.json();
             if (current <= invalidated.current) return;
+            if (result.approval) result.approval.requestStarted = started;
             const newestRequest = current === generation.current;
             setFloor((latest) =>
                 newestRequest
@@ -83,6 +85,11 @@ export default function ServiceBranch({
                 if (response.status === 403 || response.status === 422)
                     throw response;
             }
+            if (
+                (path === 'approvals' || 'visit' in data) &&
+                (response.status === 429 || response.status >= 500)
+            )
+                throw response;
             if (path === 'orders' && response.status >= 500) throw response;
             if (response.status !== 422) window.location.reload();
             throw new Error();
@@ -96,12 +103,18 @@ export default function ServiceBranch({
         );
         if (current !== generation.current) void refreshFloor();
     }
-    async function saveSeating(party: Seating, signal: AbortSignal) {
+    const saveSeating: SaveSeating = async (party, signal) => {
         const current = ++generation.current;
-        const result = await post('bills', party, signal);
+        const started = Date.now();
+        const result: Floor & SeatingResult = await post(
+            'approval' in party ? 'approvals' : 'bills',
+            party,
+            signal,
+        );
+        if (result.approval) result.approval.requestStarted = started;
         applyFloor(result, current);
-        return result.updated ?? result.opened;
-    }
+        return result;
+    };
     return (
         <>
             <Head title="Service" />

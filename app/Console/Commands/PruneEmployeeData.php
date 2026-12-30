@@ -21,6 +21,7 @@ class PruneEmployeeData extends Command
         DB::table('terminal_request_budgets')->where('period', '<', $now->getTimestamp())->delete();
         DB::table('terminal_pairings')->where('expires_at', '<=', $current)->delete();
         DB::table('terminal_approval_sessions')->where('expires_at', '<=', $current)->delete();
+        DB::table('service_approvals')->whereNotNull('pending_session')->where('expires_at', '<=', $current)->delete();
         DB::table('terminal_employee_sessions')->where('idle_expires_at', '<=', $current)->orWhere('absolute_expires_at', '<=', $current)->delete();
         DB::table('account_login_attempts')->where('expires_at', '<=', $current)->delete();
         foreach (['personal_service_login_attempts', 'personal_service_passkey_challenges'] as $proof) {
@@ -67,7 +68,7 @@ class PruneEmployeeData extends Command
                     ->where('status', EmploymentStatus::Terminated)
                     ->whereNotIn('id', DB::table('employment_changes')->where('restaurant_id', $restaurant)->select('membership_id'));
                 $members = (clone $closed)->pluck('id');
-                foreach (['role_assignments', 'role_delegations', 'service_entry_versions'] as $table) {
+                foreach (['role_assignments', 'role_delegations', 'service_entry_versions', 'guest_approver_versions'] as $table) {
                     DB::table($table)->whereIn('membership_id', $members)->delete();
                 }
                 // Keep only the relationship key and entry barriers for PIN reuse, retry and fresh-login checks.

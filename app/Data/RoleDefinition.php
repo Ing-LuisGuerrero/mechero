@@ -3,6 +3,7 @@
 namespace App\Data;
 
 use App\Enums\AccessPermission;
+use App\Enums\ExecutionLevel;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use InvalidArgumentException;
@@ -11,11 +12,11 @@ readonly class RoleDefinition
 {
     public string $name;
 
-    /** @var array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>}> */
+    /** @var array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>, level?: string}> */
     public array $grants;
 
     /**
-     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>}>  $scope
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>, level?: string}>  $scope
      * @param  list<int>  $branchIds
      */
     public function __construct(
@@ -35,6 +36,12 @@ readonly class RoleDefinition
             if (! is_array($scope) || ! $scope || $branchIds !== []) {
                 throw new InvalidArgumentException('Select at least one Service permission.');
             }
+            foreach ($scope as $key => $choice) {
+                if (array_key_exists('level', $choice) && ($key !== AccessPermission::UpdateGuestCount->value
+                    || ! in_array($choice['level'], [ExecutionLevel::Allowed->value, ExecutionLevel::RequiresApproval->value], true))) {
+                    throw new InvalidArgumentException('Choose an execution level only for Update guest count.');
+                }
+            }
             $grants = [];
             foreach (AccessPermission::SERVICE_ROLE_GRANTS as $permission) {
                 $choice = $scope[$permission->value] ?? null;
@@ -43,6 +50,10 @@ readonly class RoleDefinition
                         throw new InvalidArgumentException('Only View tickets accepts station selections.');
                     }
                     $grants[$permission->value] = self::branchGrant(PermissionScope::from($choice['scope']), $choice['branches']);
+                    // Direct grants keep the original snapshot shape, including for duplicate detection.
+                    if (($choice['level'] ?? null) === ExecutionLevel::RequiresApproval->value) {
+                        $grants[$permission->value]['level'] = $choice['level'];
+                    }
                 }
             }
             $tickets = $scope[AccessPermission::ViewTickets->value] ?? null;

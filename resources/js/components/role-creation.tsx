@@ -18,6 +18,7 @@ const customService: Template = { template: 'custom_service', permissions: [] };
 type Choice = {
     scope: string;
     branches: number[];
+    level?: 'allowed' | 'requires_approval';
     stations?: Record<string, string>;
 };
 
@@ -252,9 +253,14 @@ export default function RoleCreation({
                                             Object.fromEntries(
                                                 meseroDefaults.map((key) => [
                                                     key,
-                                                    choices[key] ?? {
-                                                        scope: '',
-                                                        branches: [],
+                                                    {
+                                                        scope:
+                                                            choices[key]
+                                                                ?.scope ?? '',
+                                                        branches:
+                                                            choices[key]
+                                                                ?.branches ??
+                                                            [],
                                                     },
                                                 ]),
                                             ),
@@ -311,13 +317,14 @@ export default function RoleCreation({
                             </fieldset>
                         )}
                         {fields.map((field) => {
-                            const { scope, branches: ids } = choices[field] ?? {
+                            const choice = choices[field] ?? {
                                 scope: '',
                                 branches: [],
                             };
+                            const { scope, branches: ids } = choice;
                             function toggle(id: number, checked: boolean) {
                                 choose(field, {
-                                    scope,
+                                    ...choice,
                                     branches: checked
                                         ? [...ids, id]
                                         : ids.filter((value) => value !== id),
@@ -331,6 +338,8 @@ export default function RoleCreation({
                                     <legend className="mb-1 font-medium">
                                         {field === 'shared' ? (
                                             'Branch access'
+                                        ) : field === 'bills:update-guests' ? (
+                                            permissions[field]
                                         ) : (
                                             <label className="flex items-center gap-2">
                                                 <input
@@ -353,6 +362,62 @@ export default function RoleCreation({
                                             </label>
                                         )}
                                     </legend>
+                                    {field === 'bills:update-guests' && (
+                                        <div className="flex flex-wrap gap-2">
+                                            {(
+                                                [
+                                                    'denied',
+                                                    'requires_approval',
+                                                    'allowed',
+                                                ] as const
+                                            ).map((level) => (
+                                                <label
+                                                    key={level}
+                                                    className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 has-checked:border-primary has-checked:bg-muted"
+                                                >
+                                                    <input
+                                                        type="radio"
+                                                        name="guest-execution"
+                                                        checked={
+                                                            (choices[field]
+                                                                ? (choice.level ??
+                                                                  'allowed')
+                                                                : 'denied') ===
+                                                            level
+                                                        }
+                                                        onChange={() =>
+                                                            choose(
+                                                                field,
+                                                                level ===
+                                                                    'denied'
+                                                                    ? undefined
+                                                                    : {
+                                                                          ...choice,
+                                                                          level,
+                                                                      },
+                                                            )
+                                                        }
+                                                    />
+                                                    {
+                                                        {
+                                                            denied: 'Denied',
+                                                            requires_approval:
+                                                                'Requires approval',
+                                                            allowed: 'Allowed',
+                                                        }[level]
+                                                    }
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {field ===
+                                        'bills:approve-guest-updates' && (
+                                        <p className="pl-5 text-muted-foreground">
+                                            Approves another waiter’s change by
+                                            Service PIN. Does not grant guest
+                                            edits or Service entry.
+                                        </p>
+                                    )}
                                     {(!custom || choices[field]) && (
                                         <div className="space-y-2 pl-5">
                                             <label className="flex items-center gap-2">
@@ -366,6 +431,7 @@ export default function RoleCreation({
                                                     disabled={!branches.length}
                                                     onChange={() =>
                                                         choose(field, {
+                                                            ...choice,
                                                             scope: 'named_branches',
                                                             branches: [],
                                                         })
@@ -416,6 +482,7 @@ export default function RoleCreation({
                                                     }
                                                     onChange={() =>
                                                         choose(field, {
+                                                            ...choice,
                                                             scope: 'all_branches',
                                                             branches: [],
                                                         })

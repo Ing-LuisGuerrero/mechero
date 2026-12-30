@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Data\ApprovalInput;
 use App\Data\OrderInput;
 use App\Data\Seating;
+use App\Data\ServiceDevice;
 use App\Enums\OrderAction;
 use App\Models\Branch;
 use App\Models\Membership;
@@ -27,7 +29,8 @@ final class TerminalSessions
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             abort_if(DB::table('terminal_employee_sessions')->where('terminal_id', $device->id)->exists(), 409);
             $actor = $this->employees->verifySelection($current, $credential, $selection,
-                fn (Team $team, User $user, Membership $membership) => $this->pins->verify($membership, $pin));
+                fn (Team $team, User $user, Membership $membership) => $this->pins->currentVersion($membership) === null
+                    ? null : $this->pins->verify($membership, $pin));
             if (! $actor) {
                 return false;
             }
@@ -62,14 +65,14 @@ final class TerminalSessions
      * @param  list<string>|null  $stations
      * @return array{branch: string, restaurant: string, actor: array<string, mixed>|null, names: list<array{name: string, selection: string}>}
      */
-    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, ?Seating $seating = null, ?OrderInput $order = null, bool $automaticRetry = false, ?array $stations = null, ?int $historyVisit = null): array
+    public function screen(Team $restaurant, #[SensitiveParameter] string $credential, ?string $activity = null, Seating|ApprovalInput|null $seating = null, ?OrderInput $order = null, bool $automaticRetry = false, ?array $stations = null, ?int $historyVisit = null): array
     {
         abort_if(($seating || $order || $stations !== null || $historyVisit !== null) && ! $activity, 409);
 
         return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry, $stations, $historyVisit) {
-            $cancelling = $order?->action === OrderAction::Cancel;
+            $protectedWrite = $order?->action === OrderAction::Cancel || $seating instanceof ApprovalInput || $seating?->visit !== null;
             $lockedActor = null;
-            if ($cancelling) {
+            if ($protectedWrite) {
                 // Lock the account before the restaurant, as in personal Service. This lookup only
                 // locates the actor; the locked device, session and membership must still agree.
                 $lockedActor = User::query()->whereIn('id', $restaurant->memberships()->select('team_members.user_id')
@@ -87,7 +90,7 @@ final class TerminalSessions
             }
             if ($session && $device->screen_version) {
                 $member = $current->memberships()->whereKey($session->membership_id)->sharedLock()->first();
-                $actor = $cancelling ? $lockedActor : $member?->user;
+                $actor = $protectedWrite ? $lockedActor : $member?->user;
                 $valid = $member && $actor && $member->user_id === $actor->id
                     && $this->permissions->hasAvailableServiceAccess($current, $actor, $branch)
                     && $session->binding === $this->binding($member, $actor, $device, $branch);
@@ -106,21 +109,22 @@ final class TerminalSessions
                         $deadline = $now->addMinutes(2)->min($absolute);
                         $query->update(['idle_expires_at' => $deadline->format('Y-m-d H:i:s.u')]);
                     }
+                    $origin = ServiceDevice::terminal($device, $deadline);
 
                     $screen = $context + ['names' => [], 'actor' => [
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
                         ...($order ? ['orders' => $this->orders->handle($current, $actor, $branch, $order)] : []),
-                        ...($seating ? $this->workspace->saveSeating($current, $actor, $branch, $seating)
-                            : $this->workspace->sections($current, $actor, $branch)),
+                        ...($seating ? $this->workspace->saveSeating($current, $actor, $branch, $seating, $origin)
+                            : $this->workspace->sections($current, $actor, $branch, $origin)),
                     ]];
                     // Waiting for the visit lock may have consumed the rest of the session.
-                    abort_if($cancelling && ! $this->clock->now()->lt($deadline), 409);
+                    abort_if($protectedWrite && ! $this->clock->now()->lt($deadline), 409);
 
                     return $screen;
                 }
-                $query->delete();
+                $device->endEmployeeSession();
             }
 
             return $context + ['actor' => null, 'names' => $this->employees->names($current, $credential)];
@@ -129,7 +133,7 @@ final class TerminalSessions
 
     private function binding(Membership $member, User $actor, ServiceTerminal $device, Branch $branch): ?string
     {
-        $pin = DB::table('service_pins')->where('membership_id', $member->id)->where('invalidated', false)->sharedLock()->value('version');
+        $pin = $this->pins->currentVersion($member);
         if (! $pin) {
             return null;
         }

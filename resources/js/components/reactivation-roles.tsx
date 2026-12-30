@@ -1,16 +1,24 @@
 import {
+    grantRow,
     PermissionList,
+    PermissionRows,
     templateNames,
+    type Grant,
     type Role,
 } from '@/components/role-details';
 
 export default function ReactivationRoles({ roles }: { roles: Role[] }) {
-    const grants: Role['grants'] = {};
+    const grants: Record<
+        string,
+        { allowed?: Grant; requires_approval?: Grant }
+    > = {};
     for (const role of roles) {
         for (const [permission, grant] of Object.entries(role.grants)) {
-            const existing = grants[permission];
+            const levels = (grants[permission] ??= {});
+            const level = grant.level ?? 'allowed';
+            const existing = levels[level];
             if (!existing || grant.scope === 'all_branches')
-                grants[permission] = grant;
+                levels[level] = grant;
             else if (existing.scope === 'named_branches') {
                 const branches = new Map(
                     [...existing.branches, ...grant.branches].map((branch) => [
@@ -18,14 +26,37 @@ export default function ReactivationRoles({ roles }: { roles: Role[] }) {
                         branch,
                     ]),
                 );
-                grants[permission] = {
-                    scope: 'named_branches',
+                levels[level] = {
+                    ...existing,
                     branches: [...branches.values()],
                     ...(existing.stations && {
                         stations: { ...existing.stations, ...grant.stations },
                     }),
                 };
             }
+        }
+    }
+    const rows = [];
+    for (const [
+        permission,
+        { allowed, requires_approval: review },
+    ] of Object.entries(grants)) {
+        if (allowed) rows.push(grantRow(permission, allowed));
+        if (!review || allowed?.scope === 'all_branches') continue;
+        if (!allowed) {
+            rows.push(grantRow(permission, review));
+        } else if (review.scope === 'all_branches') {
+            rows.push({
+                ...grantRow(permission, review),
+                scope: 'All other current and future branches.',
+            });
+        } else {
+            const direct = new Set(allowed.branches.map(({ id }) => id));
+            const branches = review.branches.filter(
+                ({ id }) => !direct.has(id),
+            );
+            if (branches.length)
+                rows.push(grantRow(permission, { ...review, branches }));
         }
     }
     return (
@@ -44,7 +75,7 @@ export default function ReactivationRoles({ roles }: { roles: Role[] }) {
             {roles.length > 1 && (
                 <>
                     <h3 className="font-semibold">Combined permissions</h3>
-                    <PermissionList role={{ grants }} />
+                    <PermissionRows rows={rows} />
                 </>
             )}
             <p>

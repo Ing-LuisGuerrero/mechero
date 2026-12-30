@@ -2370,6 +2370,187 @@ test('station readers follow real submissions and discard late tickets after a s
     await Promise.all([admin, bar, general, waiter].map((tab) => tab.close()));
 });
 
+test('an owner delegates guest edits with one on-device approval in personal Service and on a shared terminal', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    test.setTimeout(90000);
+    const admin = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    const personal = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+    });
+    const button = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true });
+    await openService(page, admin);
+    for (const name of ['Courtyard', 'Corner', 'Garden bench']) {
+        sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active, capacity)
+            SELECT id, '${name}', CURRENT_TIMESTAMP, 1, 3 FROM branches
+            WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`);
+    }
+    for (const employee of ['Alma Vidal', 'Carlos Díaz']) {
+        const waiter = employee === 'Alma Vidal';
+        const name = waiter ? 'Reviewed guest edits' : 'Guest approver';
+        await admin.goto('/casa-cobre/roles');
+        await button(admin, 'New role').click();
+        await admin.getByLabel('Custom Service role').check();
+        if (waiter) {
+            for (const grant of ['View floor', 'Open bill']) {
+                await admin.getByLabel(grant, { exact: true }).check();
+                await admin
+                    .getByRole('group', { name: grant, exact: true })
+                    .getByLabel(/All branches/)
+                    .check();
+            }
+            await admin.getByLabel('Requires approval').check();
+            const edit = admin.getByRole('group', {
+                name: 'Update guest count',
+            });
+            await edit.getByLabel('Selected branches').check();
+            await edit.getByLabel('Centro').check();
+        } else {
+            await admin.getByLabel('Approve others: guest count').check();
+            await admin.getByLabel(/All branches/).check();
+        }
+        await admin.getByLabel('Role name').fill(name);
+        await button(admin, 'Review role').click();
+        const preview = admin
+            .locator('section')
+            .filter({ has: button(admin, 'Create role') });
+        await expect(
+            preview.getByText(
+                waiter ? 'Update guest count · Requires approval' : 'Denied',
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await button(admin, 'Create role').click();
+        await expect(admin.getByRole('status')).toContainText('Role created');
+        await admin
+            .getByRole('link', { name: 'Employees', exact: true })
+            .click();
+        await admin
+            .getByRole('button', { name: `${employee}, employee #` })
+            .click();
+        await admin
+            .getByRole('link', { name: `Manage roles for ${employee}` })
+            .click();
+        const role = admin.getByRole('article').filter({ hasText: name });
+        await role.getByText('Review assignment').click();
+        await expect(
+            button(
+                admin,
+                waiter
+                    ? 'Centro, Update guest count: Denied → Requires approval'
+                    : 'Centro, Approve others: guest count: Gains access',
+            ),
+        ).toBeVisible();
+        await button(admin, 'Assign role').click();
+        await expect(role.getByText('Review removal')).toBeVisible();
+    }
+
+    await signIn(personal, '/service-login', 'alma-vidal@example.test');
+    await personal.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    await personal.setViewportSize({ width: 320, height: 740 });
+    async function seat(tab: Page, name: string) {
+        await button(tab, `Open bill · ${name}`).click();
+        await tab.getByLabel('Guest count', { exact: true }).fill('2');
+        await button(tab, 'Open bill').click();
+        await expect(button(tab, `Update guest count · ${name}`)).toBeVisible();
+    }
+    for (const tab of [personal, page]) {
+        if (tab === page) await unlock(page);
+        const name = tab === personal ? 'Courtyard' : 'Corner';
+        await seat(tab, name);
+        const edit = button(tab, `Update guest count · ${name}`);
+        await edit.click();
+        const count = tab.getByRole('spinbutton', { name: 'Guest count' });
+        await count.fill('4');
+        const approval = tab.getByRole('dialog', {
+            name: 'Approve guest count',
+        });
+        await expect(approval).toHaveCount(0);
+        await button(tab, 'Save').click();
+        await expect(approval).toContainText('Requested by Alma Vidal');
+        await expect(approval).toContainText(`Centro · Table ${name}`);
+        await expect(approval.getByText('2', { exact: true })).toBeVisible();
+        await expect(approval.getByText('4 guests')).toBeVisible();
+        await expect(button(tab, 'Alma Vidal')).toHaveCount(0);
+        const pin = approval.getByLabel('Six-digit Service PIN');
+        const minimize = tab.getByRole('button', { name: /^Minimize · / });
+        if (tab === personal) {
+            await minimize.click();
+            sql(`UPDATE service_approvals SET expires_at=datetime('now','-1 second') WHERE pending_session IS NOT NULL
+                AND dining_table_id IN (SELECT id FROM dining_tables WHERE name='Courtyard')`);
+            await seat(tab, 'Garden bench');
+            await button(tab, 'Review expired').click();
+            await expect(pin).toHaveCount(0);
+            await button(tab, 'Back').click();
+            await expect(count).toHaveValue('4');
+            await button(tab, 'Save').click();
+            await approval.getByRole('searchbox').fill('carl');
+            await expect(button(tab, 'Inés Luna')).toHaveCount(0);
+            await button(tab, 'Carlos Díaz').click();
+            await pin.fill('731905');
+            await button(tab, 'Approve').click();
+            await expect(approval.getByRole('alert')).toContainText(
+                'Could not verify',
+            );
+            await expect(pin).toHaveValue('');
+            await pin.fill('689204');
+        } else {
+            await button(tab, 'Carlos Díaz').click();
+            await pin.fill('689204');
+            await minimize.click();
+            await expect(edit.locator('..')).toContainText('2 guests');
+            await tab.getByRole('button', { name: /^Approval · / }).click();
+            await expect(pin).toHaveValue('');
+            await admin
+                .getByRole('article')
+                .filter({ hasText: 'Guest approver' })
+                .getByText('Review removal')
+                .click();
+            await button(admin, 'Remove role').click();
+            await expect(admin.getByText('Role removed.')).toBeVisible();
+            await expect(button(tab, 'Carlos Díaz')).toHaveCount(0, {
+                timeout: 10000,
+            });
+            await expect(button(tab, 'Inés Luna')).toHaveAttribute(
+                'aria-pressed',
+                'true',
+            );
+            await pin.fill('731905');
+        }
+        const release = Promise.withResolvers<void>();
+        await tab.route(
+            '**/approvals',
+            async (route) => {
+                await release.promise;
+                await route.continue();
+            },
+            { times: 1 },
+        );
+        await button(tab, 'Approve').click();
+        await expect(button(tab, 'Approve')).toBeDisabled();
+        await expect(button(tab, 'Back')).toBeDisabled();
+        await expect(minimize).toBeDisabled();
+        await expect(pin).toHaveJSProperty('readOnly', true);
+        release.resolve();
+        await expect(approval).toHaveCount(0);
+        await expect(edit.locator('..')).toContainText('4 guests');
+        await tab.reload();
+        await expect(
+            tab.getByRole('heading', { name: 'Alma Vidal' }),
+        ).toBeVisible();
+        await expect(edit.locator('..')).toContainText('4 guests');
+        await expect(
+            tab.getByRole('button', { name: /^Approval · / }),
+        ).toHaveCount(0);
+    }
+    await personal.close();
+    await admin.close();
+});
+
 test('the station grid preserves FIFO rows, all dish lines and reading position across arrivals', async ({
     page,
 }) => {

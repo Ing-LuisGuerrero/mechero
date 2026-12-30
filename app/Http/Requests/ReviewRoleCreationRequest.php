@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Enums\AccessPermission;
+use App\Enums\ExecutionLevel;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use Illuminate\Foundation\Http\FormRequest;
@@ -28,7 +29,8 @@ class ReviewRoleCreationRequest extends FormRequest
             'branches' => $custom ? ['missing'] : ['present', 'list'],
             'branches.*' => $branch,
             'grants' => $custom ? ['required', Rule::array($permissions)] : ['missing'],
-            'grants.*' => ['array:scope,branches,stations'],
+            'grants.*' => ['array:scope,branches,stations,level'],
+            'grants.*.level' => ['sometimes', Rule::enum(ExecutionLevel::class)],
             'grants.*.scope' => ['required', Rule::enum(PermissionScope::class)],
             'grants.*.branches' => ['present', 'list'],
             ...$grantBranches,

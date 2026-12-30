@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\ServiceSignInRequired;
+use App\Http\ApprovalRequest;
 use App\Http\OrderRequest;
 use App\Http\PersonalServiceCookies;
 use App\Http\SeatingInput;
@@ -28,18 +29,23 @@ class PersonalServiceController extends Controller
         abort_unless($credential && $request->user('personal_service'), 403);
         abort_unless(hash_equals($cookies->sessionBinding($credential), (string) $request->header('X-Service-Session')), 409);
         abort_unless($this->validBranchId($branch), 404);
-        $seating = $request->routeIs('service.bills') ? SeatingInput::from($request) : null;
+        $seating = match (true) {
+            $request->routeIs('service.bills') => SeatingInput::from($request),
+            $request->routeIs('service.approvals') => ApprovalRequest::from($request),
+            default => null,
+        };
         $order = $request->routeIs('service.orders') ? OrderRequest::from($request) : null;
         $team = Team::query()->where('slug', $restaurant)->firstOrFail();
         $location = $team->branches()->findOrFail($branch);
+        $device = $cookies->device($request, $credential);
 
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
-                function (User $actor, Team $current, Branch $destination) use ($request, $workspace, $order, $orders, $seating, $visit) {
+                function (User $actor, Team $current, Branch $destination) use ($request, $workspace, $order, $orders, $seating, $visit, $device) {
                     if ($order !== null) {
                         $result = $orders->handle($current, $actor, $destination, $order);
                         if ($result['cancelled'] ?? false) {
-                            $result['floor'] = $workspace->sections($current, $actor, $destination);
+                            $result['floor'] = $workspace->sections($current, $actor, $destination, $device);
                         }
 
                         return $result;
@@ -48,8 +54,8 @@ class PersonalServiceController extends Controller
                     return match (true) {
                         $visit !== null => $workspace->history($current, $actor, $destination, $visit),
                         $request->routeIs('service.tickets') => $workspace->tickets($current, $actor, $destination, TicketSelection::from($request)),
-                        $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating),
-                        default => $workspace->sections($current, $actor, $destination),
+                        $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating, $device),
+                        default => $workspace->sections($current, $actor, $destination, $device),
                     };
                 }));
         } catch (ServiceSignInRequired) {
@@ -91,7 +97,7 @@ class PersonalServiceController extends Controller
                 'restaurant' => $current->name,
                 'branch' => $destination->label(),
                 'employee' => $actor->name,
-                ...$workspace->sections($current, $actor, $destination),
+                ...$workspace->sections($current, $actor, $destination, $cookies->device($request, $credential)),
             ]));
         } catch (ServiceSignInRequired) {
             return to_route('service-sign-in', compact('restaurant', 'branch'), 303);

@@ -33,6 +33,22 @@ final class ServicePinStore
         return $stored === null;
     }
 
+    /**
+     * @param  array<int, int>  $members
+     * @return array<int, string>
+     */
+    public function availableVersions(array $members): array
+    {
+        return DB::table('service_pins')->whereIn('membership_id', $members)->where('invalidated', false)
+            ->whereIn('key_id', array_keys($this->keys()))->pluck('version', 'membership_id')->all();
+    }
+
+    public function currentVersion(Membership $employment): ?string
+    {
+        return DB::table('service_pins')->where('membership_id', $employment->id)->where('invalidated', false)
+            ->sharedLock()->value('version');
+    }
+
     public function verify(Membership $employment, #[SensitiveParameter] string $pin): bool
     {
         $record = DB::table('service_pins')->where('membership_id', $employment->id);

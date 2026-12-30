@@ -298,6 +298,7 @@ abstract class PersonalAreaSessions
         DB::transaction(function () use ($credential): void {
             $session = static::MODEL::query()->where('credential_hash', hash('sha256', $credential))->lockForUpdate()->first();
             if ($session !== null && $session->ended_at === null) {
+                DB::table('service_approvals')->where('pending_session', $session->credential_hash)->delete();
                 $session->update(['ended_at' => $this->clock->now()]);
             }
         });

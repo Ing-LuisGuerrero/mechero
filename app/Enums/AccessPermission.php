@@ -10,6 +10,7 @@ enum AccessPermission: string
     case ViewBillDetails = 'bills:view';
     case OpenBill = 'bills:open';
     case UpdateGuestCount = 'bills:update-guests';
+    case ApproveGuestUpdates = 'bills:approve-guest-updates';
     case TakeOrders = 'orders:take';
     case ViewOwnTableHistory = 'bills:view-own-history';
     case ViewAnyTableHistory = 'bills:view-any-history';
@@ -31,7 +32,7 @@ enum AccessPermission: string
 
     public const SERVICE_ROLE_GRANTS = [
         self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill,
-        self::UpdateGuestCount, self::TakeOrders, self::ViewOwnTableHistory, self::ViewAnyTableHistory,
+        self::UpdateGuestCount, self::ApproveGuestUpdates, self::TakeOrders, self::ViewOwnTableHistory, self::ViewAnyTableHistory,
     ];
 
     // Direct owner execution only. These actions are not binary role grants.

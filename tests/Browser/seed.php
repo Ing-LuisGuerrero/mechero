@@ -307,3 +307,21 @@ $definition = new RoleDefinition($venue->id, 'Station reader', RoleTemplate::Cus
 ]);
 $role = $roles->create($venue, $reader, $definition, $definition->revision(), (string) Str::uuid());
 $roles->assign($venue, $reader, $reader, $role);
+
+$owner = User::factory()->create(['name' => 'Mar Ortiz', 'email' => 'approval-owner@example.test']);
+$venue = app(CreateTeam::class)->handle($owner, 'Casa Nogal', 'casa-nogal', 'centro');
+$branch = $venue->branches()->sole();
+$venue->renameBranch($branch, 'Centro');
+$venue->createPendingBranch('north', 'North');
+$waiter = User::factory()->create(['name' => 'Leo Campos']);
+$venue->members()->attach($waiter);
+$venue->members()->attach(User::factory()->create(['name' => 'Nora Ríos']), ['status' => 'inactive']);
+$definition = new RoleDefinition($venue->id, 'Waiter', RoleTemplate::CustomService, [
+    'bills:update-guests' => ['level' => 'requires_approval', 'scope' => 'all_branches', 'branches' => []],
+]);
+$role = $roles->create($venue, $owner, $definition, $definition->revision(), (string) Str::uuid());
+$roles->assign($venue, $owner, $waiter, $role);
+$definition = new RoleDefinition($venue->id, 'Direct edits', RoleTemplate::CustomService, [
+    'bills:update-guests' => ['scope' => 'named_branches', 'branches' => [$branch->id]],
+]);
+$roles->create($venue, $owner, $definition, $definition->revision(), (string) Str::uuid());

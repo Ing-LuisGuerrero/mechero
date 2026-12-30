@@ -43,6 +43,7 @@ Route::prefix('terminal')->name('terminal.')->withoutMiddleware(SetTeamUrlDefaul
         Route::post('unlock', TerminalSessionController::class)->name('unlock');
         Route::post('activity', TerminalSessionController::class)->name('activity');
         Route::post('bills', TerminalSessionController::class)->name('bills');
+        Route::post('approvals', TerminalSessionController::class)->name('approvals');
         Route::post('orders', TerminalSessionController::class)->name('orders');
         Route::post('lock', TerminalSessionController::class)->name('lock');
     });
@@ -81,6 +82,7 @@ Route::withoutMiddleware(SetTeamUrlDefaults::class)->controller(PersonalServiceC
     Route::get('service/{restaurant}/branches/{branch}/tickets', 'bills')->whereNumber('branch')->name('service.tickets')
         ->withoutMiddleware([HandleInertiaRequests::class, StartSession::class, ShareErrorsFromSession::class]);
     Route::post('service/{restaurant}/branches/{branch}/bills', 'bills')->whereNumber('branch')->name('service.bills');
+    Route::post('service/{restaurant}/branches/{branch}/approvals', 'bills')->whereNumber('branch')->name('service.approvals')->middleware(LimitTerminalTraffic::class);
     Route::post('service/{restaurant}/branches/{branch}/orders', 'bills')->whereNumber('branch')->name('service.orders');
 });
 

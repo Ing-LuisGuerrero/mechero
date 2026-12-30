@@ -28,7 +28,7 @@ final readonly class DashboardRoleCreation
     ) {}
 
     /**
-     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>}>  $scope
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>, level?: string}>  $scope
      * @param  list<int>  $branchIds
      * @return array{
      *     ticket: string, name: string, template: string, area: array{dashboard: bool, service: bool},

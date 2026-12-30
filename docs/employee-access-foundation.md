@@ -116,13 +116,25 @@ Each change of employment status also changes the employee’s Service version f
 
 Revocation locks the account, restaurant and device in that order. It checks the original Dashboard session, restaurant name, branch label, device details and credential against the review. `ServiceTerminal::revoke` clears the verifier, detaches the browser and ends only that terminal’s employee session in the same transaction. Authorization expires after 30 days. A retry returns the expired or revoked status without changing any dates. The device disappears 30 days after expiry or revocation.
 
-`TerminalEmployees` validates device proof and current availability before returning names and opaque selection values. `TerminalSessions` verifies the selected employee’s PIN and permits a single active session on that terminal. Five consecutive failures pause that employee in that restaurant for five minutes across terminals. A capacity denial does not count as a failed PIN. Locking or switching ends the previous session before another employee can unlock.
+`TerminalEmployees` validates device proof and current availability before returning names and opaque selection values. `TerminalSessions` verifies the selected employee’s PIN and permits a single active session on that terminal. Locking or switching ends the previous session before another employee can unlock.
+
+## A guest count approval applies once
+
+When the assigned waiter saves a guest count that requires approval, Service keeps one request on that device for up to two minutes. Minimizing, retrying or changing approvers does not restart the clock. **Back** restores the proposed count if the visit is still editable. Dismissal, expiry, locking or switching employees leaves the count unchanged.
+
+Another active employee with Service access and approval rights at that branch reviews the waiter, branch, table and both counts, then enters their own six-digit Service PIN. The picker lists recent approvers on this device and branch first. The personal browser cookie for this ordering grants no access. Service checks only the selected employee, even when PINs match.
+
+On confirmation, `GuestCountChanges` rechecks the session, both employees’ authority, the assigned open visit and the reviewed values. It updates the count and links one guest change to the approval, requester, approver and time in the same transaction. The waiter stays signed in, assigned and recorded as the actor. Losing the required authority invalidates the request or the affected approver selection, even if the owner later restores the grant.
+
+Unlocks and approvals share one failure count per employee and restaurant across devices and branches. Five consecutive failed checks pause both uses for five minutes. Only the selected employee incurs a failure. A [capacity denial](terminal-capacity.md), stale selection or missing PIN incurs none. A successful check or an elapsed pause resets the count.
 
 ## Saved roles preserve their grants and scopes
 
 `RoleDefinition` requires a trimmed single-line name of 1–100 characters. The three fixed templates (Service access, Terminal administrator and Employee administrator) keep their full permission sets. Their branch-scoped grants share one selection; restaurant-level grants stay restaurant-level. Assignments never override the saved scopes.
 
-A custom Service role requires at least one permission. Access Service, View floor, View bill details, Open bill, Update guest count, Take orders, View own table history and View any table history each cover named branches or all current and future branches. View tickets requires specific stations in each named branch. These permissions are independent. The active owner has protected entry and floor grants across all branches. Viewing the floor still requires normal Service entry checks.
+A custom Service role starts empty and requires at least one permission. Access Service, View floor, View bill details, Open bill, Update guest count, Approve others: guest count, Take orders, View own table history and View any table history each cover named branches or all current and future branches independently. View tickets requires specific stations in each named branch. The active owner has protected entry and floor grants across all branches. Viewing the floor still requires normal Service entry checks.
+
+For **Update guest count**, **Allowed** wins over **Requires approval** at each branch. No execution grant means **Denied**. Existing guest-edit grants and the Mesero default allow direct edits without granting **Approve others: guest count**. The active owner has both protected grants at all branches. Neither grant replaces Service entry or permits self-approval.
 
 `TeamPolicy::createRole` allows only the restaurant owner with active employment. Dashboard uses this ability to offer creation and checks it before validating either request. `RoleAdministration` authorizes the supplied actor under the restaurant lock at review and confirmation, including retries. A direct `matchingSnapshots` call checks the same ability against current ownership.
 

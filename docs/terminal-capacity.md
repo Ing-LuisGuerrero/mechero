@@ -9,10 +9,10 @@ Configure all five positive integer values together. Missing or invalid settings
 | Setting                        | Scope                                                                                                                                        |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `TERMINAL_UNPAIRED_SOURCE_RPS` | Unpaired terminal traffic by request IP. Verify trusted proxies before use. Authorized terminals sharing the same network bypass this check. |
-| `TERMINAL_PROFILE_RPS`         | Per operation class, per terminal browser or Dashboard session. Changing the selected employee does not change the bucket.                   |
+| `TERMINAL_PROFILE_RPS`         | Per operation class and terminal browser or web session. Switching the selected employee does not change the bucket.                         |
 | `TERMINAL_PAIRING_RPS`         | Aggregate mode entry, pairing creation, retrieval, Dashboard lookups and confirmations, and finalization.                                    |
-| `TERMINAL_SCREEN_RPS`          | Aggregate authorized selection, status and activity checks. Include visible-tab polling and deliberate input when sizing this budget.        |
-| `TERMINAL_UNLOCK_RPS`          | Aggregate authorized unlock requests before employee lookup and expensive PIN work.                                                          |
+| `TERMINAL_SCREEN_RPS`          | Aggregate selection, status, polling and activity checks, including approval retries and dismissals.                                         |
+| `TERMINAL_UNLOCK_RPS`          | Aggregate unlocks and PIN confirmations for Service approvals on shared terminals and personal devices.                                      |
 
 An atomic database upsert admits or rejects each request at each gate, even across processes. The application counts attempts before the Dashboard transaction so a rolled-back review cannot erase its cost. Each bucket holds an HMAC, period and count. `employees:prune` removes expired buckets hourly. No raw address, credential, name or PIN is stored in them. A full bucket returns 429 with `Retry-After: 1`. Lock, remote revocation, cancellation and exit remain available. The five-failure, five-minute employee/restaurant pause is independent: a capacity denial does not verify a PIN, record a failure, reset a count or extend a pause.
 

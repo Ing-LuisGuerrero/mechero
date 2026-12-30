@@ -72,6 +72,9 @@ class ServiceTerminal extends Model
 
     public function endEmployeeSession(): void
     {
+        if ($this->screen_version !== null) {
+            DB::table('service_approvals')->where('pending_session', hash('sha256', $this->screen_version))->delete();
+        }
         DB::table('terminal_employee_sessions')->where('terminal_id', $this->id)->delete();
     }
 }

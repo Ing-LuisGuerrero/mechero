@@ -111,7 +111,26 @@ it('saves each Service grant alone across current and future branches', function
     $this->postJson($this->url, ['ticket' => $review->json('ticket')])->assertOk()->assertJsonPath('grants', $grants);
     $this->get($this->url)->assertInertia(fn ($page) => $page->has('templates', 3)->where('roles.0.template', 'custom_service')
         ->where('roles.0.grants', $grants));
-})->with(['service:access', 'floor:view', 'bills:view', 'bills:open', 'bills:update-guests', 'orders:take', 'bills:view-own-history', 'bills:view-any-history']);
+})->with(['service:access', 'floor:view', 'bills:view', 'bills:open', 'bills:update-guests', 'bills:approve-guest-updates', 'orders:take', 'bills:view-own-history', 'bills:view-any-history']);
+
+it('reviews and saves independent guest execution and approval scopes without changing direct grants', function () {
+    $south = $this->restaurant->branches()->create(['name' => 'South', 'slug' => 'south']);
+    $choices = ['template' => 'custom_service', 'grants' => [
+        'bills:update-guests' => ['scope' => 'all_branches', 'branches' => [], 'level' => 'requires_approval'],
+        'bills:approve-guest-updates' => ['scope' => 'named_branches', 'branches' => [$this->branch->id, $south->id]],
+    ]];
+    $review = $this->postJson($this->url.'/review', $choices)->assertOk()
+        ->assertJsonPath('grants.bills:update-guests.level', 'requires_approval')
+        ->assertJsonPath('grants.bills:approve-guest-updates.branches.1.name', 'South');
+    $this->postJson($this->url, ['ticket' => $review->json('ticket')])->assertOk()->assertJsonPath('grants', $review->json('grants'));
+    $choices['name'] = 'Direct';
+    $choices['grants']['bills:update-guests']['level'] = 'allowed';
+    $ticket = $this->postJson($this->url.'/review', $choices)->assertOk()->assertJsonPath('matches', [])->json('ticket');
+    $id = $this->postJson($this->url, compact('ticket'))->assertOk()->assertJsonMissingPath('grants.bills:update-guests.level')->json('id');
+    unset($choices['grants']['bills:update-guests']['level']);
+    $choices['name'] = 'Legacy';
+    $this->postJson($this->url.'/review', $choices)->assertJsonPath('matches.0.id', $id);
+});
 
 it('rejects empty, unsupported or invalid custom Service grants', function (array $grants) {
     $this->postJson($this->url.'/review', ['template' => 'custom_service', 'grants' => $grants])->assertUnprocessable()->assertJsonMissingPath('ticket');
@@ -121,6 +140,9 @@ it('rejects empty, unsupported or invalid custom Service grants', function (arra
     [['bills:resume-ordering' => ['scope' => 'all_branches', 'branches' => []]]],
     [['bills:cancel-own-empty' => ['scope' => 'all_branches', 'branches' => []]]],
     [['bills:cancel-any-empty' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['bills:approve-guest-updates' => ['scope' => 'all_branches', 'branches' => [], 'level' => 'requires_approval']]],
+    [['bills:update-guests' => ['scope' => 'all_branches', 'branches' => [], 'level' => 'denied']]],
+    [['service:access' => ['scope' => 'all_branches', 'branches' => [], 'level' => 'requires_approval']]],
     [['floor:view' => ['scope' => 'restaurant', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],

@@ -7,6 +7,7 @@ import {
     type ReactNode,
 } from 'react';
 import {
+    executionLabel,
     PermissionList,
     permissions,
     servicePermissions as capabilities,
@@ -35,6 +36,8 @@ type Access = {
     viaAnyHistory: Source[];
     before: Source[];
     after: Source[];
+    beforeLevel?: string;
+    afterLevel?: string;
     needsBefore?: string;
     needsAfter?: string;
     effect?: 'gains' | 'loses' | 'keeps' | 'still lacks';
@@ -57,7 +60,18 @@ function grantLabel(
         : 'Has access';
 }
 
-function result({ effect, after, viaAnyHistory, needsAfter }: Access) {
+function result({
+    effect,
+    after,
+    viaAnyHistory,
+    needsAfter,
+    beforeLevel,
+    afterLevel,
+}: Access) {
+    if (afterLevel)
+        return beforeLevel === afterLevel
+            ? afterLevel
+            : `${beforeLevel} → ${afterLevel}`;
     if (effect === 'gains') return 'Gains access';
     if (effect === 'loses') return 'Loses access';
     if (effect === 'keeps') return 'Keeps access';
@@ -75,10 +89,18 @@ function sourceName(id: Source, roles: Map<number, Role>) {
     return id === 'owner' ? 'Protected owner grant' : roleName(roles.get(id)!);
 }
 
+function guestLevel(id: Source, roles: Map<number, Role>) {
+    return id === 'owner'
+        ? 'Allowed'
+        : executionLabel(roles.get(id)!.grants['bills:update-guests']);
+}
+
 function tone(cell: Cell) {
     if (!cell.effect || cell.effect === 'still lacks')
         return 'text-muted-foreground';
-    return cell.effect === 'loses'
+    return cell.effect === 'loses' ||
+        (cell.beforeLevel === 'Allowed' &&
+            cell.afterLevel === 'Requires approval')
         ? 'bg-orange-600/10 text-orange-900 dark:text-orange-300'
         : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300';
 }
@@ -186,6 +208,8 @@ function CellDetail({
         'bills:view': 'view bill details',
         'bills:open': 'open a bill',
         'bills:update-guests': 'update guest counts',
+        'bills:approve-guest-updates':
+            'approve other employees’ guest count changes',
         'orders:take': 'take orders',
         'bills:view-own-history': 'view history for their assigned tables',
         'bills:view-any-history': 'view history for any table',
@@ -204,6 +228,8 @@ function CellDetail({
                 ? 'Protected owner grant · All current and future branches. Applies only to tables assigned to the owner.'
                 : 'Only the active owner can do this on their assigned tables. Roles cannot grant access.';
         if (!ids.size) return 'No assigned role grants this permission here.';
+        if (cell.afterLevel && after.length)
+            return `Access comes from ${after.map((id) => sourceName(id, roles)).join(', ')}. Direct access takes precedence over approval.`;
         if (!cell.effect && viaAnyHistory.length === after.length)
             return `“${permissions['bills:view-any-history']}” includes assigned tables.`;
         if (cell.needsAfter)
@@ -269,11 +295,12 @@ function CellDetail({
                             <div>
                                 Now
                                 <strong className="block">
-                                    {grantLabel(
-                                        before,
-                                        viaAnyHistory,
-                                        cell.needsBefore,
-                                    )}
+                                    {cell.beforeLevel ??
+                                        grantLabel(
+                                            before,
+                                            viaAnyHistory,
+                                            cell.needsBefore,
+                                        )}
                                 </strong>
                             </div>
                             <div>
@@ -281,11 +308,12 @@ function CellDetail({
                                 {change.assigned ? 'removing' : 'assigning'}{' '}
                                 {roleName(change)}
                                 <strong className="block">
-                                    {grantLabel(
-                                        after,
-                                        viaAnyHistory,
-                                        cell.needsAfter,
-                                    )}
+                                    {cell.afterLevel ??
+                                        grantLabel(
+                                            after,
+                                            viaAnyHistory,
+                                            cell.needsAfter,
+                                        )}
                                 </strong>
                             </div>
                         </div>
@@ -299,6 +327,8 @@ function CellDetail({
                                 <div className="font-medium">
                                     {sourceName(id, roles)}
                                     <span className="block text-xs font-normal text-muted-foreground">
+                                        {cell.afterLevel &&
+                                            `${guestLevel(id, roles)} · `}
                                         {grantScope(id)}
                                     </span>
                                 </div>
@@ -392,7 +422,8 @@ function impact(changed: Cell[], total: number, employee: string) {
     if (!changed.length) return <p>Service permissions stay the same.</p>;
     const groups = Map.groupBy(
         changed,
-        (cell) => `${cell.permission}:${cell.effect}`,
+        (cell) =>
+            `${cell.permission}:${cell.afterLevel ? result(cell) : cell.effect}`,
     );
     return Array.from(groups, ([key, cells]) => {
         const [cell] = cells;
@@ -402,6 +433,8 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:view': 'access to bill details',
             'bills:open': 'permission to open bills',
             'bills:update-guests': 'permission to update guest counts',
+            'bills:approve-guest-updates':
+                'permission to approve guest count changes for others',
             'orders:take': 'permission to take orders',
             'bills:view-own-history':
                 'access to history for their assigned tables',
@@ -419,6 +452,13 @@ function impact(changed: Cell[], total: number, employee: string) {
                 : cells.length > 2
                   ? `${cells.length} branches`
                   : cells.map((item) => item.name).join(', ');
+        if (cell.afterLevel)
+            return (
+                <p key={key}>
+                    {employee} · Update guest count at {locations}:{' '}
+                    {result(cell)}.
+                </p>
+            );
         return (
             <p
                 key={key}
@@ -433,7 +473,12 @@ function cellNote(cell: Cell, roles: Map<number, Role>, change?: Change) {
     if (!change) return '';
     if (!cell.effect) return 'Unchanged';
     if (!cell.after.length) return `Only ${roleName(change)}`;
-    const source = cell.after.find((id) => id !== change.id) ?? change.id;
+    const source =
+        cell.after.find(
+            (id) =>
+                id !== change.id &&
+                (!cell.afterLevel || guestLevel(id, roles) === cell.afterLevel),
+        ) ?? change.id;
     return `Via ${sourceName(source, roles)}`;
 }
 
@@ -508,7 +553,7 @@ function MatrixBody({
         return capabilities.map((permission) => {
             const own = permission === 'bills:view-own-history';
             const history = own || permission === 'bills:view-any-history';
-            return {
+            const cell: Cell = {
                 id,
                 name,
                 permission,
@@ -518,8 +563,35 @@ function MatrixBody({
                     history ? needs : undefined,
                 ),
             };
+            if (permission === 'bills:update-guests') {
+                const level = (ids: Source[]) =>
+                    !ids.length
+                        ? 'Denied'
+                        : ids.some(
+                                (source) =>
+                                    guestLevel(source, known) === 'Allowed',
+                            )
+                          ? 'Allowed'
+                          : 'Requires approval';
+                cell.beforeLevel = level(cell.before);
+                cell.afterLevel = level(cell.after);
+            }
+            return cell;
         });
     });
+    const missingEntry = columns.filter(
+        (column) =>
+            !column.some(
+                (cell) =>
+                    cell.permission === 'service:access' && cell.after.length,
+            ) &&
+            column.some(
+                (cell) =>
+                    (cell.permission === 'bills:update-guests' ||
+                        cell.permission === 'bills:approve-guest-updates') &&
+                    cell.after.length,
+            ),
+    );
     const changed = columns.flat().filter((cell) => cell.effect);
     const affected = new Set(changed.map((cell) => cell.id));
     const visible = filtered
@@ -623,6 +695,12 @@ function MatrixBody({
                 </div>
             )}
             {change ? warning : <EntryWarning branches={branches} />}
+            {missingEntry.length > 0 && (
+                <p className="rounded-lg bg-amber-500/10 p-2 wrap-anywhere">
+                    Guest count permissions without Service entry at{' '}
+                    {missingEntry.map(([cell]) => cell.name).join(', ')}.
+                </p>
+            )}
             {stations.length > 0 && (
                 <details
                     open={!!change?.grants['tickets:view']}

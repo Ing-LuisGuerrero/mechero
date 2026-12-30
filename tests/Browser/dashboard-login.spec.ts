@@ -983,6 +983,57 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     expect(assignmentRequests).toEqual(['DELETE']);
 });
 
+test('an assignment preview credits the role that makes guest edits direct', async ({
+    page,
+}) => {
+    await page.goto('/casa-nogal/employees');
+    await submitPassword(page, 'approval-owner@example.test');
+    await openEmployee(page, 'Leo Campos');
+    await page
+        .getByRole('link', { name: /Manage roles for Leo Campos/ })
+        .click();
+    const direct = page
+        .getByRole('article')
+        .filter({ hasText: 'Direct edits' });
+    await direct.getByText('Review assignment').click();
+    const cell = page.getByRole('button', {
+        name: 'Centro, Update guest count: Requires approval → Allowed',
+    });
+    await expect(cell).toContainText(/Via Direct edits #\d+/);
+    await cell.click();
+    await page.getByText('Role details', { exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(
+        dialog.getByRole('listitem').filter({ hasText: 'Waiter' }),
+    ).toContainText('Requires approval');
+    await expect(
+        dialog.getByRole('listitem').filter({ hasText: 'Direct edits' }),
+    ).toContainText('Allowed');
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(direct.getByText('Review assignment')).toBeVisible();
+});
+
+test('the combined role review distinguishes direct guest edits from branches requiring approval', async ({
+    page,
+}) => {
+    await page.goto('/casa-nogal/employees');
+    await submitPassword(page, 'approval-owner@example.test');
+    await openEmployee(page, 'Nora Ríos');
+    await page.getByRole('link', { name: /Reactivation for Nora/ }).click();
+    await page.getByRole('checkbox', { name: /Waiter/ }).check();
+    await page.getByRole('checkbox', { name: /Direct edits/ }).check();
+    await page.getByRole('button', { name: 'Review roles' }).click();
+    const combined = page.locator('h3:has-text("Combined permissions") + dl');
+    await expect(
+        combined.getByText('Update guest count · Allowed').locator('..'),
+    ).toContainText('Centro');
+    await expect(
+        combined
+            .getByText('Update guest count · Requires approval')
+            .locator('..'),
+    ).toContainText('All other current and future branches.');
+});
+
 test('a custom floor role warns only about missing entry in the proposed assignments', async ({
     page,
 }) => {
@@ -996,15 +1047,19 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(button('Review role')).toBeDisabled();
     await button('Use Mesero defaults').click();
     await expect(page.getByLabel('Role name')).toHaveValue('Mesero');
-    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(7);
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(6);
     await expect(page.getByLabel('View own table history')).toBeChecked();
     await expect(page.getByLabel('View any table history')).not.toBeChecked();
+    await expect(page.getByLabel('Allowed', { exact: true })).toBeChecked();
+    await expect(
+        page.getByLabel('Approve others: guest count'),
+    ).not.toBeChecked();
     await expect(
         page.getByRole('checkbox', {
             name: /Record bill request|Resume ordering|Cancel .*empty bill/,
         }),
     ).toHaveCount(0);
-    await page.getByLabel('Update guest count').uncheck();
+    await page.getByLabel('Denied', { exact: true }).check();
     await page.getByLabel('Take orders').uncheck();
     await page.getByLabel('View bill details').uncheck();
     await page.getByLabel('Open bill').uncheck();

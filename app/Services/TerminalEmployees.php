@@ -34,7 +34,7 @@ class TerminalEmployees
     /**
      * The verifier checks only this employee's restaurant PIN. This does not issue a session.
      *
-     * @param  Closure(Team, User, Membership): bool  $verify
+     * @param  Closure(Team, User, Membership): ?bool  $verify
      */
     public function verifySelection(Team $restaurant, #[SensitiveParameter] string $credential, string $selection, Closure $verify): ?User
     {

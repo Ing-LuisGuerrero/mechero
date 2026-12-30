@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\ApprovalAction;
 use App\Http\TerminalCookies;
 use App\Services\DatabaseClock;
 use Closure;
@@ -20,6 +21,7 @@ final class LimitTerminalTraffic
         $operation = match ($request->route()->getName()) {
             'terminal.screen', 'terminal.activity', 'terminal.bills', 'terminal.orders', 'terminal.tickets', 'terminal.history' => 'screen',
             'terminal.unlock' => 'unlock',
+            'terminal.approvals', 'service.approvals' => $request->input('action') === ApprovalAction::Confirm->value ? 'unlock' : 'screen',
             'terminal.enter', 'terminal.pairing', 'terminal.start', 'terminal.complete', 'terminals.pair', 'terminals.confirm' => 'pairing',
             default => null,
         };
@@ -37,7 +39,11 @@ final class LimitTerminalTraffic
 
         $browser = $request->attributes->get('terminalBrowser');
         $profile = $request->routeIs('terminals.*') ? ($request->user() ? $request->session()->getId() : null) : $browser;
-        $device = $browser ? $this->cookies->current($request) : null;
+        $device = $browser && $this->cookies->current($request);
+        if ($request->routeIs('service.approvals')) {
+            $device = $request->user('personal_service') !== null;
+            $profile = $request->session()->getId();
+        }
         $now = $this->clock->now()->getTimestamp();
         // A shared network is never an employee identity. Paired devices skip the source gate.
         if (! $device && (! $profile || ! $request->routeIs('terminals.*'))) {

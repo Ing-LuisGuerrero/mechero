@@ -1,12 +1,17 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\OrderInput;
 use App\Data\RoleDefinition;
+use App\Data\Seating;
 use App\Enums\AccessPermission;
+use App\Enums\BillCancellationReason;
 use App\Enums\EmploymentStatus;
+use App\Enums\OrderAction;
 use App\Enums\PermissionScope;
 use App\Enums\RoleTemplate;
 use App\Models\ServiceTerminal;
+use App\Models\Team;
 use App\Models\User;
 use App\Services\DatabaseClock;
 use App\Services\PersonalServiceSessions;
@@ -280,6 +285,373 @@ it('corrects only the assigned open visit with a current branch grant and employ
     ($this->unlock)();
     $this->postJson($terminal, ['screen' => ($this->screen)()['actor']['screen']] + $input)->assertJsonPath('actor.updated', false);
     $this->assertDatabaseCount('guest_count_changes', 2)->assertDatabaseHas('bills', ['guest_count' => 5]);
+});
+
+describe('guest count approval', function () {
+    beforeEach(function () {
+        $this->branch->forceFill(['table_service' => true])->save();
+        $table = $this->branch->tables()->create(['name' => 'Window']);
+        $table->forceFill(['applied_at' => now(), 'is_active' => true, 'capacity' => 3])->save();
+        $this->grant = function (User $employee, string $name, array $grants, ?Team $restaurant = null) {
+            $restaurant ??= $this->team;
+            $definition = new RoleDefinition($restaurant->id, $name, RoleTemplate::CustomService, $grants);
+            $role = $this->roles->create($restaurant, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+            $this->roles->assign($restaurant, $this->owner, $employee, $role);
+
+            return $role;
+        };
+        $this->all = ['scope' => 'all_branches', 'branches' => []];
+        $this->tableRole = ($this->grant)($this->user, 'Tables', array_fill_keys(['floor:view', 'bills:open', 'bills:approve-guest-updates'], $this->all));
+        $this->editRole = ($this->grant)($this->user, 'Waiter', ['bills:update-guests' => ['level' => 'requires_approval'] + $this->all]);
+        $this->ownerMember = $this->team->memberships()->where('user_id', $this->owner->id)->sole();
+        $this->personal = app(PersonalServiceSessions::class);
+        $this->credential = $this->personal->authenticateWithPassword($this->user->email, 'password');
+        $this->url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
+        $this->withCredentials()->withCookie('__Host-mechero_personal_service', $this->credential);
+        $session = $this->get($this->url)->assertOk()->inertiaProps('session');
+        $this->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => csrf_token(), 'X-Service-Session' => $session]);
+        $this->withCookie(config('session.cookie'), session()->getId());
+        $this->postJson("$this->url/bills", ['table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])->assertOk()->assertJsonPath('opened', true);
+        $this->bill = (array) DB::table('bills')->sole();
+        $this->edit = ['table' => $table->id, 'visit' => $this->bill['id'], 'previous' => 2, 'guests' => 4];
+        $this->propose = fn () => $this->postJson("$this->url/bills", $this->edit)->assertOk()->assertJsonPath('updated', false)
+            ->assertJsonPath('tables', fn ($tables) => collect($tables)->firstWhere('id', $table->id)['visit']['guests'] === 2)
+            ->assertJsonPath('approval.remaining', 120000)->json('approval');
+        $this->confirm = fn (array $review, string $pin = '731905') => [
+            'approval' => $review['id'], 'action' => 'confirm', 'selection' => $review['candidates'][0]['selection'], 'service_pin' => $pin,
+        ];
+        $this->addApprover = function () {
+            $this->lead = User::factory()->create(['name' => 'Zoe']);
+            $this->leadMember = $this->team->memberships()->create(['user_id' => $this->lead->id]);
+            $this->pins->replace($this->leadMember, '731905');
+            $this->roles->assign($this->team, $this->owner, $this->lead, $this->role);
+            $this->approveRole = ($this->grant)($this->lead, 'Approve only', ['bills:approve-guest-updates' => $this->all]);
+        };
+    });
+
+    it('distinguishes eligible employees with the same name and PIN by their employee number', function () {
+        ($this->addApprover)();
+        $this->lead->update(['name' => $this->owner->name]);
+        $review = ($this->propose)();
+        $choices = collect($review['candidates'])->keyBy('employeeNumber');
+        expect($choices->keys()->all())->toEqualCanonicalizing([$this->ownerMember->id, $this->leadMember->id]);
+
+        $selection = $choices[$this->leadMember->id]['selection'];
+        $this->postJson("$this->url/approvals", compact('selection') + ($this->confirm)($review))->assertJsonPath('updated', true);
+        $this->assertDatabaseHas('service_approvals', ['id' => $review['id'], 'approved_by' => $this->leadMember->id]);
+    });
+
+    it('checks the selected approval-only employee even with identical PINs and commits the exact personal edit once', function () {
+        ($this->addApprover)();
+        $other = User::factory()->create();
+        $this->pins->replace($this->team->memberships()->create(['user_id' => $other->id]), '731905');
+        $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+        $south->forceFill(['table_service' => true])->save();
+        ($this->grant)($other, 'South only', ['service:access' => $this->all, 'bills:update-guests' => $this->all,
+            'bills:approve-guest-updates' => ['scope' => 'named_branches', 'branches' => [$south->id]]]);
+        $review = ($this->propose)();
+        expect($review)->toMatchArray($this->edit + ['requester' => 'Luis', 'tableName' => 'Window', 'branch' => 'North'])
+            ->and(array_column($review['candidates'], 'name'))->toBe(['Sonia', 'Zoe'])
+            ->and(array_column($review['candidates'], 'employeeNumber'))->toBeEmpty();
+        $this->assertDatabaseEmpty('guest_count_changes');
+        $confirm = ['selection' => $review['candidates'][1]['selection']] + ($this->confirm)($review);
+        $url = "$this->url/approvals";
+        $this->postJson($url, $confirm + ['guests' => 7])->assertUnprocessable();
+        $this->postJson($url, ['service_pin' => ' 731905'] + $confirm)->assertUnprocessable();
+        $this->postJson($url, $confirm, ['X-Service-Session' => 'previous'])->assertConflict();
+        $this->postJson("https://localhost/service/{$this->team->slug}/branches/$south->id/approvals", $confirm)->assertJsonPath('approvalIssue', 'stale');
+        $this->postJson($url, ['selection' => str_repeat('x', 64)] + $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->assertDatabaseEmpty('service_pin_retries');
+        $this->time = $this->time->addSeconds(37);
+        $this->postJson($url, ['service_pin' => '047293'] + $confirm)->assertJsonPath('approvalIssue', 'denied')->assertJsonPath('approval.remaining', 83000);
+        $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $this->leadMember->id, 'failures' => 1]);
+        $this->postJson($url, $confirm)->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4)
+            ->assertJsonPath('tables.0.seatingVersion', 2)->assertJsonPath('approval', null)->assertJsonMissingPath('tables.0.visit.historyId');
+        $this->postJson($url, $confirm)->assertJsonPath('updated', false)->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('tables.0.seatingVersion', 2);
+        $this->assertDatabaseEmpty('service_pin_retries')->assertDatabaseEmpty('terminal_employee_sessions');
+        expect((array) DB::table('bills')->sole())->toBe(array_replace($this->bill, ['guest_count' => 4]))
+            ->and($this->personal->authenticatedUser($this->credential)->id)->toBe($this->user->id);
+        $change = DB::table('guest_count_changes')->sole();
+        expect((array) $change)->toMatchArray(['changed_by' => $this->member->id, 'bill_id' => $this->bill['id'], 'previous_count' => 2, 'new_count' => 4]);
+        expect((array) DB::table('service_approvals')->sole())->toMatchArray([
+            'id' => $review['id'], 'guest_count_change_id' => $change->id, 'requested_by' => $this->member->id,
+            'approved_by' => $this->leadMember->id, 'approved_at' => $change->changed_at, 'pending_session' => null,
+        ]);
+        ($this->grant)($this->user, 'History', ['bills:view-own-history' => $this->all]);
+        $this->getJson("$this->url/bills/$change->bill_id/history")->assertOk()->assertJsonPath('opening.guests', 2)
+            ->assertJsonCount(1, 'changes')->assertJsonPath('changes.0.employee', 'Luis')->assertJsonPath('changes.0.from', 2)->assertJsonPath('changes.0.to', 4);
+        $next = $this->postJson("$this->url/bills", ['previous' => 4, 'guests' => 5] + $this->edit)
+            ->assertJsonPath('approval.candidates.0.name', 'Zoe')->json('approval');
+        $this->postJson($url, ['approval' => $next['id']] + $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->assertDatabaseEmpty('service_pin_retries');
+        $this->time = $this->time->addMinutes(2);
+        $this->artisan('employees:prune')->assertSuccessful();
+        DB::table('bills')->where('id', $change->bill_id)->update(['waiter_id' => $this->ownerMember->id]);
+        expect(DB::table('guest_count_changes')->sole()->changed_by)->toBe($this->member->id)
+            ->and((array) DB::table('service_approvals')->sole())->toMatchArray([
+                'id' => $review['id'], 'requested_by' => $this->member->id, 'approved_by' => $this->leadMember->id,
+            ]);
+    });
+
+    it('keeps a single original deadline through retry, a competing save and unrelated work, then requires fresh review', function () {
+        $review = ($this->propose)();
+        $this->time = $this->time->addSeconds(65);
+        $this->postJson("$this->url/bills", ['guests' => 7] + $this->edit)->assertJsonPath('approvalIssue', 'pending')
+            ->assertJsonPath('approval.id', $review['id'])->assertJsonPath('approval.guests', 4);
+        $table = $this->branch->tables()->create(['name' => 'Garden']);
+        $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+        $this->postJson("$this->url/bills", ['table' => $table->id, 'guests' => 3, 'seatingVersion' => 0])->assertJsonPath('opened', true)->assertJsonPath('approval.remaining', 55000);
+        $url = "$this->url/approvals";
+        $this->time = $this->time->addSeconds(54);
+        $this->postJson($url, ['action' => 'retry', 'approval' => $review['id']])->assertJsonPath('approval.remaining', 1000);
+        $this->time = $this->time->addSecond();
+        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        $next = ($this->propose)();
+        $this->postJson($url, ['action' => 'dismiss', 'approval' => $next['id']])->assertJsonPath('approval', null);
+        $this->postJson($url, ($this->confirm)($next))->assertJsonPath('approvalIssue', 'stale');
+        $this->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
+    });
+
+    it('keeps the original North review and selected employee when :dataset', function (string $employee, string $permission, bool $south) {
+        ($this->addApprover)();
+        $branch = $south ? $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]) : $this->branch;
+        $review = ($this->propose)();
+        $selection = $review['candidates'][1]['selection'];
+        $this->time = $this->time->addSeconds(17);
+        $role = ($this->grant)($this->$employee, 'Extra duties', [
+            $permission => ['scope' => 'named_branches', 'branches' => [$branch->id]],
+        ]);
+
+        $this->getJson("$this->url/bills")->assertJsonPath('approval.id', $review['id'])
+            ->assertJsonPath('approval.remaining', 103000)->assertJsonPath('approval.candidates.1.selection', $selection);
+        $this->roles->remove($this->team, $this->owner, $this->$employee, $role);
+        $this->postJson("$this->url/approvals", compact('selection') + ($this->confirm)($review))
+            ->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4);
+        $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole);
+        $this->assertDatabaseCount('guest_count_changes', 1)->assertDatabaseHas('service_approvals', [
+            'id' => $review['id'], 'approved_by' => $this->leadMember->id,
+        ]);
+    })->with([
+        'the waiter can take orders in South' => ['user', 'orders:take', true],
+        'the waiter can edit directly in South' => ['user', 'bills:update-guests', true],
+        'another role also lets the waiter see the North floor' => ['user', 'floor:view', false],
+        'the approver gains approval rights in South' => ['lead', 'bills:approve-guest-updates', true],
+        'another role also lets the approver approve in North' => ['lead', 'bills:approve-guest-updates', false],
+        'the approver can edit their own counts in North' => ['lead', 'bills:update-guests', false],
+    ]);
+
+    it('keeps one valid request per personal session until :dataset', function (bool $otherRestaurant, string $change) {
+        $restaurant = $this->team;
+        if ($otherRestaurant) {
+            $restaurant = app(CreateTeam::class)->handle($this->owner, 'Casa Sur');
+            $this->pins->replace($restaurant->memberships()->sole(), '731905');
+            $restaurant->memberships()->create(['user_id' => $this->user->id]);
+        }
+        $south = $restaurant->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+        $south->forceFill(['table_service' => true])->save();
+        $table = $south->tables()->create(['name' => 'Patio']);
+        $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+        $scope = ['scope' => 'named_branches', 'branches' => [$south->id]];
+        ($this->grant)($this->user, 'South edits', [
+            'service:access' => $scope, 'floor:view' => $scope, 'bills:open' => $scope,
+            'bills:update-guests' => ['level' => 'requires_approval'] + $scope,
+        ], $restaurant);
+        $url = "https://localhost/service/$restaurant->slug/branches/$south->id";
+        $visit = $this->postJson("$url/bills", ['table' => $table->id, 'guests' => 3, 'seatingVersion' => 0])->assertJsonPath('opened', true)->json('tables.0.visit.editableId');
+        $edit = ['table' => $table->id, 'visit' => $visit, 'previous' => 3, 'guests' => 5];
+        $north = ($this->propose)();
+        $this->time = $this->time->addSeconds(23);
+        $this->postJson("$url/bills", $edit)->assertJsonPath('approvalIssue', 'pending')->assertJsonPath('approval', null)
+            ->assertDontSee($north['id'])->assertDontSee('Window');
+        $this->getJson("$this->url/bills")->assertJsonPath('approval.id', $north['id'])->assertJsonPath('approval.remaining', 97000);
+
+        match ($change) {
+            'permission' => $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole),
+            'visit' => DB::table('bills')->where('id', $this->bill['id'])->update(['visit_ended_at' => $this->time]),
+            'employment' => $this->member->update(['status' => EmploymentStatus::Inactive]),
+        };
+        $review = $this->postJson("$url/bills", $edit)->assertJsonMissingPath('approvalIssue')
+            ->assertJsonPath('approval.visit', $visit)->assertJsonPath('approval.remaining', 120000)->json('approval');
+        $this->assertDatabaseMissing('service_approvals', ['id' => $north['id']]);
+        $this->postJson("$url/approvals", ($this->confirm)($review))->assertJsonPath('updated', true);
+        $this->assertDatabaseHas('bills', ['id' => $this->bill['id'], 'guest_count' => 2])
+            ->assertDatabaseHas('bills', ['id' => $visit, 'guest_count' => 5])->assertDatabaseCount('guest_count_changes', 1);
+    })->with([
+        'the original branch loses edit access' => [false, 'permission'],
+        'the original visit ends' => [false, 'visit'],
+        'the other restaurant revokes edit access' => [true, 'permission'],
+        'the other restaurant ends the original visit' => [true, 'visit'],
+        'the other restaurant deactivates the waiter' => [true, 'employment'],
+    ]);
+
+    it('invalidates a reviewed edit without checking the PIN after :dataset', function (string $change) {
+        $review = ($this->propose)();
+        $bill = DB::table('bills')->where('id', $this->bill['id']);
+        match ($change) {
+            'another edit' => $bill->update(['guest_count' => 3]),
+            'reassignment' => $bill->update(['waiter_id' => $this->ownerMember->id]),
+            'payment request' => $bill->update(['awaiting_payment' => true]),
+            'payment request and resume' => $bill->update(['checkout_version' => 2]),
+            'a table rename' => DB::table('dining_tables')->where('id', $this->edit['table'])->update(['name' => 'Door']),
+            'branch suspension and reopening' => [
+                $this->branch->update(['is_active' => false]),
+                $this->branch->update(['is_active' => true]),
+            ],
+            'removal and restoration of the role' => [
+                $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole),
+                $this->roles->assign($this->team, $this->owner, $this->user, $this->editRole),
+            ],
+            'removal and restoration of floor access' => [
+                $this->roles->remove($this->team, $this->owner, $this->user, $this->tableRole),
+                $this->roles->assign($this->team, $this->owner, $this->user, $this->tableRole),
+            ],
+            'temporary direct edit access' => $this->roles->remove($this->team, $this->owner, $this->user,
+                ($this->grant)($this->user, 'Direct', ['bills:update-guests' => $this->all])),
+        };
+        $before = DB::table('bills')->orderBy('id')->get();
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        expect(DB::table('bills')->orderBy('id')->get())->toEqual($before);
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_approvals');
+    })->with(['another edit', 'reassignment', 'payment request', 'payment request and resume', 'a table rename', 'branch suspension and reopening', 'removal and restoration of the role', 'removal and restoration of floor access', 'temporary direct edit access']);
+
+    it('rejects the old approval after the owner cancels and the same waiter seats another party of two', function () {
+        ($this->grant)($this->user, 'History', ['bills:view-own-history' => $this->all]);
+        $review = ($this->propose)();
+        $visit = $review['visit'];
+        ($this->unlock)('first', 'Sonia', '731905');
+        $screen = ($this->screen)()['actor']['screen'];
+        $submit = fn (OrderInput $order) => $this->sessions->screen($this->team, 'first', $screen, order: $order)['actor'];
+        $cancel = $submit(new OrderInput($visit, OrderAction::View))['orders']['cancellationReview'];
+        $floor = $submit(new OrderInput($visit, OrderAction::Cancel, review: $cancel, reason: BillCancellationReason::DuplicateSeating));
+        expect($floor['orders']['cancelled'])->toBeTrue();
+
+        ($this->unlock)('second');
+        $screen = ($this->screen)('second')['actor']['screen'];
+        $party = new Seating($review['table'], 2, seatingVersion: $floor['tables'][0]['seatingVersion']);
+        $next = $this->sessions->screen($this->team, 'second', $screen, $party)['actor']['tables'][0]['visit']['historyId'];
+        expect($next)->not->toBe($visit);
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null)
+            ->assertJsonPath('tables.0.visit.editableId', $next)->assertJsonPath('tables.0.visit.guests', 2);
+        $this->getJson("$this->url/bills/$visit/history")->assertForbidden();
+        $this->getJson("$this->url/bills/$next/history")->assertOk()->assertJsonPath('opening.guests', 2)->assertJsonPath('changes', []);
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('service_pin_retries');
+    });
+
+    it('requires a fresh selection after the approver regains :dataset with the same PIN', function (string $access) {
+        ($this->addApprover)();
+        $review = ($this->propose)();
+        $confirm = ['selection' => $review['candidates'][1]['selection']] + ($this->confirm)($review);
+        if ($access === 'employment') {
+            $this->leadMember->update(['status' => EmploymentStatus::Inactive]);
+            $this->leadMember->update(['status' => EmploymentStatus::Active]);
+        } else {
+            $this->roles->remove($this->team, $this->owner, $this->lead, $this->role);
+            $this->roles->assign($this->team, $this->owner, $this->lead, $this->role);
+        }
+        $url = "$this->url/approvals";
+        $fresh = $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied')->json('approval');
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
+        $this->postJson($url, ['selection' => $fresh['candidates'][1]['selection']] + $confirm)->assertJsonPath('updated', true);
+        $this->assertDatabaseHas('service_approvals', ['approved_by' => $this->leadMember->id]);
+    })->with(['employment', 'Service entry']);
+
+    it('rejects a different personal login for the same waiter and discards the request at sign-out', function () {
+        $review = ($this->propose)();
+        $other = $this->personal->authenticateWithPassword($this->user->email, 'password');
+        $this->withCookie('__Host-mechero_personal_service', $other);
+        $session = $this->get($this->url)->assertOk()->inertiaProps('session');
+        $this->withHeader('X-Service-Session', $session);
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        $this->personal->end($this->credential);
+        $this->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('service_pin_retries')->assertDatabaseEmpty('guest_count_changes');
+    });
+
+    it('drops an ineligible selection, keeps alternatives and never turns approval into direct execution', function () {
+        ($this->addApprover)();
+        $review = ($this->propose)();
+        $confirm = ['selection' => $review['candidates'][1]['selection']] + ($this->confirm)($review);
+        $this->roles->remove($this->team, $this->owner, $this->lead, $this->approveRole);
+        $url = "$this->url/approvals";
+        $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied')->assertJsonCount(1, 'approval.candidates')
+            ->assertJsonPath('approval.candidates.0.name', 'Sonia')->assertDontSee('Zoe');
+        $this->roles->assign($this->team, $this->owner, $this->lead, $this->approveRole);
+        $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->pins->replace($this->ownerMember, '047293');
+        $this->postJson($url, ($this->confirm)($review, '047293'))->assertJsonPath('approvalIssue', 'denied');
+        $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole);
+        $this->postJson($url, $confirm)->assertForbidden();
+        $this->postJson("$this->url/bills", $this->edit)->assertForbidden();
+        ($this->grant)($this->user, 'Direct', ['bills:update-guests' => $this->all]);
+        $this->postJson($url, $confirm)->assertForbidden();
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
+        $this->postJson("$this->url/bills", $this->edit)->assertJsonPath('updated', true);
+    });
+
+    it('reports missing authority, setup or a shared pause without naming the blocked employee or automatically applying', function () {
+        $this->ownerMember->update(['status' => EmploymentStatus::Inactive]);
+        $review = ($this->propose)();
+        expect($review['candidates'])->toBe([])->and($review['unavailable'])->toBe('authority');
+        $this->ownerMember->update(['status' => EmploymentStatus::Active]);
+        DB::table('service_pins')->where('membership_id', $this->ownerMember->id)->update(['invalidated' => true]);
+        $url = "$this->url/approvals";
+        $retry = ['action' => 'retry', 'approval' => $review['id']];
+        $this->postJson($url, $retry)->assertJsonPath('approval.unavailable', 'pin')->assertDontSee('Sonia');
+        $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+        ServiceTerminal::where('name', 'second')->update(['branch_id' => $south->id]);
+        expect(($this->unlock)('second', 'Sonia', '731905'))->toBeFalse();
+        $this->assertDatabaseEmpty('service_pin_retries');
+        $this->pins->replace($this->ownerMember, '052584');
+        $review = $this->postJson($url, $retry)->assertJsonCount(1, 'approval.candidates')->json('approval');
+        for ($i = 0; $i < 3; $i++) {
+            expect(($this->unlock)('second', 'Sonia', '987654'))->toBeFalse();
+        }
+        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approval.unavailable', 'paused')
+            ->assertJsonPath('approval.retryAfter', 300)->assertJsonCount(0, 'approval.candidates')->assertDontSee('Sonia');
+        $pause = DB::table('service_pin_retries')->sole();
+        expect($pause->membership_id)->toBe($this->ownerMember->id)->and($pause->failures)->toBe(5);
+        $this->time = $this->time->addMinute();
+        $this->postJson($url, ($this->confirm)($review, '052584'))->assertJsonPath('approval.retryAfter', 240);
+        expect(($this->unlock)('second', 'Sonia', '052584'))->toBeFalse()->and(DB::table('service_pin_retries')->sole())->toEqual($pause);
+        $this->time = $this->time->addMinutes(4);
+        $this->postJson($url, $retry)->assertJsonPath('approvalIssue', 'stale');
+        $this->assertDatabaseEmpty('guest_count_changes');
+        $fresh = ($this->propose)();
+        $this->postJson($url, ($this->confirm)($fresh, '052584'))->assertJsonPath('updated', true);
+        $this->assertDatabaseEmpty('service_pin_retries');
+    });
+
+    it('binds the confirmation to the original unlocked screen and limits attempts across employee selections', function () {
+        ($this->addApprover)();
+        $personal = ($this->propose)();
+        expect(($this->unlock)())->toBeTrue();
+        $screen = ($this->screen)()['actor']['screen'];
+        $browser = bin2hex(random_bytes(32));
+        ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
+        $this->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
+        $url = 'https://localhost/terminal';
+        $review = $this->postJson("$url/bills", compact('screen') + $this->edit)->assertJsonPath('actor.name', 'Luis')->json('actor.approval');
+        $this->postJson("$url/approvals", compact('screen') + ($this->confirm)($personal))->assertJsonPath('actor.approvalIssue', 'stale');
+        $confirm = compact('screen') + ($this->confirm)($review);
+        $this->postJson("$url/lock", compact('screen'))->assertNoContent();
+        expect(($this->unlock)('first', 'Zoe', '731905'))->toBeTrue();
+        $this->postJson("$url/approvals", $confirm)->assertConflict();
+        $this->sessions->lock($this->team, 'first', ($this->screen)()['actor']['screen']);
+        expect(($this->unlock)())->toBeTrue();
+        $screen = ($this->screen)()['actor']['screen'];
+        $this->postJson("$url/approvals", compact('screen') + $confirm)->assertJsonPath('actor.approvalIssue', 'stale');
+        $review = $this->postJson("$url/bills", compact('screen') + $this->edit)->json('actor.approval');
+        $confirm = compact('screen') + ($this->confirm)($review);
+        config(['terminal' => ['source' => 5, 'profile' => 1, 'pairing' => 5, 'screen' => 5, 'unlock' => 5]]);
+        $this->postJson("$url/approvals", ['service_pin' => '047293'] + $confirm)->assertJsonPath('actor.approvalIssue', 'denied');
+        $this->postJson("$url/approvals", ['selection' => $review['candidates'][1]['selection']] + $confirm)->assertTooManyRequests();
+        $this->assertDatabaseCount('service_pin_retries', 1)->assertDatabaseEmpty('guest_count_changes');
+        $this->time = $this->time->addSecond();
+        $this->postJson("$url/approvals", $confirm)->assertJsonPath('actor.updated', true)->assertJsonPath('actor.name', 'Luis')
+            ->assertJsonPath('actor.screen', $screen)->assertJsonPath('actor.tables.0.visit.guests', 4);
+        expect(DB::table('terminal_employee_sessions')->sole()->membership_id)->toBe($this->member->id);
+        $this->assertDatabaseEmpty('service_pin_retries')->assertDatabaseCount('guest_count_changes', 1);
+    });
 });
 
 it('checks opening and bill visibility separately at the current branch in both session modes', function () {

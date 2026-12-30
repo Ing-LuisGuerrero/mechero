@@ -2,6 +2,9 @@ import { ChefHat, LayoutGrid } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import AppLogo from '@/components/app-logo';
 import Preparation, { type StationAccess } from '@/components/preparation';
+import ServiceApproval, {
+    type GuestApproval,
+} from '@/components/service-approval';
 import ServiceFloor, { type FloorProps } from '@/components/service-floor';
 import { Button } from '@/components/ui/button';
 import { useInitials } from '@/hooks/use-initials';
@@ -17,6 +20,7 @@ export type WorkspaceProps = {
     terminalScreen?: string;
     tables?: FloorProps['tables'];
     canOpen?: boolean;
+    approval?: GuestApproval | null;
     saveSeating: FloorProps['saveSeating'];
     orderRequest: FloorProps['orderRequest'];
 };
@@ -31,12 +35,26 @@ export default function ServiceWorkspace({
     terminalScreen,
     tables,
     canOpen,
+    approval,
     saveSeating,
     orderRequest,
     children,
 }: WorkspaceProps & { children: ReactNode }) {
     const initials = useInitials();
     const [selected, select] = useState<ServiceSection>();
+    // Keep the proposed count available for Back after the server expires a request.
+    const [draft, setDraft] = useState(approval);
+    const [open, setOpen] = useState<string>();
+    const [resume, setResume] = useState<GuestApproval>();
+    const review = approval ?? draft;
+    const visit =
+        review &&
+        tables?.find(
+            ({ id, visit }) =>
+                id === review.table && visit?.editableId === review.visit,
+        )?.visit;
+    if (approval && draft?.id !== approval.id) setDraft(approval);
+    if (!approval && draft && visit?.guests === draft.guests) setDraft(null);
     const visible = visibleSections(sections, {
         Preparación: preparation && (
             <Preparation
@@ -54,6 +72,10 @@ export default function ServiceWorkspace({
                 orderRequest={orderRequest}
                 canOpen={canOpen}
                 saveSeating={saveSeating}
+                approval={approval}
+                showApproval={setOpen}
+                resume={resume}
+                clearResume={setResume}
             />
         ),
     });
@@ -86,6 +108,27 @@ export default function ServiceWorkspace({
                     <div className="flex items-center gap-1 max-md:has-[[role=alert]]:col-span-full max-md:has-[[role=alert]]:justify-end [&_[data-slot=button]]:rounded-xl [&_[data-slot=button]]:max-lg:gap-1 [&_[data-slot=button]]:max-lg:px-2 [&_[data-slot=button]]:max-lg:text-xs [&_[data-slot=button]]:max-sm:size-11 [&_[data-slot=button]>span]:max-sm:sr-only [&_button]:min-h-11 [&_svg]:max-sm:size-5">
                         {children}
                     </div>
+                    {review && tables && (
+                        <ServiceApproval
+                            key={review.id}
+                            review={review}
+                            active={!!approval}
+                            open={review.id === open}
+                            canEdit={!!visit && visit.guests !== review.guests}
+                            setOpen={(show) =>
+                                setOpen(show ? review.id : undefined)
+                            }
+                            saveSeating={saveSeating}
+                            finish={(edit) => {
+                                setDraft(null);
+                                setOpen(undefined);
+                                if (edit) {
+                                    select('Mesas');
+                                    setResume(review);
+                                }
+                            }}
+                        />
+                    )}
                 </div>
             </header>
             {active ? (

@@ -38,7 +38,7 @@ class ProtectAreaLogin extends PreventRequestForgery
             return $next($request);
         }
 
-        if ($request->routeIs('service-login.*', 'role-creation.*', 'terminals.*', 'owner-note') || ($request->routeIs('terminal.*') && ! $request->routeIs('terminal.show', 'terminal.service'))) {
+        if ($request->routeIs('service-login.*', 'service.approvals', 'role-creation.*', 'terminals.*', 'owner-note') || ($request->routeIs('terminal.*') && ! $request->routeIs('terminal.show', 'terminal.service'))) {
             $request->headers->set('Accept', 'application/json');
         }
         if ($request->routeIs('service-login.session', 'service-login.activity', 'service-login.sign-out', 'service.floor', 'service.tickets', 'service.history')) {

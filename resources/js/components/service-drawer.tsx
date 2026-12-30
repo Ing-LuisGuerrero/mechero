@@ -122,14 +122,16 @@ export default function ServiceDrawer({
                 data-compact={handle.compact}
                 style={
                     handle.label === 'table'
-                        ? ({ '--compact': '438px' } as React.CSSProperties)
+                        ? ({
+                              '--compact': 'calc(438px + var(--feedback, 0px))',
+                          } as React.CSSProperties)
                         : undefined
                 }
                 overlayClassName="bg-black/45 max-lg:backdrop-blur-sm"
                 className={cn(
                     'dish-sheet flex max-w-full flex-col gap-0 overflow-hidden rounded-t-[26px] rounded-b-none border-none bg-white p-0 wrap-anywhere sm:max-w-full lg:max-h-[92dvh] lg:rounded-3xl dark:bg-zinc-900 [&>button:last-child]:top-1 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center',
                     handle.label === 'table'
-                        ? 'lg:max-w-md lg:pt-5'
+                        ? 'has-[[role=alert]]:[--feedback:4rem] lg:max-w-md lg:pt-5'
                         : 'lg:max-w-[min(95vw,780px)]',
                 )}
             >

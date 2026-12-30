@@ -2,9 +2,11 @@
 
 use App\Actions\Fortify\ChangeAccountPassword;
 use App\Actions\Teams\CreateTeam;
+use App\Data\ApprovalInput;
 use App\Data\OrderInput;
 use App\Data\RoleDefinition;
 use App\Data\Seating;
+use App\Enums\ApprovalAction;
 use App\Enums\BillCancellationReason;
 use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
@@ -106,6 +108,90 @@ function afterLockedChange(Team|Membership|Closure $record, Process $worker, Clo
         $worker->stop();
     }
 }
+
+describe('guest approvals', function () {
+    beforeEach(function () {
+        $key = base64_encode(random_bytes(32));
+        config(['auth.service_pin_keys' => $key]);
+        $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+        $branch->forceFill(['table_service' => true])->save();
+        $table = $branch->tables()->create(['name' => 'Window']);
+        $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
+        $pins = app(ServicePinStore::class);
+        $this->approver = $this->team->memberships()->sole();
+        $pins->replace($this->approver, '047293');
+        $this->waiter = $this->team->memberships()->create(['user_id' => $this->employee->id]);
+        $pins->replace($this->waiter, '731905');
+        $all = ['scope' => 'all_branches', 'branches' => []];
+        $definition = new RoleDefinition($this->team->id, 'Waiter', RoleTemplate::CustomService, [
+            'service:access' => $all, 'floor:view' => $all, 'bills:open' => $all, 'bills:update-guests' => ['level' => 'requires_approval'] + $all,
+        ]);
+        $role = $this->roles->create($this->team, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+        $this->roles->assign($this->team, $this->owner, $this->employee, $role);
+        $this->sessions = app(TerminalSessions::class);
+        $propose = function (string $proof, int $guests) use ($branch, $table) {
+            ServiceTerminal::forceCreate(['name' => $proof, 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', $proof)]);
+            $selection = array_column($this->sessions->screen($this->team, $proof)['names'], 'selection', 'name')[$this->employee->name];
+            expect($this->sessions->unlock($this->team, $proof, $selection, '731905'))->toBeTrue();
+            $screen = $this->sessions->screen($this->team, $proof)['actor']['screen'];
+            if ($proof === 'first') {
+                $this->sessions->screen($this->team, $proof, $screen, new Seating($table->id, 2, seatingVersion: 0));
+            }
+            $edit = new Seating($table->id, $guests, DB::table('bills')->sole()->id, 2);
+
+            return [$screen, $this->sessions->screen($this->team, $proof, $screen, $edit)['actor']['approval']];
+        };
+        [$this->screen, $this->review] = $propose('first', 4);
+        $this->confirmation = function (string $proof, string $pin = '047293') use ($key, $propose) {
+            [$screen, $review] = $proof === 'first' ? [$this->screen, $this->review] : $propose($proof, 5);
+            $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+
+            return $worker->setInput(json_encode([$this->schema, 'approve', [$this->team->id, $proof, $screen, $pin, $key, $review]], JSON_THROW_ON_ERROR));
+        };
+    });
+
+    it('requires a new selection without charging the PIN when the approver changes name during the wait', function (string $pin) {
+        $result = afterLockedChange($this->approver, ($this->confirmation)('first', $pin), fn () => $this->owner->update(['name' => 'Sonia Reyes']));
+
+        expect(DB::table('bills')->sole()->guest_count)->toBe(2)->and($result)->toBe('denied');
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
+        $review = $this->sessions->screen($this->team, 'first')['actor']['approval'];
+        expect($review['id'])->toBe($this->review['id'])->and($review['candidates'][0]['name'])->toBe('Sonia Reyes');
+        $confirm = new ApprovalInput($review['id'], ApprovalAction::Confirm, $review['candidates'][0]['selection'], '047293');
+        expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['updated'])->toBeTrue();
+        $this->assertDatabaseCount('guest_count_changes', 1);
+    })->with(['correct PIN' => '047293', 'wrong PIN' => '731905']);
+
+    it('rejects a waiting approval when :dataset', function (bool $changePassword) {
+        $result = afterLockedChange(function () {
+            // Hold the account and the later PIN check so an unlocked account read cannot win the race.
+            User::query()->lockForUpdate()->findOrFail($this->employee->id);
+            Membership::query()->lockForUpdate()->findOrFail($this->approver->id);
+        }, ($this->confirmation)('first'), function () use ($changePassword) {
+            if ($changePassword) {
+                app(ChangeAccountPassword::class)->handle($this->employee, 'password', 'replacement-password');
+            } else {
+                // Expire the session after the worker started, before it can renew the idle deadline.
+                DB::table('terminal_employee_sessions')->update(['idle_expires_at' => DB::raw('clock_timestamp()')]);
+            }
+        });
+
+        expect(DB::table('bills')->sole()->guest_count)->toBe(2)->and($result)->toBe('locked');
+        $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('terminal_employee_sessions');
+    })->with(['the waiter changes their password first' => true, 'the terminal session expires first' => false]);
+
+    it('records one guest change when an approval races a :dataset', function (string $other) {
+        $result = afterLockedChange(function () {
+            $confirm = new ApprovalInput($this->review['id'], ApprovalAction::Confirm, $this->review['candidates'][0]['selection'], '047293');
+            expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['updated'])->toBeTrue();
+        }, ($this->confirmation)($other), fn () => $this->assertDatabaseCount('guest_count_changes', 1));
+        expect($result)->toBe('stale')->and(DB::table('bills')->sole()->guest_count)->toBe(4);
+        $change = DB::table('guest_count_changes')->sole();
+        expect((array) DB::table('service_approvals')->sole())->toMatchArray([
+            'requested_by' => $this->waiter->id, 'approved_by' => $this->approver->id, 'guest_count_change_id' => $change->id,
+        ]);
+    })->with(['duplicate confirmation' => 'first', 'competing terminal edit' => 'second']);
+});
 
 function openOrderOnTwoTerminals(Team $team): array
 {

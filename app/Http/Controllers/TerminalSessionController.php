@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\ApprovalRequest;
 use App\Http\OrderRequest;
 use App\Http\SeatingInput;
 use App\Http\TerminalCookies;
@@ -38,7 +39,11 @@ final class TerminalSessionController extends Controller
             return response()->noContent();
         }
 
-        $seating = $request->routeIs('terminal.bills') ? SeatingInput::from($request) : null;
+        $seating = match (true) {
+            $request->routeIs('terminal.bills') => SeatingInput::from($request),
+            $request->routeIs('terminal.approvals') => ApprovalRequest::from($request),
+            default => null,
+        };
 
         $order = $request->routeIs('terminal.orders') ? OrderRequest::from($request) : null;
         $automaticRetry = $order !== null && $request->boolean('automatic_retry');

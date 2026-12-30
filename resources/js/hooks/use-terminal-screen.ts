@@ -1,5 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type {
+    ApprovalInput,
+    SaveSeating,
+    SeatingResult,
+} from '@/components/service-approval';
 import type { Seating } from '@/components/service-floor';
 import type { OrderRequest } from '@/components/bill-orders';
 import { terminalRequest } from '@/lib/browser-mode';
@@ -11,14 +16,13 @@ type Screen = {
     branch: string;
     names: { name: string; selection: string }[];
     actor:
-        | (Floor & {
-              name: string;
-              screen: string;
-              remaining: number;
-              opened?: boolean;
-              updated?: boolean;
-              orders?: Awaited<ReturnType<OrderRequest>>;
-          })
+        | (Floor &
+              SeatingResult & {
+                  name: string;
+                  screen: string;
+                  remaining: number;
+                  orders?: Awaited<ReturnType<OrderRequest>>;
+              })
         | null;
 };
 
@@ -34,6 +38,7 @@ type TerminalBillRequest = {
     signal: AbortSignal;
 } & (
     | Seating
+    | ApprovalInput
     | { order: Parameters<OrderRequest>[0] & { automatic_retry?: true } }
 );
 
@@ -101,7 +106,11 @@ export function useTerminalScreen() {
                                   { screen: party.screen, ...party.order },
                                   signal,
                               )
-                            : await terminalRequest('bills', party, signal);
+                            : await terminalRequest(
+                                  'approval' in party ? 'approvals' : 'bills',
+                                  party,
+                                  signal,
+                              );
                 } else {
                     result = await (activity
                         ? terminalRequest('activity', { screen: activity })
@@ -124,7 +133,7 @@ export function useTerminalScreen() {
                         'cancelled' in next.actor.orders
                     ) {
                         setScreen((active) => mergeSeating(active, next));
-                        return next.actor.orders;
+                        return next.actor;
                     }
                     return;
                 }
@@ -138,6 +147,8 @@ export function useTerminalScreen() {
                         return;
                     }
                     // Count transit time against the server budget. Never extend it locally.
+                    if (next.actor.approval)
+                        next.actor.approval.requestStarted = started;
                     deadline.current = started + next.actor.remaining;
                     const delay = deadline.current - Date.now();
                     if (!Number.isFinite(delay)) throw new Error();
@@ -152,17 +163,16 @@ export function useTerminalScreen() {
                     }, delay);
                 }
                 setScreen((active) => mergeSeating(next, active));
-                return (
-                    next.actor?.orders ??
-                    next.actor?.updated ??
-                    next.actor?.opened
-                );
+                return next.actor;
             } catch (error) {
                 if (billRequest) {
+                    const guestEdit =
+                        'visit' in activity || 'approval' in activity;
                     if (
                         current === generation.current &&
-                        !activity.signal.aborted
+                        (guestEdit || !activity.signal.aborted)
                     ) {
+                        if (guestEdit && result?.status === 429) throw error;
                         // The screen and orders share a budget. Keep the original deadline
                         // and wait before offering a manual retry instead of polling now.
                         if ('order' in activity && result?.status === 429) {
@@ -176,7 +186,7 @@ export function useTerminalScreen() {
                         }
                         // Recheck identity without dropping an edit on a validation error or lost response.
                         if (
-                            'order' in activity &&
+                            ('order' in activity || guestEdit) &&
                             (!result ||
                                 readingBody ||
                                 (order?.action === 'cancel' &&
@@ -323,10 +333,12 @@ export function useTerminalScreen() {
         }
     }
 
-    async function saveSeating(party: Seating, signal: AbortSignal) {
+    const saveSeating: SaveSeating = async (party, signal) => {
         if (!version || writing.current || document.hidden) throw new Error();
-        return (await check({ screen: version, ...party, signal })) === true;
-    }
+        const result = await check({ screen: version, ...party, signal });
+        if (!result) throw new Error();
+        return result;
+    };
 
     const orderRequest: OrderRequest = async (
         order,
@@ -339,8 +351,8 @@ export function useTerminalScreen() {
             order: automaticRetry ? { ...order, automatic_retry: true } : order,
             signal,
         });
-        if (typeof result !== 'object') throw new Error();
-        return result;
+        if (!result?.orders) throw new Error();
+        return result.orders;
     };
 
     const employee = screen?.names.find(

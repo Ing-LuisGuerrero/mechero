@@ -35,7 +35,7 @@ class RoleAdministration
     /**
      * Read-only preparation, not a confirmation credential or a reservation.
      *
-     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>}>  $scope
+     * @param  PermissionScope|array<string, array{scope: string, branches: list<int>, stations?: array<string,string>, level?: string}>  $scope
      * @param  list<int>  $branchIds
      * @return array{
      *     restaurant: array{id: int, name: string}, definition: RoleDefinition, revision: string,
@@ -485,18 +485,6 @@ class RoleAdministration
             if (! $removed) {
                 return;
             }
-            $employment->increment('assignment_version');
-            if ($employee->id !== $restaurant->owner_id && isset($role->grants[AccessPermission::AccessService->value])) {
-                $remaining = $this->permissions->roles($restaurant, $employee);
-                $lost = [];
-                foreach ($restaurant->branches()->get() as $branch) {
-                    if ($this->permissions->grants($role, AccessPermission::AccessService, $branch)
-                        && ! $remaining->contains(fn (RoleSnapshot $other) => $this->permissions->grants($other, AccessPermission::AccessService, $branch))) {
-                        $lost[] = $branch->id;
-                    }
-                }
-                $employment->invalidateServiceEntry($lost);
-            }
             if ($hadDashboardEntry && ! $this->permissions->has($restaurant, $employee, AccessPermission::AccessDashboard)) {
                 // Restoring a role must not revive a session ended by
                 // losing the final additive Dashboard-entry grant.
@@ -507,15 +495,18 @@ class RoleAdministration
                 $employment->increment('delegation_version');
             }
             $this->invitations->recheckAuthorizer($restaurant, $employee);
-
-            return;
+        } else {
+            $this->gate->forUser($actor)->authorize('assignRole', [$restaurant, $employment, $role]);
+            $this->requireNewGrantsAllowed($restaurant);
+            $this->validateBranches($restaurant, $role->grants);
+            if (! DB::table('role_assignments')->insertOrIgnore($assignment)) {
+                return;
+            }
         }
 
-        $this->gate->forUser($actor)->authorize('assignRole', [$restaurant, $employment, $role]);
-        $this->requireNewGrantsAllowed($restaurant);
-        $this->validateBranches($restaurant, $role->grants);
-        if (DB::table('role_assignments')->insertOrIgnore($assignment)) {
-            $employment->increment('assignment_version');
+        $employment->increment('assignment_version');
+        if ($action === AccessPermission::RemoveRoles || isset($role->grants[AccessPermission::UpdateGuestCount->value])) {
+            $employment->invalidateServiceAccess($this->permissions->serviceInvalidations($restaurant, $employment->user, $role));
         }
     }
 

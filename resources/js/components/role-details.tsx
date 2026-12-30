@@ -13,6 +13,7 @@ export const meseroDefaults = [
 export const serviceRoleGrants = [
     ...meseroDefaults,
     'bills:view-any-history',
+    'bills:approve-guest-updates',
 ] as const;
 
 export const servicePermissions = [
@@ -30,6 +31,7 @@ export const permissions = {
     'bills:view': 'View bill details',
     'bills:open': 'Open bill',
     'bills:update-guests': 'Update guest count',
+    'bills:approve-guest-updates': 'Approve others: guest count',
     'orders:take': 'Take orders',
     'bills:view-own-history': 'View own table history',
     'bills:view-any-history': 'View any table history',
@@ -64,7 +66,8 @@ export const roleIcons = {
     employee_administrator: UsersRound,
 };
 
-type Grant = {
+export type Grant = {
+    level?: 'requires_approval';
     stations?: Record<string, string>;
     scope: 'restaurant' | 'named_branches' | 'all_branches';
     branches: { id: number; name: string }[];
@@ -85,7 +88,16 @@ export type Template = {
     }[];
 };
 
-function permissionLabel(permission: string) {
+export function executionLabel(grant?: Grant) {
+    if (!grant) return 'Denied';
+    return grant.level === 'requires_approval'
+        ? 'Requires approval'
+        : 'Allowed';
+}
+
+function permissionLabel(permission: string, grant?: Grant) {
+    if (permission === 'bills:update-guests' && grant)
+        return `${permissions[permission]} · ${executionLabel(grant)}`;
     return permissions[permission as keyof typeof permissions] ?? permission;
 }
 
@@ -142,8 +154,8 @@ export function roleScopes(role: Role, closed: ReadonlySet<number>) {
                 grant.scope === 'all_branches'
                     ? 'All current and future branches'
                     : scopeLabel(grant, closed),
-            permissions: grants.map(([permission]) =>
-                permissionLabel(permission),
+            permissions: grants.map(([permission, grant]) =>
+                permissionLabel(permission, grant),
             ),
         };
     });
@@ -176,23 +188,53 @@ export function RoleDetails({
     );
 }
 
+export function grantRow(
+    permission: string,
+    grant: Grant,
+    closed?: ReadonlySet<number>,
+) {
+    return {
+        permission: permissionLabel(permission, grant),
+        scope: scopeLabel(grant, closed),
+    };
+}
+
 export function PermissionList({
     role,
     closed,
 }: {
-    role: Pick<Role, 'grants'> | Template;
+    role: Pick<Role, 'grants' | 'template'> | Template;
     closed?: ReadonlySet<number>;
 }) {
     const rows =
         'grants' in role
-            ? Object.entries(role.grants).map(([permission, grant]) => ({
-                  permission,
-                  scope: scopeLabel(grant, closed),
-              }))
+            ? Object.entries(role.grants).map(([permission, grant]) =>
+                  grantRow(permission, grant, closed),
+              )
             : role.permissions.map(({ permission, branch_scoped }) => ({
-                  permission,
+                  permission: permissionLabel(permission),
                   scope: branch_scoped ? 'By branch' : 'Restaurant',
               }));
+    if ('grants' in role && role.template === 'custom_service') {
+        for (const key of [
+            'bills:update-guests',
+            'bills:approve-guest-updates',
+        ]) {
+            if (!role.grants[key])
+                rows.push({
+                    permission: permissionLabel(key),
+                    scope: 'Denied',
+                });
+        }
+    }
+    return <PermissionRows rows={rows} />;
+}
+
+export function PermissionRows({
+    rows,
+}: {
+    rows: { permission: string; scope: string }[];
+}) {
     return (
         <dl className="mb-3 divide-y rounded-lg bg-muted/50 px-4 text-sm wrap-anywhere">
             {rows.map(({ permission, scope }) => (
@@ -200,7 +242,7 @@ export function PermissionList({
                     key={permission}
                     className="grid gap-1 py-2 sm:grid-cols-2"
                 >
-                    <dt>{permissionLabel(permission)}</dt>
+                    <dt>{permission}</dt>
                     <dd className="text-muted-foreground">{scope}</dd>
                 </div>
             ))}

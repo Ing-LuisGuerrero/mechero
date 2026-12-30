@@ -93,13 +93,22 @@ class Membership extends Pivot
         ], JSON_THROW_ON_ERROR));
     }
 
-    /** @param array<int, int> $branchIds */
-    public function invalidateServiceEntry(array $branchIds): void
+    /** @param array{entry: list<int>, requests: list<int>, approvers: list<int>} $branches */
+    public function invalidateServiceAccess(array $branches): void
     {
-        $version = (string) Str::uuid();
-        DB::table('service_entry_versions')->upsert(array_map(fn (int $id) => [
-            'membership_id' => $this->id, 'branch_id' => $id, 'version' => $version,
-        ], $branchIds), ['branch_id', 'membership_id'], ['version']);
+        // Restoring access must not revive a previous session or a selection on someone else's screen.
+        foreach (['service_entry_versions' => $branches['entry'], 'guest_approver_versions' => $branches['approvers']] as $table => $ids) {
+            if ($ids) {
+                $version = (string) Str::uuid();
+                DB::table($table)->upsert(array_map(fn (int $id) => [
+                    'membership_id' => $this->id, 'branch_id' => $id, 'version' => $version,
+                ], $ids), ['branch_id', 'membership_id'], ['version']);
+            }
+        }
+        if ($branches['requests']) {
+            DB::table('service_approvals')->where('requested_by', $this->id)->whereNotNull('pending_session')
+                ->whereIn('branch_id', $branches['requests'])->delete();
+        }
     }
 
     /**

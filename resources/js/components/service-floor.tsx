@@ -6,6 +6,7 @@ import {
     useState,
     type ReactNode,
 } from 'react';
+import type { GuestApproval, SaveSeating } from '@/components/service-approval';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -56,7 +57,11 @@ export type FloorProps = {
     orderRequest: OrderRequest;
     tables: FloorTable[];
     canOpen?: boolean;
-    saveSeating: (party: Seating, signal: AbortSignal) => Promise<boolean>;
+    saveSeating: SaveSeating;
+    approval?: GuestApproval | null;
+    showApproval: (id: string) => void;
+    resume?: GuestApproval;
+    clearResume: (draft: undefined) => void;
 };
 
 function useLiveTables(snapshot: FloorTable[]) {
@@ -227,6 +232,10 @@ export default function ServiceFloor({
     orderRequest,
     canOpen,
     saveSeating,
+    approval,
+    showApproval,
+    resume,
+    clearResume,
 }: FloorProps) {
     const tables = useLiveTables(snapshot);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -300,14 +309,33 @@ export default function ServiceFloor({
         setCorrection(undefined);
         setNotice('This table changed. Check the updated floor.');
     }
-    function editGuests(visit: NonNullable<FloorTable['visit']>) {
+    function editGuests(
+        visit: NonNullable<FloorTable['visit']>,
+        count = visit.guests,
+    ) {
         if (!visit.editableId) return;
         setCompact(true);
         setCorrection({ visit: visit.editableId, previous: visit.guests });
-        setGuests(String(visit.guests));
+        setGuests(String(count));
         setError('');
         setNotice('');
     }
+    useLayoutEffect(() => {
+        if (!resume) return;
+        clearResume(undefined);
+        const visit = snapshot.find(({ id }) => id === resume.table)?.visit;
+        if (
+            visit?.editableId !== resume.visit ||
+            visit.guests === resume.guests
+        ) {
+            setNotice('This table changed. Check the updated floor.');
+            return;
+        }
+        selectTable((table) =>
+            table?.id === resume.table ? table : { id: resume.table },
+        );
+        editGuests(visit, resume.guests);
+    }, [resume, clearResume, snapshot]);
     function dismiss() {
         setCorrection(undefined);
         if (!selection?.bill) selectTable(undefined);
@@ -503,10 +531,28 @@ export default function ServiceFloor({
     const seating =
         current &&
         intent &&
-        (correction &&
-        !pending &&
-        (current.visit?.editableId !== correction.visit ||
-            current.visit.guests !== correction.previous) ? (
+        (correction && approval && !pending ? (
+            <div className="grid gap-3">
+                <p>
+                    Finish or dismiss the approval for table{' '}
+                    {approval.tableName} before requesting another guest count
+                    change.
+                </p>
+                <Button
+                    className="h-12 rounded-xl"
+                    onClick={() => {
+                        dismiss();
+                        showApproval(approval.id);
+                    }}
+                >
+                    Review request
+                </Button>
+                {back}
+            </div>
+        ) : correction &&
+          !pending &&
+          (current.visit?.editableId !== correction.visit ||
+              current.visit.guests !== correction.previous) ? (
             <>
                 <p role="alert">
                     This table changed. Go back to see the latest details.
@@ -527,7 +573,7 @@ export default function ServiceFloor({
                         AbortSignal.timeout(10000),
                     ]);
                     try {
-                        const saved = await saveSeating(
+                        const result = await saveSeating(
                             {
                                 table: current.id,
                                 guests: Number(guests),
@@ -536,19 +582,35 @@ export default function ServiceFloor({
                             signal,
                         );
                         if (controller.signal.aborted) return;
-                        if (!saved && correction) {
-                            setError(
-                                'Guest count not saved. Check the latest table details.',
-                            );
-                            return;
-                        }
-                        if (!saved)
+                        if (correction && !result.updated) {
+                            if (
+                                !result.approval ||
+                                result.approvalIssue === 'pending'
+                            ) {
+                                setError(
+                                    result.approvalIssue === 'pending'
+                                        ? 'Finish or dismiss your other pending approval first.'
+                                        : 'Guest count not saved. Check the latest table details.',
+                                );
+                                return;
+                            }
+                            showApproval(result.approval.id);
+                        } else if (!correction && !result.opened)
                             setNotice(
                                 `Table ${current.name} changed. Check the updated floor.`,
                             );
                         dismiss();
-                    } catch {
+                    } catch (failure) {
                         if (controller.signal.aborted) return;
+                        if (correction) {
+                            setError(
+                                failure instanceof Response &&
+                                    failure.status === 429
+                                    ? 'Service is busy. Try saving the guest count again shortly.'
+                                    : 'Could not confirm the guest count. Check the table before trying again.',
+                            );
+                            return;
+                        }
                         if (signal.aborted && heading.current) {
                             selectTable(undefined);
                             // Reload the current GET without replaying the uncertain write.

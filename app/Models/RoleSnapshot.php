@@ -14,7 +14,7 @@ use LogicException;
  * @property int $restaurant_id
  * @property string $name
  * @property RoleTemplate $template
- * @property array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>}> $grants
+ * @property array<string, array{scope: string, branch_ids: list<int>, stations?: array<string,string>, level?: string}> $grants
  * @property string $creation_attempt
  * @property string $reviewed_revision
  */

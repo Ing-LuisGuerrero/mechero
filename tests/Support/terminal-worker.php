@@ -1,7 +1,9 @@
 <?php
 
+use App\Data\ApprovalInput;
 use App\Data\OrderInput;
 use App\Data\Seating;
+use App\Enums\ApprovalAction;
 use App\Enums\BillCancellationReason;
 use App\Enums\OrderAction;
 use App\Models\Team;
@@ -65,6 +67,12 @@ try {
             $action = 'cancel';
         }
         $sessions = app(TerminalSessions::class);
+        if ($action === 'approve') {
+            $review = $args[5];
+            $input = new ApprovalInput($review['id'], ApprovalAction::Confirm, $review['candidates'][0]['selection'], $pin);
+            $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, $input)['actor'];
+            exit($actor === null ? 'locked' : ($actor['approvalIssue'] ?? 'approved'));
+        }
         if ($action === 'add') {
             $order = new OrderInput($args[3], OrderAction::Add, product: $args[5], quantity: 2, operation: $args[6]);
             exit($sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders']['review']);

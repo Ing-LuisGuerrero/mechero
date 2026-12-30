@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Data\ApprovalInput;
 use App\Data\Seating;
+use App\Data\ServiceDevice;
 use App\Enums\AccessPermission;
+use App\Enums\ExecutionLevel;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
@@ -13,28 +16,26 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class ServiceWorkspace
 {
-    public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock) {}
+    public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock, private GuestCountChanges $guestCounts) {}
 
     /**
      * Both session types hold the restaurant and branch locks through seating and the resulting floor read.
      * Claim only the availability the employee selected, even if a visit opened and ended in between.
      *
-     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, opened?: bool, updated?: bool}
+     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, opened?: bool, updated?: bool, approval?: array<string,mixed>|null, approvalIssue?: string}
      */
-    public function saveSeating(Team $restaurant, User $actor, Branch $branch, Seating $seating): array
+    public function saveSeating(Team $restaurant, User $actor, Branch $branch, Seating|ApprovalInput $seating, ?ServiceDevice $device = null): array
     {
-        $permission = $seating->visit === null ? AccessPermission::OpenBill : AccessPermission::UpdateGuestCount;
+        if ($seating instanceof ApprovalInput || $seating->visit !== null) {
+            return $this->guestCounts->save($restaurant, $actor, $branch, $seating, $device)
+                + $this->sections($restaurant, $actor, $branch, $device);
+        }
         if (! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
             || ! $this->canViewFloor($restaurant, $actor, $branch)
-            || ! $this->permissions->has($restaurant, $actor, $permission, $branch)) {
+            || ! $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch)) {
             throw new AuthorizationException;
         }
         $member = $restaurant->memberships()->where('user_id', $actor->id)->sole();
-        if ($seating->visit !== null) {
-            $updated = $this->updateGuestCount($branch, $member->id, $seating);
-
-            return ['updated' => $updated] + $this->sections($restaurant, $actor, $branch);
-        }
         $opened = $branch->tables()->whereKey($seating->table)->whereNotNull('applied_at')->where('is_active', true)
             ->where('seating_version', $seating->seatingVersion)
             ->whereNotExists(DB::table('bills')->where('dining_table_id', $seating->table)->whereNull('visit_ended_at'))
@@ -47,28 +48,7 @@ final readonly class ServiceWorkspace
             ]);
         }
 
-        return ['opened' => $opened] + $this->sections($restaurant, $actor, $branch);
-    }
-
-    private function updateGuestCount(Branch $branch, int $member, Seating $seating): bool
-    {
-        $updated = DB::table('bills')->where('id', $seating->visit)->whereNull('visit_ended_at')
-            ->where('awaiting_payment', false)
-            ->whereIn('dining_table_id', $branch->tables()->whereKey($seating->table)->select('id'))
-            ->where('waiter_id', $member)->where('guest_count', $seating->previous)
-            ->update(['guest_count' => $seating->guests]);
-        if ($updated === 0) {
-            return false;
-        }
-
-        DB::table('dining_tables')->where('id', $seating->table)->increment('seating_version');
-        DB::table('guest_count_changes')->insert([
-            'bill_id' => $seating->visit, 'changed_by' => $member,
-            'changed_at' => $this->clock->now()->format('Y-m-d H:i:s.u'),
-            'previous_count' => $seating->previous, 'new_count' => $seating->guests,
-        ]);
-
-        return true;
+        return ['opened' => $opened] + $this->sections($restaurant, $actor, $branch, $device);
     }
 
     private function canViewFloor(Team $restaurant, User $actor, Branch $branch): bool
@@ -189,8 +169,8 @@ final readonly class ServiceWorkspace
         return array_values($tickets);
     }
 
-    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, preparation?: array<string,mixed>} */
-    public function sections(Team $restaurant, User $actor, Branch $branch): array
+    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, preparation?: array<string,mixed>, approval?: array<string,mixed>|null} */
+    public function sections(Team $restaurant, User $actor, Branch $branch, ?ServiceDevice $device = null): array
     {
         $stations = $this->permissions->ticketStations($restaurant, $actor, $branch);
         $result = ['sections' => []];
@@ -204,7 +184,13 @@ final readonly class ServiceWorkspace
 
         $canOpen = $this->permissions->has($restaurant, $actor, AccessPermission::OpenBill, $branch);
         $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
-        $canUpdate = $this->permissions->has($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
+        $level = $this->permissions->level($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
+        $canUpdate = $level !== ExecutionLevel::Denied;
+        $pending = null;
+        if ($device && $level === ExecutionLevel::RequiresApproval) {
+            $pending = $this->guestCounts->pending($restaurant, $actor, $branch, $device);
+            $result['approval'] = null;
+        }
         $ordering = $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
         $history = $this->historyScope($restaurant, $actor, $branch);
         array_unshift($result['sections'], 'Mesas');
@@ -252,6 +238,11 @@ final readonly class ServiceWorkspace
                 }
                 if (! $table->awaiting_payment && $canUpdate && $table->user_id === $actor->id) {
                     $row['visit']['editableId'] = $table->visit_id;
+                    // Another device may have changed the visit before we read the floor.
+                    if ($pending && $pending['table'] === $table->id && $pending['visit'] === $table->visit_id
+                        && $pending['previous'] === $table->guest_count) {
+                        $result['approval'] = $pending;
+                    }
                 }
                 if (! $table->awaiting_payment && $ordering && $table->user_id === $actor->id) {
                     $row['orderBill'] = $table->visit_id;

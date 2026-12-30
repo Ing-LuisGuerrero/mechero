@@ -33,6 +33,7 @@ export default function TerminalService() {
                 terminalScreen={actor.screen}
                 tables={actor.tables}
                 canOpen={actor.canOpen}
+                approval={actor.approval}
                 saveSeating={saveSeating}
                 orderRequest={orderRequest}
             >

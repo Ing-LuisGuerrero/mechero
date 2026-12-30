@@ -53,14 +53,14 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Database errors can include bound pairing or PIN data. Never log the query or request.
         $exceptions->report(function (Throwable $exception) {
-            if (app()->bound('request') && request()->routeIs('terminal.*', 'terminals.*')) {
+            if (app()->bound('request') && request()->routeIs('terminal.*', 'terminals.*', 'service.approvals')) {
                 Log::error('Terminal request failed.', ['operation' => request()->route()->getName(), 'failure' => $exception::class]);
 
                 return false;
             }
         });
         $exceptions->render(function (Throwable $exception, Request $request) {
-            if (! $request->routeIs('terminal.*', 'terminals.*') || $exception instanceof ValidationException || $exception instanceof HttpResponseException) {
+            if (! $request->routeIs('terminal.*', 'terminals.*', 'service.approvals') || $exception instanceof ValidationException || $exception instanceof HttpResponseException) {
                 return null;
             }
             if ($exception instanceof HttpExceptionInterface) {

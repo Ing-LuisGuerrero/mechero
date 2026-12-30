@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\AccessPermission;
 use App\Enums\EmploymentStatus;
+use App\Enums\ExecutionLevel;
 use App\Enums\PermissionScope;
 use App\Models\Branch;
 use App\Models\Membership;
@@ -18,18 +19,23 @@ class EffectivePermissions
 {
     public function has(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch = null): bool
     {
+        return $this->level($restaurant, $user, $permission, $branch) === ExecutionLevel::Allowed;
+    }
+
+    public function level(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch = null): ExecutionLevel
+    {
         $restaurant = Team::query()->where('is_personal', false)->find($restaurant->id);
         if ($restaurant === null || $this->activeEmployment($restaurant, $user) === null) {
-            return false;
+            return ExecutionLevel::Denied;
         }
 
         if ($permission->isBranchScoped()) {
             if ($branch === null || ! $restaurant->branches()->whereKey($branch->getKey())->exists()) {
-                return false;
+                return ExecutionLevel::Denied;
             }
         }
 
-        return $this->covered($restaurant, $user, $permission, $branch);
+        return $this->resolve($restaurant, $user, $permission, $branch);
     }
 
     /**
@@ -100,8 +106,8 @@ class EffectivePermissions
     {
         $missing = [];
         foreach ($branches as $branch) {
-            if (! $branch->closed_at && $this->covered($restaurant, $employee, AccessPermission::ViewFloor, $branch, $roles)
-                && ! $this->covered($restaurant, $employee, AccessPermission::AccessService, $branch, $roles)) {
+            if (! $branch->closed_at && $this->resolve($restaurant, $employee, AccessPermission::ViewFloor, $branch, $roles) === ExecutionLevel::Allowed
+                && $this->resolve($restaurant, $employee, AccessPermission::AccessService, $branch, $roles) === ExecutionLevel::Denied) {
                 $missing[] = $branch->id;
             }
         }
@@ -109,20 +115,61 @@ class EffectivePermissions
         return $missing;
     }
 
-    /** @param Collection<int, RoleSnapshot>|null $roles */
-    private function covered(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch, ?Collection $roles = null): bool
+    /**
+     * Only an effective change at the branch ends a session, guest request or approver selection.
+     * The caller has already changed the assignment under the restaurant lock.
+     *
+     * @return array{entry: list<int>, requests: list<int>, approvers: list<int>}
+     */
+    public function serviceInvalidations(Team $restaurant, User $employee, RoleSnapshot $changed): array
     {
-        if ($restaurant->owner_id === $user->id && $permission->isGrantedToOwner()) {
-            return true;
+        $invalid = ['entry' => [], 'requests' => [], 'approvers' => []];
+        if ($restaurant->owner_id === $employee->id) {
+            return $invalid;
         }
 
-        foreach ($roles ?? $this->roles($restaurant, $user) as $role) {
-            if ($this->grants($role, $permission, $branch)) {
-                return true;
+        $roles = $this->roles($restaurant, $employee);
+        foreach ($restaurant->branches()->get() as $branch) {
+            $lost = fn (AccessPermission $permission, ExecutionLevel $required = ExecutionLevel::Allowed) => $this->grants($changed, $permission, $branch)
+                && $this->resolve($restaurant, $employee, $permission, $branch, $roles) !== $required;
+            $entry = $lost(AccessPermission::AccessService);
+            if ($entry) {
+                $invalid['entry'][] = $branch->id;
+            }
+            // Gaining direct execution also ends an outstanding request for approval.
+            if ($entry || $lost(AccessPermission::ViewFloor) || $lost(AccessPermission::UpdateGuestCount, ExecutionLevel::RequiresApproval)) {
+                $invalid['requests'][] = $branch->id;
+            }
+            if ($entry || $lost(AccessPermission::ApproveGuestUpdates)) {
+                $invalid['approvers'][] = $branch->id;
             }
         }
 
-        return false;
+        return $invalid;
+    }
+
+    /** @param Collection<int, RoleSnapshot>|null $roles */
+    private function resolve(Team $restaurant, User $user, AccessPermission $permission, ?Branch $branch, ?Collection $roles = null): ExecutionLevel
+    {
+        if ($restaurant->owner_id === $user->id && $permission->isGrantedToOwner()) {
+            return ExecutionLevel::Allowed;
+        }
+
+        $level = ExecutionLevel::Denied;
+        foreach ($roles ?? $this->roles($restaurant, $user) as $role) {
+            if (! $this->grants($role, $permission, $branch)) {
+                continue;
+            }
+            $grant = $role->grants[$permission->value]['level'] ?? ExecutionLevel::Allowed->value;
+            if ($grant === ExecutionLevel::Allowed->value) {
+                return ExecutionLevel::Allowed;
+            }
+            if ($grant === ExecutionLevel::RequiresApproval->value) {
+                $level = ExecutionLevel::RequiresApproval;
+            }
+        }
+
+        return $level;
     }
 
     public function grants(RoleSnapshot $role, AccessPermission $permission, ?Branch $branch): bool
@@ -148,19 +195,27 @@ class EffectivePermissions
      *
      * @return Collection<int, Membership>
      */
-    public function serviceEmployees(Team $restaurant, Branch $branch): Collection
+    public function serviceEmployees(Team $restaurant, Branch $branch, AccessPermission ...$required): Collection
     {
         if ($branch->restaurant_id !== $restaurant->id || $restaurant->withdrawn_at !== null) {
             return new Collection;
         }
 
-        $roleIds = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get()
-            ->filter(fn (RoleSnapshot $role) => $this->grants($role, AccessPermission::AccessService, $branch))->modelKeys();
-        $assigned = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)->whereIn('role_snapshot_id', $roleIds)->select('membership_id');
+        $roles = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->get();
+        $employees = $restaurant->memberships()->where('status', EmploymentStatus::Active)->whereNotNull('user_id');
+        foreach ([AccessPermission::AccessService, ...$required] as $permission) {
+            $ids = $roles->filter(fn (RoleSnapshot $role) => $this->grants($role, $permission, $branch)
+                && ! isset($role->grants[$permission->value]['level']))->modelKeys();
+            $assigned = DB::table('role_assignments')->where('restaurant_id', $restaurant->id)->whereIn('role_snapshot_id', $ids)->select('membership_id');
+            $employees->where(function ($query) use ($assigned, $permission, $restaurant) {
+                $query->whereIn('id', $assigned);
+                if ($permission->isGrantedToOwner()) {
+                    $query->orWhere('user_id', $restaurant->owner_id);
+                }
+            });
+        }
 
-        return $restaurant->memberships()->where('status', EmploymentStatus::Active)
-            ->where(fn ($query) => $query->where('user_id', $restaurant->owner_id)->orWhereIn('id', $assigned))
-            ->with('user:id,name')->orderBy('id')->get();
+        return $employees->with('user:id,name')->orderBy('id')->get();
     }
 
     /** @return list<array{id: int, name: string, floorRevision?: string}> Discovery only, never an authorization decision. */
@@ -181,15 +236,15 @@ class EffectivePermissions
         foreach ($branches as $branch) {
             $choice = ['id' => $branch->id, 'name' => $labels[$branch->id]];
             // Invalidate a personal tab on resume or activity even when entry survives a floor grant removal.
-            if ($branch->table_service && $this->covered($restaurant, $user, AccessPermission::ViewFloor, $branch, $roles)) {
+            if ($branch->table_service && $this->resolve($restaurant, $user, AccessPermission::ViewFloor, $branch, $roles) === ExecutionLevel::Allowed) {
                 $choice['floorRevision'] = hash('sha256', json_encode([
                     $branch->resource_period_started_at,
-                    $this->covered($restaurant, $user, AccessPermission::ViewBillDetails, $branch, $roles),
-                    $this->covered($restaurant, $user, AccessPermission::OpenBill, $branch, $roles),
-                    $this->covered($restaurant, $user, AccessPermission::UpdateGuestCount, $branch, $roles),
-                    $this->covered($restaurant, $user, AccessPermission::TakeOrders, $branch, $roles),
-                    $this->covered($restaurant, $user, AccessPermission::ViewOwnTableHistory, $branch, $roles),
-                    $this->covered($restaurant, $user, AccessPermission::ViewAnyTableHistory, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::ViewBillDetails, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::OpenBill, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::UpdateGuestCount, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::TakeOrders, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::ViewOwnTableHistory, $branch, $roles),
+                    $this->resolve($restaurant, $user, AccessPermission::ViewAnyTableHistory, $branch, $roles),
                 ], JSON_THROW_ON_ERROR));
             }
             $available[] = $choice;
@@ -209,8 +264,8 @@ class EffectivePermissions
         return ! $restaurant->is_personal && $branch->restaurant_id === $restaurant->id
             && $employment->team_id === $restaurant->id && $employment->user_id === $actor->id
             && $employment->status === EmploymentStatus::Active
-            && $this->covered($restaurant, $actor, AccessPermission::AccessDashboard, null, $employment->assignedRoles)
-            && $this->covered($restaurant, $actor, $permission, $branch, $employment->assignedRoles);
+            && $this->resolve($restaurant, $actor, AccessPermission::AccessDashboard, null, $employment->assignedRoles) === ExecutionLevel::Allowed
+            && $this->resolve($restaurant, $actor, $permission, $branch, $employment->assignedRoles) === ExecutionLevel::Allowed;
     }
 
     public function activeEmployment(Team $restaurant, User $user): ?Membership

@@ -15,9 +15,10 @@ class ServicePinRetries
     public function __construct(private DatabaseClock $clock, private EffectivePermissions $permissions) {}
 
     /**
-     * Only call after validating the terminal and selection. Return a denial normally so failures commit.
+     * Only call after validating the device and selection. Return a denial normally so failures commit.
+     * A null result means no usable PIN or current selection was available for verification.
      *
-     * @param  Closure(): bool  $verify
+     * @param  Closure(): ?bool  $verify
      */
     public function attempt(Team $restaurant, Branch $branch, User $employee, Closure $verify): bool
     {
@@ -34,7 +35,11 @@ class ServicePinRetries
             if ($state?->paused_until !== null && $this->clock->now()->lt(CarbonImmutable::parse($state->paused_until, 'UTC'))) {
                 return false;
             }
-            if ($verify()) {
+            $verified = $verify();
+            if ($verified === null) {
+                return false;
+            }
+            if ($verified) {
                 $retries->delete();
 
                 return true;

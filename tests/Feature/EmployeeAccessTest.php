@@ -6,6 +6,7 @@ use App\Data\RoleDefinition;
 use App\Enums\AccessPermission as Permission;
 use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
+use App\Enums\ExecutionLevel;
 use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
 use App\Models\Membership;
@@ -77,17 +78,50 @@ it('traces protected and assigned Service grants independently as branches and r
         ->where('employees.1.serviceSources.2.name', 'West')
         ->where('employees.1.serviceSources.2.sources', [
             'service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [],
-            'orders:take' => [], 'bills:view-own-history' => [], 'bills:view-any-history' => [], 'bills:request-payment' => [], 'bills:resume-ordering' => [],
-            'bills:cancel-own-empty' => [], 'bills:cancel-any-empty' => [],
+            'bills:approve-guest-updates' => [], 'orders:take' => [], 'bills:view-own-history' => [], 'bills:view-any-history' => [],
+            'bills:request-payment' => [], 'bills:resume-ordering' => [], 'bills:cancel-own-empty' => [], 'bills:cancel-any-empty' => [],
         ]));
     $this->roles->remove($team, $this->owner, $this->owner, $floor);
     $this->get($url)->assertInertia(fn ($page) => $page
         ->where('employees.0.serviceSources.0.sources.floor:view', ['owner'])
         ->where('employees.0.serviceSources.2.sources', [
             'service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'],
-            'orders:take' => ['owner'], 'bills:view-own-history' => ['owner'], 'bills:view-any-history' => ['owner'],
+            'bills:approve-guest-updates' => ['owner'], 'orders:take' => ['owner'], 'bills:view-own-history' => ['owner'], 'bills:view-any-history' => ['owner'],
             'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner'], 'bills:cancel-own-empty' => ['owner'], 'bills:cancel-any-empty' => ['owner'],
         ]));
+});
+
+it('combines guest levels by branch independently of approval authority and protected owner access', function () {
+    $team = $this->restaurant;
+    $grant = function (string $name, array $grants) use ($team) {
+        $role = new RoleDefinition($team->id, $name, Template::CustomService, $grants);
+        $snapshot = $this->roles->create($team, $this->owner, $role, $role->revision(), (string) Str::uuid());
+        $this->roles->assign($team, $this->owner, $this->employee, $snapshot);
+
+        return $snapshot;
+    };
+    $level = fn ($branch) => $this->permissions->level($team, $this->employee, Permission::UpdateGuestCount, $branch);
+    $limited = $grant('Waiter', [
+        'bills:update-guests' => ['scope' => 'all_branches', 'branches' => [], 'level' => 'requires_approval'],
+        'bills:approve-guest-updates' => ['scope' => 'named_branches', 'branches' => [$this->south->id]],
+    ]);
+    $direct = $grant('Lead', ['bills:update-guests' => ['scope' => 'named_branches', 'branches' => [$this->north->id]]]);
+    $west = $team->createPendingBranch('west', 'West');
+    expect($level($this->north))->toBe(ExecutionLevel::Allowed)
+        ->and($level($this->south))->toBe(ExecutionLevel::RequiresApproval)
+        ->and($level($west))->toBe(ExecutionLevel::RequiresApproval)
+        ->and($this->permissions->has($team, $this->employee, Permission::UpdateGuestCount, $this->south))->toBeFalse()
+        ->and($this->permissions->has($team, $this->employee, Permission::ApproveGuestUpdates, $this->north))->toBeFalse()
+        ->and($this->permissions->has($team, $this->employee, Permission::ApproveGuestUpdates, $this->south))->toBeTrue();
+    $this->roles->remove($team, $this->owner, $this->employee, $direct);
+    expect($level($this->north))->toBe(ExecutionLevel::RequiresApproval);
+    $this->roles->remove($team, $this->owner, $this->employee, $limited);
+    expect($level($this->north))->toBe(ExecutionLevel::Denied);
+    $this->roles->assign($team, $this->owner, $this->owner, $limited);
+    $this->roles->remove($team, $this->owner, $this->owner, $limited);
+    foreach ([Permission::UpdateGuestCount, Permission::ApproveGuestUpdates] as $permission) {
+        expect($this->permissions->has($team, $this->owner, $permission, $west))->toBeTrue();
+    }
 });
 
 it('checks proposed floor gaps against all remaining roles and protected grants at each open branch', function () {
