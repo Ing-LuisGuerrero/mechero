@@ -99,6 +99,8 @@ it('rejects empty, unsupported or invalid custom Service grants', function (arra
     [[]], [['dashboard:access' => ['scope' => 'all_branches', 'branches' => []]]],
     [['bills:request-payment' => ['scope' => 'all_branches', 'branches' => []]]],
     [['bills:resume-ordering' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['bills:cancel-own-empty' => ['scope' => 'all_branches', 'branches' => []]]],
+    [['bills:cancel-any-empty' => ['scope' => 'all_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'restaurant', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => []]]],
     [['floor:view' => ['scope' => 'named_branches', 'branches' => [1, 1]]]],

@@ -40,13 +40,14 @@ it('shows only effective active tables to an owner before and after a resource c
     $new->saveDraft($branch, '2', null);
     $branch->changeTableQueue($new, false);
     $this->get($url)->assertInertia(fn ($page) => $page->where('sections', ['Mesas'])
-        ->where('tables', [['id' => $table->id, 'name' => '10', 'capacity' => 6, 'zone' => null]]));
+        ->where('tables', [['id' => $table->id, 'name' => '10', 'capacity' => 6, 'zone' => null, 'seatingVersion' => 0]]));
 
     $apply = fn () => app(EstablishmentChanges::class)->applyResourceCutoff($this->restaurant, $branch,
         new DashboardManagement($this->restaurant, $this->employee, true), $branch->fresh()->cutoffRevision());
     expect($apply())->toBeTrue();
     $this->get($url)->assertInertia(fn ($page) => $page->where('tables', [
-        ['id' => $new->id, 'name' => '2', 'capacity' => null, 'zone' => null], ['id' => $table->id, 'name' => '10', 'capacity' => 8, 'zone' => null],
+        ['id' => $new->id, 'name' => '2', 'capacity' => null, 'zone' => null, 'seatingVersion' => 0],
+        ['id' => $table->id, 'name' => '10', 'capacity' => 8, 'zone' => null, 'seatingVersion' => 0],
     ]));
     foreach ($branch->tables()->get() as $active) {
         $branch->saveAvailabilityDraft($active, false);

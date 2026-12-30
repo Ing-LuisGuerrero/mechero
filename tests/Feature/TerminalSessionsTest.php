@@ -96,14 +96,14 @@ it('corrects only the assigned open visit with a current branch grant and employ
     $url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
     $session = $this->get($url)->assertOk()->inertiaProps('session');
     $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
-    $this->postJson("$url/bills", ['table' => $table->id, 'guests' => 2])->assertJsonPath('opened', true)->assertJsonMissingPath('tables.0.visit.editableId');
+    $this->postJson("$url/bills", ['table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])->assertJsonPath('opened', true)->assertJsonMissingPath('tables.0.visit.editableId');
     $bill = (array) DB::table('bills')->sole();
     $edit = ['table' => $table->id, 'visit' => $bill['id'], 'previous' => 2, 'guests' => 4];
     $this->postJson("$url/bills", $edit)->assertForbidden();
     $role = $grant('Corrections', ['bills:update-guests'], $this->branch->id);
     $this->getJson("$url/bills")->assertJsonPath('tables.0.visit.editableId', $bill['id'])->assertJsonMissingPath('tables.0.bill');
     $this->postJson("https://localhost/service/{$this->team->slug}/branches/{$south->id}/bills", $edit)->assertJsonPath('updated', false);
-    foreach (['previous' => null, 'visit' => null, 'guests' => 2] as $field => $invalid) {
+    foreach (['previous' => null, 'visit' => null, 'guests' => 2, 'seatingVersion' => 0] as $field => $invalid) {
         $this->postJson("$url/bills", [$field => $invalid] + $edit)->assertUnprocessable();
     }
     $this->postJson("$url/bills", ['visit' => $bill['id'] + 1] + $edit)->assertJsonPath('updated', false);
@@ -162,21 +162,28 @@ it('checks opening and bill visibility separately at the current branch in both 
     $url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
     $session = $this->get($url)->assertOk()->inertiaProps('session');
     $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
-    $input = ['table' => $table->id, 'guests' => 7];
+    $input = ['table' => $table->id, 'guests' => 7, 'seatingVersion' => 0];
     $this->postJson("$url/bills", $input)->assertForbidden();
     $opening = $grant('bills:open', $this->branch->id);
+    $this->postJson("$url/bills", ['table' => $table->id, 'guests' => 7])->assertJsonValidationErrors('seatingVersion');
+    foreach ([-1, '0', true, 1.5] as $invalid) {
+        $this->postJson("$url/bills", ['seatingVersion' => $invalid] + $input)->assertJsonValidationErrors('seatingVersion');
+    }
     foreach ([0, -1, 1.5, true, 'two'] as $invalid) {
         $this->postJson("$url/bills", ['guests' => $invalid] + $input)->assertUnprocessable();
     }
     $this->postJson("$url/bills", ['table' => $other->id] + $input)->assertJsonPath('opened', false);
     $this->postJson("$url/bills", $input, ['X-Service-Session' => 'old'])->assertConflict();
     $this->getJson("$url/bills", ['X-Service-Session' => 'old'])->assertConflict();
-    $this->getJson("$url/bills")->assertOk()->assertJsonCount(1, 'tables')->assertJsonMissingPath('tables.0.visit');
+    $this->getJson("$url/bills")->assertOk()->assertJsonCount(1, 'tables')->assertJsonPath('tables.0.seatingVersion', 0)->assertJsonMissingPath('tables.0.visit');
     $this->assertDatabaseEmpty('bills');
     $this->postJson("$url/bills", $input)->assertOk()->assertJsonPath('opened', true)
-        ->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
+        ->assertJsonPath('tables.0.seatingVersion', 1)->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
+    $this->postJson("$url/bills", ['seatingVersion' => 1] + $input)->assertJsonPath('opened', false)->assertJsonPath('tables.0.seatingVersion', 1);
     $this->roles->remove($this->team, $this->owner, $this->user, $opening);
-    $this->getJson("$url/bills")->assertJsonPath('canOpen', false)->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
+    $this->getJson("$url/bills")->assertJsonPath('canOpen', false)->assertJsonPath('tables.0.seatingVersion', 1)
+        ->assertJsonPath('tables.0.visit.guests', 7)->assertJsonMissingPath('tables.0.bill');
+    $this->postJson("$url/bills", ['seatingVersion' => 1] + $input)->assertForbidden();
     expect(($this->unlock)())->toBeTrue();
     $actor = ($this->screen)()['actor'];
     expect($actor['tables'][0])->not->toHaveKey('bill');
@@ -201,9 +208,13 @@ it('checks opening and bill visibility separately at the current branch in both 
     $screen = ['screen' => $actor['screen']];
     $grant('orders:take', $south->id);
     $this->postJson($orders, $screen + $add)->assertForbidden();
+    $cancel = ['action' => 'cancel', 'bill' => $add['bill'], 'review' => str_repeat('a', 64), 'reason' => 'opened-by-mistake'];
+    $this->postJson($orders, $screen + $cancel)->assertForbidden();
     $taking = $grant('orders:take', $this->branch->id);
     $this->postJson($orders, ['screen' => (string) Str::uuid()] + $add)->assertConflict();
     $draft = $this->postJson($orders, $screen + $add)->assertOk()->assertJsonCount(1, 'actor.orders.draft')->json('actor.orders');
+    expect($draft)->not->toHaveKey('cancellationReview');
+    $this->postJson($orders, $screen + $cancel)->assertForbidden();
     foreach (['request-payment', 'discard', 'resume-ordering'] as $action) {
         $this->postJson($orders, $screen + ['action' => $action, 'bill' => $add['bill'], 'review' => $draft['review']])->assertForbidden();
     }
@@ -253,7 +264,7 @@ it('removes floor data from both live sessions when the last branch grant disapp
     $credential = app(PersonalServiceSessions::class)->authenticateWithPassword($this->user->email, 'password');
     $this->withCredentials()->withCookie('__Host-mechero_personal_service', $credential);
     $url = "https://localhost/service/{$this->team->slug}/branches";
-    $tables = [['id' => $this->branch->tables()->sole()->id, 'name' => '2', 'capacity' => 4, 'zone' => null]];
+    $tables = [['id' => $this->branch->tables()->sole()->id, 'name' => '2', 'capacity' => 4, 'zone' => null, 'seatingVersion' => 0]];
     $north = $this->get("$url/{$this->branch->id}")->assertInertia(fn ($page) => $page->where('tables', $tables));
     $this->get("$url/$south->id")->assertInertia(fn ($page) => $page->where('sections', [])->missing('tables'));
     expect(($this->unlock)())->toBeTrue();

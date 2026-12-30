@@ -1,9 +1,11 @@
 <?php
 
+use App\Actions\Fortify\ChangeAccountPassword;
 use App\Actions\Teams\CreateTeam;
 use App\Data\OrderInput;
 use App\Data\RoleDefinition;
 use App\Data\Seating;
+use App\Enums\BillCancellationReason;
 use App\Enums\EmploymentStatus;
 use App\Enums\OrderAction;
 use App\Enums\PermissionScope;
@@ -14,6 +16,7 @@ use App\Models\ServiceTerminal;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\DashboardAccess;
+use App\Services\DatabaseClock;
 use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
@@ -23,6 +26,7 @@ use App\Services\TerminalSessions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
+use Tests\Support\SharedDatabaseClock;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -95,25 +99,119 @@ function afterLockedChange(Team|Membership|Closure $record, Process $worker, Clo
     }
 }
 
-it('charges a reviewed round once when two terminals send it concurrently', function () {
+function openOrderOnTwoTerminals(Team $team): array
+{
     $key = base64_encode(random_bytes(32));
     config(['auth.service_pin_keys' => $key]);
-    $this->team->forceFill(['currency' => 'MXN'])->save();
-    $product = $this->team->products()->create(['name' => 'Burger', 'category_id' => $this->team->categories()->create(['name' => 'Food'])->id, 'price' => '120', 'currency' => 'MXN']);
+    $team->forceFill(['currency' => 'MXN'])->save();
+    $product = $team->products()->create(['name' => 'Burger', 'category_id' => $team->categories()->create(['name' => 'Food'])->id, 'price' => '120', 'currency' => 'MXN']);
     $product->publish($product->draftRevision());
-    $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
+    $branch = $team->branches()->create(['name' => 'North', 'slug' => 'north', 'is_active' => true]);
     $branch->forceFill(['table_service' => true])->save();
     $table = $branch->tables()->create(['name' => '5']);
     $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
     $sessions = app(TerminalSessions::class);
-    app(ServicePinStore::class)->replace($this->team->memberships()->sole(), '047293');
+    app(ServicePinStore::class)->replace($team->memberships()->sole(), '047293');
     foreach (['first', 'second'] as $proof) {
         ServiceTerminal::forceCreate(['name' => $proof, 'branch_id' => $branch->id, 'authorized_at' => now(), 'credential_hash' => hash('sha256', $proof)]);
-        $selection = $sessions->screen($this->team, $proof)['names'][0]['selection'];
-        expect($sessions->unlock($this->team, $proof, $selection, '047293'))->toBeTrue();
-        $screens[$proof] = $sessions->screen($this->team, $proof)['actor']['screen'];
+        $selection = $sessions->screen($team, $proof)['names'][0]['selection'];
+        expect($sessions->unlock($team, $proof, $selection, '047293'))->toBeTrue();
+        $screens[$proof] = $sessions->screen($team, $proof)['actor']['screen'];
     }
-    $bill = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 2))['actor']['tables'][0]['orderBill'];
+    $bill = $sessions->screen($team, 'first', $screens['first'], new Seating($table->id, 2, seatingVersion: 0))['actor']['tables'][0]['orderBill'];
+
+    return [$sessions, $screens, $bill, $product, $key, $table];
+}
+
+it('rejects an opening from the previous availability even if cancellation commits while it waits', function () {
+    [$sessions, $screens, $bill, , $key, $table] = openOrderOnTwoTerminals($this->team);
+    $submit = fn (OrderInput $order) => $sessions->screen($this->team, 'first', $screens['first'], order: $order)['actor']['orders'];
+    $review = $submit(new OrderInput($bill, OrderAction::View))['cancellationReview'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, 'seat', [$this->team->id, 'second', $screens['second'], $table->id, $key]], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange($this->team, $worker, function () use ($submit, $bill, $review) {
+        $cancel = new OrderInput($bill, OrderAction::Cancel, review: $review, reason: BillCancellationReason::OpenedByMistake);
+        expect($submit($cancel)['cancelled'])->toBeTrue();
+    });
+
+    expect($result)->toBe('available');
+    $this->assertDatabaseCount('bills', 1)->assertDatabaseHas('bill_cancellations', ['bill_id' => $bill]);
+});
+
+it('preserves the draft when :dataset during a waiting cancellation', function (bool $password) {
+    if (! $password) {
+        DB::statement('CREATE TABLE test_clock AS SELECT clock_timestamp() AS instant');
+        $this->app->instance(DatabaseClock::class, new SharedDatabaseClock);
+    }
+    [$sessions, $screens, $bill, $product, $key] = openOrderOnTwoTerminals($this->team);
+    $add = new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 2, operation: (string) Str::uuid());
+    $review = $sessions->screen($this->team, 'first', $screens['first'], order: $add)['actor']['orders']['cancellationReview'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, $password ? 'cancel' : 'expiring-cancel', [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
+    if (! $password) {
+        $terminal = ServiceTerminal::where('screen_version', $screens['second'])->sole();
+        DB::table('terminal_employee_sessions')->where('terminal_id', $terminal->id)
+            ->update(['absolute_expires_at' => DB::raw("(SELECT instant FROM test_clock) + interval '2 seconds'")]);
+    }
+
+    $result = afterLockedChange(function () use ($password, $bill) {
+        if ($password) {
+            User::query()->lockForUpdate()->findOrFail($this->owner->id);
+        }
+        DB::table('bills')->where('id', $bill)->lockForUpdate()->sole();
+    }, $worker, function () use ($password) {
+        if ($password) {
+            app(ChangeAccountPassword::class)->handle($this->owner, 'password', Str::random(28));
+        } else {
+            DB::statement("UPDATE test_clock SET instant = instant + interval '2 seconds'");
+        }
+    });
+
+    expect($result)->toBe($password ? 'locked' : 'denied')
+        ->and($sessions->screen($this->team, 'second')['actor'])->toBeNull();
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $bill, 'visit_ended_at' => null])
+        ->assertDatabaseHas('order_lines', ['bill_id' => $bill, 'quantity' => 2, 'round_id' => null]);
+})->with(['the password changes' => [true], 'the session expires' => [false]]);
+
+it('serializes cancellation with :dataset on the same visit', function (string $first, string $waiting) {
+    [$sessions, $screens, $bill, $product, $key, $table] = openOrderOnTwoTerminals($this->team);
+    $submit = fn (OrderInput $order) => $sessions->screen($this->team, 'first', $screens['first'], order: $order)['actor']['orders'];
+    $draft = $submit(new OrderInput($bill, OrderAction::Add, product: $product->id, quantity: 1, operation: (string) Str::uuid()));
+    $review = $waiting === 'send' ? $draft['review'] : $draft['cancellationReview'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $worker->setInput(json_encode([$this->schema, $waiting, [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
+    $change = match ($first) {
+        'guests' => new Seating($table->id, 7, $bill, 2),
+        'send' => new OrderInput($bill, OrderAction::Send, review: $draft['review']),
+        'edit' => new OrderInput($bill, OrderAction::Edit, line: $draft['draft']->sole()->id, version: 1, quantity: 3, operation: (string) Str::uuid()),
+        'cancel' => new OrderInput($bill, OrderAction::Cancel, review: $draft['cancellationReview'], reason: BillCancellationReason::DuplicateSeating),
+    };
+    $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $change, $sessions, $screens) {
+        if ($change instanceof Seating) {
+            expect($sessions->screen($this->team, 'first', $screens['first'], $change)['actor']['updated'])->toBeTrue();
+        } else {
+            expect($submit($change))->not->toHaveKey('issue');
+        }
+    });
+    if ($first === 'cancel') {
+        expect($result)->toBe('unavailable');
+        $this->assertDatabaseCount('bill_cancellations', 1)->assertDatabaseEmpty('order_lines')->assertDatabaseEmpty('order_rounds');
+    } else {
+        expect($result)->toBe('bill-changed');
+        $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $bill, 'visit_ended_at' => null, 'guest_count' => $first === 'guests' ? 7 : 2])
+            ->assertDatabaseHas('order_lines', ['bill_id' => $bill, 'quantity' => $first === 'edit' ? 3 : 1])
+            ->assertDatabaseCount('order_rounds', $first === 'send' ? 1 : 0);
+    }
+})->with([
+    'a guest correction committed first' => ['guests', 'cancel'],
+    'an edit committed first' => ['edit', 'cancel'],
+    'a first round committed first' => ['send', 'cancel'],
+    'a waiting first round' => ['cancel', 'send'],
+    'another confirmation' => ['cancel', 'cancel'],
+]);
+
+it('charges a reviewed round once when two terminals send it concurrently', function () {
+    [$sessions, $screens, $bill, $product, $key, $table] = openOrderOnTwoTerminals($this->team);
     $submit = fn (OrderInput $order) => $sessions->screen($this->team, 'first', $screens['first'], order: $order)['actor']['orders'];
     $operation = (string) Str::uuid();
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
@@ -170,7 +268,7 @@ it('returns the winning visit when two terminals open the same table concurrentl
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
     $worker->setInput(json_encode([$this->schema, 'seat', [$this->team->id, 'second', $screens['second'], $table->id, $key]], JSON_THROW_ON_ERROR));
     $result = afterLockedChange(function () use ($sessions, $screens, $table) {
-        $actor = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 7))['actor'];
+        $actor = $sessions->screen($this->team, 'first', $screens['first'], new Seating($table->id, 7, seatingVersion: 0))['actor'];
         expect($actor['opened'])->toBeTrue();
     }, $worker, fn () => $this->assertDatabaseCount('bills', 1));
     $bill = DB::table('bills')->sole();

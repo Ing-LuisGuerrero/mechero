@@ -92,11 +92,15 @@ it('preserves a seated party but rejects stale seating after an effective deacti
     $cutoff = ($this->cutoff)();
     $workspace = app(ServiceWorkspace::class);
     $floor = fn () => $workspace->sections($this->restaurant, $this->owner, $this->branch->fresh());
-    $seat = fn () => DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, 6)));
-    expect($floor()['tables'][0]['name'])->toBe('5');
+    $available = $floor()['tables'][0];
+    $party = new Seating($table->id, 6, seatingVersion: $available['seatingVersion']);
+    $seat = fn () => DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), $party));
+    expect($available['name'])->toBe('5');
     if ($seatFirst) {
+        $configuration = ($this->reviewTable)($table);
         $before = $seat()['tables'][0];
-        expect($before['visit']['inactive'])->toBeFalse();
+        expect($before['visit']['inactive'])->toBeFalse()
+            ->and(($this->reviewTable)($table))->toBe($configuration);
     }
     $this->post($this->cutoffUrl, $cutoff)->assertSessionHasNoErrors();
     $after = $seat();

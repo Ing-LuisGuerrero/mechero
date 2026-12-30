@@ -24,6 +24,7 @@ export type FloorTable = {
     name: string;
     capacity: number | null;
     zone: string | null;
+    seatingVersion: number;
     visit?: {
         inactive: boolean;
         awaitingPayment?: boolean;
@@ -41,7 +42,10 @@ export type FloorTable = {
 };
 
 type Correction = { visit: number; previous: number };
-export type Seating = { table: number; guests: number } & Partial<Correction>;
+export type Seating = { table: number; guests: number } & (
+    | { seatingVersion: number }
+    | Correction
+);
 
 export type FloorProps = {
     orderRequest: OrderRequest;
@@ -222,6 +226,7 @@ export default function ServiceFloor({
     const [selection, selectTable] = useState<{
         id: number;
         bill?: number;
+        seatingVersion?: number;
     }>();
     const origin = useRef<{ button: HTMLButtonElement; top: number } | null>(
         null,
@@ -241,21 +246,34 @@ export default function ServiceFloor({
     }, [selection]);
     const [correction, setCorrection] = useState<Correction>();
     const [guests, setGuests] = useState('');
-    const [pending, setPending] = useState(false);
+    const [submission, setSubmission] = useState<AbortController>();
+    const pending = !!submission;
+    useLayoutEffect(() => () => submission?.abort(), [submission]);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [compact, setCompact] = useState(true);
+    const space = useRef<string>(undefined);
     const press = useRef<
-        | { timer: number; x: number; y: number; id: number; blocked: boolean }
+        | {
+              button: HTMLButtonElement;
+              target: string;
+              timer?: number;
+              x: number;
+              y: number;
+              id: number;
+          }
         | undefined
     >(undefined);
     function stopPress(block = true) {
         if (!press.current) return;
         clearTimeout(press.current.timer);
-        if (block) press.current.blocked = true;
+        if (block) press.current = undefined;
     }
     useEffect(() => {
-        const cancel = () => stopPress();
+        const cancel = () => {
+            space.current = undefined;
+            stopPress();
+        };
         window.addEventListener('blur', cancel);
         return () => {
             cancel();
@@ -264,18 +282,26 @@ export default function ServiceFloor({
     }, []);
     const current = tables.find((table) => table.id === selection?.id);
     const bill = current?.orderBill ?? current?.bill?.id;
-    // A refreshed floor must never redirect an open editor to another visit.
+    const sameBill = !!selection?.bill && selection.bill === bill;
+    // A pending opening may see its own visit. A correction always belongs to one visit.
     if (
         selection &&
-        !pending &&
         (!current ||
-            (selection.bill && selection.bill !== bill) ||
-            (!selection.bill && !correction && (current.visit || !canOpen)) ||
+            (selection.bill && !sameBill) ||
+            (selection.seatingVersion !== undefined &&
+                !pending &&
+                (current.visit ||
+                    !canOpen ||
+                    selection.seatingVersion !== current.seatingVersion)) ||
             (correction && correction.visit !== current.visit?.editableId))
     ) {
-        selectTable(undefined);
+        setSubmission(undefined);
         setCorrection(undefined);
-        setNotice('This table changed. Check the updated floor.');
+        // Payment can end guest editing without ending access to the bill.
+        if (!sameBill) {
+            selectTable(undefined);
+            setNotice('This table changed. Check the updated floor.');
+        }
     }
     function editGuests(visit: NonNullable<FloorTable['visit']>) {
         if (!visit.editableId) return;
@@ -290,12 +316,10 @@ export default function ServiceFloor({
         if (!selection?.bill) selectTable(undefined);
     }
     function action(table: FloorTable) {
-        if (
-            table.visit
-                ? !table.bill && !table.orderBill && !table.visit.editableId
-                : !canOpen
-        )
-            return null;
+        const ticket = table.orderBill ?? table.bill?.id;
+        const visit = ticket ?? table.visit?.editableId;
+        if (table.visit ? !visit : !canOpen) return null;
+        const target = `${table.id}:${visit}:${table.seatingVersion}`;
         function manage() {
             if (!table.visit?.editableId) return;
             selectTable({ id: table.id });
@@ -316,6 +340,11 @@ export default function ServiceFloor({
                     if (table.visit?.editableId) e.preventDefault();
                 }}
                 onKeyDown={(e) => {
+                    if (e.key === 'Enter' && e.repeat) {
+                        e.preventDefault();
+                        return;
+                    }
+                    if (e.key === ' ' && !e.repeat) space.current = target;
                     if (
                         table.visit?.editableId &&
                         e.shiftKey &&
@@ -325,27 +354,29 @@ export default function ServiceFloor({
                         manage();
                     }
                 }}
+                onKeyUp={(e) => {
+                    // Space activates on release, possibly after a floor refresh.
+                    if (e.key !== ' ') return;
+                    if (space.current !== target) e.preventDefault();
+                    space.current = undefined;
+                }}
                 onPointerDown={(e) => {
                     stopPress();
-                    press.current = undefined;
-                    if (
-                        !table.visit?.editableId ||
-                        !e.isPrimary ||
-                        e.button !== 0
-                    )
-                        return;
                     const el = e.currentTarget;
-                    el.setPointerCapture(e.pointerId);
+                    if (el.disabled || !e.isPrimary || e.button !== 0) return;
                     press.current = {
+                        button: el,
+                        target,
                         id: e.pointerId,
                         x: e.clientX,
                         y: e.clientY,
-                        blocked: false,
-                        timer: window.setTimeout(() => {
-                            stopPress();
-                            if (el.isConnected) manage();
-                        }, 480),
                     };
+                    if (!table.visit?.editableId) return;
+                    el.setPointerCapture(e.pointerId);
+                    press.current.timer = window.setTimeout(() => {
+                        stopPress();
+                        if (el.isConnected) manage();
+                    }, 480);
                 }}
                 onPointerMove={(e) => {
                     const p = press.current;
@@ -359,9 +390,16 @@ export default function ServiceFloor({
                 onPointerUp={() => stopPress(false)}
                 onPointerCancel={() => stopPress()}
                 onClick={(event) => {
-                    if (event.detail && press.current?.blocked) return;
-                    if (table.visit && !table.bill && !table.orderBill)
-                        return manage();
+                    // A touch can end on a replacement control or a new visit at the same table.
+                    const start = press.current;
+                    stopPress();
+                    if (
+                        event.detail &&
+                        (start?.button !== event.currentTarget ||
+                            start.target !== target)
+                    )
+                        return;
+                    if (table.visit && !ticket) return manage();
                     if (table.visit) {
                         const button = event.currentTarget;
                         origin.current = {
@@ -373,10 +411,14 @@ export default function ServiceFloor({
                     setCorrection(undefined);
                     setError('');
                     setNotice('');
-                    selectTable({
-                        id: table.id,
-                        bill: table.orderBill ?? table.bill?.id,
-                    });
+                    selectTable(
+                        ticket
+                            ? { id: table.id, bill: ticket }
+                            : {
+                                  id: table.id,
+                                  seatingVersion: table.seatingVersion,
+                              },
+                    );
                 }}
             />
         );
@@ -421,8 +463,14 @@ export default function ServiceFloor({
             Cancel
         </Button>
     );
+    const intent =
+        correction ??
+        (selection?.seatingVersion !== undefined && {
+            seatingVersion: selection.seatingVersion,
+        });
     const seating =
         current &&
+        intent &&
         (correction &&
         !pending &&
         (current.visit?.editableId !== correction.visit ||
@@ -439,18 +487,23 @@ export default function ServiceFloor({
                 onSubmit={async (event) => {
                     event.preventDefault();
                     if (pending) return;
-                    setPending(true);
+                    const controller = new AbortController();
+                    setSubmission(controller);
                     setError('');
-                    const signal = AbortSignal.timeout(10000);
+                    const signal = AbortSignal.any([
+                        controller.signal,
+                        AbortSignal.timeout(10000),
+                    ]);
                     try {
                         const saved = await saveSeating(
                             {
                                 table: current.id,
                                 guests: Number(guests),
-                                ...correction,
+                                ...intent,
                             },
                             signal,
                         );
+                        if (controller.signal.aborted) return;
                         if (!saved && correction) {
                             setError(
                                 'Guest count not saved. Check the latest table details.',
@@ -459,10 +512,11 @@ export default function ServiceFloor({
                         }
                         if (!saved)
                             setNotice(
-                                `${current.name} is no longer available. Check the updated floor.`,
+                                `Table ${current.name} changed. Check the updated floor.`,
                             );
                         dismiss();
                     } catch {
+                        if (controller.signal.aborted) return;
                         if (signal.aborted && heading.current) {
                             selectTable(undefined);
                             // Reload the current GET without replaying the uncertain write.
@@ -473,7 +527,8 @@ export default function ServiceFloor({
                             'Could not confirm the bill. Refresh the floor before trying again.',
                         );
                     } finally {
-                        setPending(false);
+                        if (!controller.signal.aborted)
+                            setSubmission(undefined);
                     }
                 }}
             >
@@ -830,10 +885,16 @@ export default function ServiceFloor({
             )}
             {current?.visit && selection?.bill && (
                 <BillOrders
-                    key={`${current.bill?.id}:${current.orderBill}:${current.visit.awaitingPayment}`}
+                    key={selection.bill}
                     bill={selection.bill}
                     inactive={current.visit.inactive}
-                    guests={current.visit.guests}
+                    canViewDetails={!!current.bill}
+                    visit={{
+                        seatingVersion: current.seatingVersion,
+                        guests: current.visit.guests,
+                        awaitingPayment: !!current.visit.awaitingPayment,
+                        canOrder: current.orderBill === selection.bill,
+                    }}
                     request={orderRequest}
                     table={current.name}
                     editGuests={
@@ -841,9 +902,16 @@ export default function ServiceFloor({
                             ? () => editGuests(current.visit!)
                             : undefined
                     }
-                    close={() => {
-                        setCorrection(undefined);
-                        selectTable(undefined);
+                    close={(cancelled) => {
+                        if (cancelled) {
+                            setNotice(
+                                `Bill #${selection.bill} cancelled · Table ${current.name}`,
+                            );
+                        } else setCorrection(undefined);
+                        // The floor may have already moved on to another visit.
+                        selectTable((active) =>
+                            active === selection ? undefined : active,
+                        );
                     }}
                 >
                     {details}

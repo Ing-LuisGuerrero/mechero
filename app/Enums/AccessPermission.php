@@ -14,6 +14,8 @@ enum AccessPermission: string
     case ViewTickets = 'tickets:view';
     case RequestPayment = 'bills:request-payment';
     case ResumeOrdering = 'bills:resume-ordering';
+    case CancelOwnEmptyBills = 'bills:cancel-own-empty';
+    case CancelAnyEmptyBill = 'bills:cancel-any-empty';
     case ViewRoles = 'roles:view';
     case ViewEmployees = 'employees:view';
     case InviteEmployees = 'employees:invite';
@@ -28,9 +30,9 @@ enum AccessPermission: string
     public const SERVICE_ROLE_GRANTS = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill, self::UpdateGuestCount, self::TakeOrders];
 
     // Direct owner execution only. These actions are not binary role grants.
-    public const PROTECTED_CHECKOUT = [self::RequestPayment, self::ResumeOrdering];
+    public const PROTECTED_BILL_ACTIONS = [self::RequestPayment, self::ResumeOrdering, self::CancelOwnEmptyBills, self::CancelAnyEmptyBill];
 
-    public const SERVICE = [...self::SERVICE_ROLE_GRANTS, ...self::PROTECTED_CHECKOUT];
+    public const SERVICE = [...self::SERVICE_ROLE_GRANTS, ...self::PROTECTED_BILL_ACTIONS];
 
     public function isBranchScoped(): bool
     {

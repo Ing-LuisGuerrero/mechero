@@ -581,7 +581,7 @@ test('long employee and role names leave the warning, matrix and review actions 
         .click();
     const dialog = page.getByRole('dialog');
     const confirm = dialog.getByRole('button', { name: 'Assign role' });
-    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
     await expect(
         dialog.getByRole('heading', { name: /Assign Floor/ }),
     ).toBeInViewport({ ratio: 1 });
@@ -628,7 +628,7 @@ test('cancelling an optional Service access preview leaves the employee without 
     await expect(matrix.getByRole('listitem')).toHaveText([
         /Entry #\d+\s*All branches\. Includes current and future branches\.\s*Role added/,
     ]);
-    await matrix.getByRole('button', { name: 'Cancel' }).click();
+    await matrix.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(matrix).toHaveCount(0);
     await page.reload();
     await expect(page.getByText('No assigned roles.')).toBeVisible();
@@ -644,7 +644,13 @@ test('removing an ordinary entry role preserves the protected owner grant in the
     await page.goto('/casa-flora/employees');
     await submitPassword(page, 'matrix-owner@example.test');
     const profile = await openEmployee(page, 'Flora Reyes');
-    for (const action of ['Record bill request', 'Resume ordering']) {
+    const protectedActions = [
+        'Record bill request',
+        'Resume ordering',
+        'Cancel own empty bills',
+        'Cancel any empty bill',
+    ];
+    for (const action of protectedActions) {
         await expect(
             profile.getByText(action, { exact: true }).locator('..'),
         ).toContainText('6 of 6 branches');
@@ -681,7 +687,7 @@ test('removing an ordinary entry role preserves the protected owner grant in the
         .click();
     await matrix.getByText('Role details').click();
     await expect(matrix.getByRole('listitem')).toHaveText([protectedGrant]);
-    for (const action of ['Record bill request', 'Resume ordering']) {
+    for (const action of protectedActions) {
         await matrix
             .getByRole('button', { name: `North, ${action}: Has access` })
             .click();
@@ -691,6 +697,7 @@ test('removing an ordinary entry role preserves the protected owner grant in the
             ),
         ).toBeVisible();
     }
+    await expect(matrix.getByText(/assigned to other waiters/)).toBeVisible();
 });
 
 test('an owner can trace overlapping floor grants before cancelling and confirming a removal', async ({
@@ -711,6 +718,13 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     await cell('North, Record bill request: No access').click();
     await expect(matrix.getByText(/Roles cannot grant access/)).toBeVisible();
     await expect(cell('North, Resume ordering: No access')).toBeVisible();
+    await expect(
+        cell('North, Cancel own empty bills: No access'),
+    ).toBeVisible();
+    await cell('North, Cancel any empty bill: No access').click();
+    await expect(
+        matrix.getByText(/Only the active owner can cancel/),
+    ).toBeVisible();
     await cell('North, View floor: Has access').click();
     await matrix.getByText('Role details').click();
     const readers = matrix.getByRole('listitem');
@@ -747,7 +761,7 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     ]);
     await cell('South, View floor: Loses access').click();
     await expect(matrix.getByText(/is the only role/)).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(matrix).toHaveCount(0);
 
     await page.setViewportSize({ width: 375, height: 812 });
@@ -777,7 +791,7 @@ test('an owner can trace overlapping floor grants before cancelling and confirmi
     await page.reload();
     await role.getByText('Review assignment').click();
     await expect(cell('South, View floor: Gains access')).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     await page.goto('/casa-flora/employees');
     await openEmployee(page, 'Ana Cruz');
@@ -808,7 +822,7 @@ test('a custom floor role warns only about missing entry in the proposed assignm
     await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(6);
     await expect(
         page.getByRole('checkbox', {
-            name: /Record bill request|Resume ordering/,
+            name: /Record bill request|Resume ordering|Cancel .*empty bill/,
         }),
     ).toHaveCount(0);
     await page.getByLabel('Update guest count').uncheck();

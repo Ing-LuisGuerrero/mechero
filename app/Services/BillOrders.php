@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -34,15 +35,19 @@ final readonly class BillOrders
                 throw new AuthorizationException;
             }
             $details = $this->permissions->has($restaurant, $actor, AccessPermission::ViewBillDetails, $branch);
-            $assigned = $restaurant->memberships()->whereKey($bill->waiter_id)->where('user_id', $actor->id)->exists();
+            $member = $restaurant->memberships()->where('user_id', $actor->id)->sole();
+            $assigned = $member->id === $bill->waiter_id;
             $take = $assigned && $this->permissions->has($restaurant, $actor, AccessPermission::TakeOrders, $branch);
             $request = $assigned && $details && $this->permissions->has($restaurant, $actor, AccessPermission::RequestPayment, $branch);
             $resume = $assigned && $details && $this->permissions->has($restaurant, $actor, AccessPermission::ResumeOrdering, $branch);
+            $cancel = $details && $this->permissions->has($restaurant, $actor,
+                $assigned ? AccessPermission::CancelOwnEmptyBills : AccessPermission::CancelAnyEmptyBill, $branch);
             $allowed = match ($input->action) {
                 OrderAction::View => $details || ($take && ! $bill->awaiting_payment),
                 OrderAction::RequestPayment => $request,
                 OrderAction::ResumeOrdering => $resume,
                 OrderAction::Discard => $request && $take,
+                OrderAction::Cancel => $cancel,
                 default => $take,
             };
             if (! $allowed) {
@@ -56,24 +61,61 @@ final readonly class BillOrders
             }
             $offers = $take && (! $bill->awaiting_payment || $input->action === OrderAction::ResumeOrdering) ? $restaurant->publishedOffers() : collect();
             $result = match (true) {
-                $input->action === OrderAction::View => [],
+                $input->action === OrderAction::View, $input->action === OrderAction::Cancel => [],
                 in_array($input->action, [OrderAction::RequestPayment, OrderAction::ResumeOrdering, OrderAction::Discard], true) => $this->checkout($restaurant, $bill, $input, $this->snapshot($input->bill, true, $offers)),
                 (bool) $bill->awaiting_payment => ['issue' => 'bill-changed'],
                 $input->action === OrderAction::Send => $this->send($branch, $bill, $input, $draft, $offers),
                 default => $this->applyOnce($restaurant, $bill->waiter_id, $input, $draft->firstWhere('id', $input->line), $offers->get($input->product)),
             };
             $ticket = $this->snapshot($input->bill, $details, $offers);
+            // The restaurant lock protects the applied name. Read the version after any payment change.
+            $table = DB::table('dining_tables')->where('id', $bill->dining_table_id)->sole(['name', 'seating_version']);
+            if ($cancel && ! $bill->awaiting_payment && $ticket['rounds']->isEmpty()) {
+                $ticket['cancellationReview'] = hash('sha256', json_encode([
+                    $bill->id, $bill->dining_table_id, $table->name, $bill->waiter_id, $bill->guest_count, $ticket['review'],
+                ], JSON_THROW_ON_ERROR));
+            }
+            if ($input->action === OrderAction::Cancel) {
+                if ($input->review === ($ticket['cancellationReview'] ?? null)) {
+                    $this->cancel($member->id, $bill->dining_table_id, $input, $draft);
+
+                    return ['cancelled' => true];
+                }
+                $result = ['issue' => 'bill-changed'];
+            }
             $canOrder = $take && ! $bill->awaiting_payment;
             if ($bill->awaiting_payment ? $resume : $request) {
                 $ticket['checkoutReview'] = $this->checkoutReview($bill, $ticket);
             }
 
             return $result + $ticket + [
+                'tableName' => $table->name, 'seatingVersion' => $table->seating_version,
+                'guests' => $bill->guest_count,
                 'awaitingPayment' => (bool) $bill->awaiting_payment,
                 'canOrder' => $canOrder, 'currency' => $restaurant->currency,
                 'menu' => $canOrder ? $offers->map(fn ($offer, $id) => ['id' => $id] + $offer)->sortBy('name')->values() : [],
             ];
         }, 5);
+    }
+
+    /** @param Collection<int, stdClass> $draft */
+    private function cancel(int $actor, int $table, OrderInput $input, Collection $draft): void
+    {
+        $now = $this->clock->now()->format('Y-m-d H:i:s.u');
+        DB::table('bill_cancellations')->insert([
+            'bill_id' => $input->bill, 'cancelled_by' => $actor, 'cancelled_at' => $now,
+            'reason' => $input->reason->value, 'note' => $input->note,
+            'discarded_lines' => $draft->toJson(JSON_THROW_ON_ERROR),
+        ]);
+        $this->discard($input->bill, $draft);
+        DB::table('bills')->where('id', $input->bill)->update(['visit_ended_at' => $now]);
+        DB::table('dining_tables')->where('id', $table)->increment('seating_version');
+    }
+
+    /** @param Collection<int, stdClass> $draft */
+    private function discard(int $bill, Collection $draft): void
+    {
+        DB::table('order_lines')->where('bill_id', $bill)->whereNull('round_id')->whereIn('id', $draft->pluck('id'))->delete();
     }
 
     /** @param array<string, mixed> $ticket */
@@ -101,8 +143,9 @@ final readonly class BillOrders
         }
 
         if ($discard) {
-            DB::table('order_lines')->where('bill_id', $bill->id)->whereNull('round_id')
-                ->whereIn('id', $ticket['draft']->pluck('id'))->delete();
+            $this->discard($bill->id, $ticket['draft']);
+        } else {
+            DB::table('dining_tables')->where('id', $bill->dining_table_id)->increment('seating_version');
         }
         $bill->awaiting_payment = $input->action === OrderAction::RequestPayment;
         $bill->checkout_version++;
@@ -129,7 +172,8 @@ final readonly class BillOrders
     private function applyOnce(Team $restaurant, int $waiter, OrderInput $input, ?stdClass $line, ?array $offer): array
     {
         $key = ['bill_id' => $input->bill, 'operation' => $input->operation];
-        $fingerprint = hash('sha256', json_encode([$waiter, $input], JSON_THROW_ON_ERROR));
+        // Keep existing item receipts valid across the addition of cancellation fields.
+        $fingerprint = hash('sha256', json_encode([$waiter, Arr::except((array) $input, 'reason')], JSON_THROW_ON_ERROR));
         $receipt = DB::table('order_operations')->where($key)->first();
         if ($receipt) {
             abort_unless($receipt->fingerprint === $fingerprint, 409);

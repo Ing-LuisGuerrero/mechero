@@ -12,4 +12,5 @@ enum OrderAction: string
     case Discard = 'discard';
     case RequestPayment = 'request-payment';
     case ResumeOrdering = 'resume-ordering';
+    case Cancel = 'cancel';
 }

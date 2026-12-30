@@ -2,30 +2,28 @@ import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
-import type { Seating } from '@/components/service-floor';
+import type { OrderRequest } from '@/components/bill-orders';
+import type { FloorTable, Seating } from '@/components/service-floor';
 import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
 import { Button } from '@/components/ui/button';
+import { type Floor, withNewerSeating } from '@/lib/service-seating';
 import { index } from '@/routes/service';
 
 export default function ServiceBranch({
     session,
     revision,
     ...workspace
-}: Omit<WorkspaceProps, 'saveSeating' | 'orderRequest'> & {
-    session: string;
-    revision: string;
-}) {
+}: Floor &
+    Pick<WorkspaceProps, 'restaurant' | 'branch' | 'employee'> & {
+        session: string;
+        revision: string;
+    }) {
     const { url } = usePage();
-    const [floor, setFloor] =
-        useState<
-            Pick<
-                WorkspaceProps,
-                'sections' | 'tables' | 'canOpen' | 'preparation'
-            >
-        >(workspace);
+    const [floor, setFloor] = useState<Floor>(workspace);
     const generation = useRef(0);
+    const invalidated = useRef(0);
     const refreshFloor = useCallback(async () => {
         if (document.hidden) return;
         const current = ++generation.current;
@@ -47,8 +45,14 @@ export default function ServiceBranch({
                     window.location.reload();
                 return;
             }
-            const result = await response.json();
-            if (current === generation.current) setFloor(result);
+            const result: Floor = await response.json();
+            if (current <= invalidated.current) return;
+            const newestRequest = current === generation.current;
+            setFloor((latest) =>
+                newestRequest
+                    ? withNewerSeating(result, latest)
+                    : withNewerSeating(latest, result),
+            );
         } catch {
             // The next session check or visible poll retries the read, never the write.
         }
@@ -56,7 +60,7 @@ export default function ServiceBranch({
     useEffect(() => {
         const timer = window.setInterval(refreshFloor, 15000);
         return () => {
-            generation.current++;
+            invalidated.current = ++generation.current;
             window.clearInterval(timer);
         };
     }, [refreshFloor]);
@@ -75,20 +79,103 @@ export default function ServiceBranch({
             body: JSON.stringify(data),
         });
         if (!response.ok) {
-            if (path === 'orders' && response.status >= 500) throw response;
-            if (response.status !== 422) window.location.reload();
+            if (
+                response.status === 403 &&
+                'action' in data &&
+                data.action === 'cancel'
+            ) {
+                // Another tab may have ended this visit. Recheck access without
+                // reloading over unsaved edits to the next bill.
+                void refreshFloor();
+                throw response;
+            }
+            if (
+                response.status === 422 ||
+                (path === 'orders' && response.status >= 500)
+            )
+                throw response;
+            window.location.reload();
             throw new Error();
         }
         return response.json();
     }
+    // A poll during a write may already have seen the next party. Merge the
+    // receipt immediately rather than waiting for another floor read.
+    function applyFloor(result: Floor, current: number) {
+        setFloor((latest) =>
+            latest === floor ? result : withNewerSeating(latest, result),
+        );
+        if (current !== generation.current) void refreshFloor();
+    }
     async function saveSeating(party: Seating, signal: AbortSignal) {
+        // A read started before Save can already see a replacement visit.
         const current = ++generation.current;
         const result = await post('bills', party, signal);
-        // Keep a newer snapshot, but don't wait for a stalled read to show the change.
-        setFloor((latest) => (latest === floor ? result : latest));
-        if (current !== generation.current) void refreshFloor();
+        signal.throwIfAborted();
+        applyFloor(result, current);
         return result.updated ?? result.opened;
     }
+    const orderRequest: OrderRequest = async (data, signal) => {
+        // Even a read started before cancellation can see the next visit.
+        if (data.action === 'cancel') generation.current++;
+        const current = generation.current;
+        const orders = await post('orders', data, signal);
+        signal.throwIfAborted();
+        if (orders.cancelled) {
+            applyFloor(orders.floor, current);
+            return orders;
+        }
+
+        const sameBill = (row: FloorTable) =>
+            (row.orderBill ?? row.bill?.id) === data.bill;
+        const initial = floor.tables?.find(sameBill);
+        const orderBill = orders.canOrder ? data.bill : undefined;
+        setFloor((latest) => {
+            const table = latest.tables?.find(sameBill);
+            if (!table?.visit || orders.seatingVersion < table.seatingVersion)
+                return latest;
+            // Names and permissions can change without a new seating version.
+            // Don't undo a change the floor already saw while the ticket loaded.
+            if (
+                orders.seatingVersion === table.seatingVersion &&
+                (table.orderBill !== initial?.orderBill ||
+                    table.name !== initial?.name ||
+                    (table.orderBill === orderBill &&
+                        table.name === orders.tableName))
+            )
+                return latest;
+            const updated = {
+                ...table,
+                name: orders.tableName,
+                seatingVersion: orders.seatingVersion,
+                orderBill,
+                visit: {
+                    ...table.visit,
+                    guests: orders.guests,
+                    awaitingPayment: orders.awaitingPayment || undefined,
+                    editableId: orders.awaitingPayment
+                        ? undefined
+                        : table.visit.editableId,
+                },
+            };
+            return {
+                ...latest,
+                tables: latest.tables?.map((row) =>
+                    row === table ? updated : row,
+                ),
+            };
+        });
+        // Only the floor can refresh other affected tables and guest editing.
+        if (
+            initial?.visit &&
+            orders.seatingVersion >= initial.seatingVersion &&
+            (initial.orderBill !== orderBill ||
+                initial.name !== orders.tableName ||
+                !!initial.visit.awaitingPayment !== orders.awaitingPayment)
+        )
+            void refreshFloor();
+        return orders;
+    };
     return (
         <>
             <Head title="Service" />
@@ -100,43 +187,7 @@ export default function ServiceBranch({
                 {...floor}
                 personalSession={session}
                 saveSeating={saveSeating}
-                orderRequest={async (data, signal) => {
-                    const orders = await post('orders', data, signal);
-                    const table = floor.tables?.find(
-                        (row) => row.bill?.id === data.bill,
-                    );
-                    if (
-                        !signal.aborted &&
-                        table &&
-                        !!table.visit?.awaitingPayment !==
-                            orders.awaitingPayment
-                    ) {
-                        // Apply the ticket identity before accepting new input. A late
-                        // floor refresh for this transition must not remount the menu.
-                        setFloor((latest) => ({
-                            ...latest,
-                            tables: latest.tables?.map((row) =>
-                                row.bill?.id === data.bill && row.visit
-                                    ? {
-                                          ...row,
-                                          orderBill: orders.canOrder
-                                              ? data.bill
-                                              : undefined,
-                                          visit: {
-                                              ...row.visit,
-                                              awaitingPayment:
-                                                  orders.awaitingPayment ||
-                                                  undefined,
-                                              editableId: undefined,
-                                          },
-                                      }
-                                    : row,
-                            ),
-                        }));
-                        void refreshFloor();
-                    }
-                    return orders;
-                }}
+                orderRequest={orderRequest}
             >
                 <Button asChild variant="ghost" className="h-12">
                     <a href={index.url()} title="Switch branch">

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Data\OrderInput;
 use App\Data\Seating;
+use App\Enums\OrderAction;
 use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\ServiceTerminal;
@@ -66,6 +67,17 @@ final class TerminalSessions
         abort_if(($seating || $order || $stations !== null) && ! $activity, 409);
 
         return DB::transaction(function () use ($restaurant, $credential, $activity, $seating, $order, $automaticRetry, $stations) {
+            $cancelling = $order?->action === OrderAction::Cancel;
+            $lockedActor = null;
+            if ($cancelling) {
+                // Lock the account before the restaurant, as in personal Service. This lookup only
+                // locates the actor; the locked device, session and membership must still agree.
+                $lockedActor = User::query()->whereIn('id', $restaurant->memberships()->select('team_members.user_id')
+                    ->join('terminal_employee_sessions', 'terminal_employee_sessions.membership_id', '=', 'team_members.id')
+                    ->join('service_terminals', 'service_terminals.id', '=', 'terminal_employee_sessions.terminal_id')
+                    ->where('credential_hash', hash('sha256', $credential))->where('screen_version', $activity))
+                    ->sharedLock()->first();
+            }
             [$current, $device, $branch] = $this->employees->context($restaurant, $credential, true);
             $context = ['branch' => $branch->label(), 'restaurant' => $current->name];
             $query = DB::table('terminal_employee_sessions')->where('terminal_id', $device->id);
@@ -75,8 +87,9 @@ final class TerminalSessions
             }
             if ($session && $device->screen_version) {
                 $member = $current->memberships()->whereKey($session->membership_id)->sharedLock()->first();
-                $actor = $member?->user;
-                $valid = $member && $actor && $this->permissions->hasAvailableServiceAccess($current, $actor, $branch)
+                $actor = $cancelling ? $lockedActor : $member?->user;
+                $valid = $member && $actor && $member->user_id === $actor->id
+                    && $this->permissions->hasAvailableServiceAccess($current, $actor, $branch)
                     && $session->binding === $this->binding($member, $actor, $device, $branch);
                 $now = $this->clock->now();
                 abort_unless($device->status($now) === 'authorized', 403);
@@ -91,7 +104,7 @@ final class TerminalSessions
                         $query->update(['idle_expires_at' => $deadline->format('Y-m-d H:i:s.u')]);
                     }
 
-                    return $context + ['names' => [], 'actor' => [
+                    $screen = $context + ['names' => [], 'actor' => [
                         'name' => $actor->name,
                         'screen' => $device->screen_version,
                         'remaining' => (int) $now->diffInMilliseconds($deadline),
@@ -99,6 +112,10 @@ final class TerminalSessions
                         ...($seating ? $this->workspace->saveSeating($current, $actor, $branch, $seating)
                             : $this->workspace->sections($current, $actor, $branch)),
                     ]];
+                    // Waiting for the visit lock may have consumed the rest of the session.
+                    abort_if($cancelling && ! $this->clock->now()->lt($deadline), 409);
+
+                    return $screen;
                 }
                 $query->delete();
             }

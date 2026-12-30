@@ -162,8 +162,14 @@ function CellDetail({
         'orders:take': 'take orders',
         'bills:request-payment': 'record a guest’s bill request',
         'bills:resume-ordering': 'resume ordering',
+        'bills:cancel-own-empty': 'cancel their own empty bills',
+        'bills:cancel-any-empty': 'cancel any empty bill',
     }[permission];
     function explanation() {
+        if (permission === 'bills:cancel-any-empty')
+            return after.length
+                ? 'Protected owner grant · All current and future branches. Includes tables assigned to other waiters.'
+                : 'Only the active owner can cancel another waiter’s empty bill. Roles cannot grant access.';
         if (!configurable)
             return after.length
                 ? 'Protected owner grant · All current and future branches. Applies only to tables assigned to the owner.'
@@ -344,6 +350,9 @@ function impact(changed: Cell[], total: number, employee: string) {
             'bills:request-payment':
                 'permission to record a guest’s bill request',
             'bills:resume-ordering': 'permission to resume ordering',
+            'bills:cancel-own-empty':
+                'permission to cancel their own empty bills',
+            'bills:cancel-any-empty': 'permission to cancel any empty bill',
         }[cell.permission];
         const retained = cell.before.length && cell.after.length;
         const verb = retained ? 'keeps' : cell.after.length ? 'gains' : 'loses';
