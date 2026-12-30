@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
 
@@ -18,6 +19,7 @@ use LogicException;
  * @property bool|null $queued_active
  */
 #[Fillable(['name'])]
+#[Hidden(['seating_version'])]
 class DiningTable extends Model
 {
     public const MAX_CAPACITY = 99;
@@ -239,6 +241,7 @@ class DiningTable extends Model
         }
         if ($this->queued_active !== null) {
             $this->is_active = $this->queued_active;
+            $this->seating_version++;
             $this->applied_at = $now;
             $this->queued_active = null;
         }

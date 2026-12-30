@@ -19,6 +19,8 @@ export const servicePermissions = [
     ...serviceRoleGrants,
     'bills:request-payment',
     'bills:resume-ordering',
+    'bills:cancel-own-empty',
+    'bills:cancel-any-empty',
 ] as const;
 
 export const permissions = {
@@ -34,6 +36,8 @@ export const permissions = {
     'tickets:view': 'View tickets',
     'bills:request-payment': 'Record bill request',
     'bills:resume-ordering': 'Resume ordering',
+    'bills:cancel-own-empty': 'Cancel own empty bills',
+    'bills:cancel-any-empty': 'Cancel any empty bill',
     'employees:view': 'View employees',
     'employees:invite': 'Invite employees',
     'roles:view': 'View roles',

@@ -87,22 +87,28 @@ it('preserves a seated party but rejects stale seating after an effective deacti
     $table = $this->branch->tables()->create(['name' => '5']);
     $table->forceFill(['is_active' => true, 'applied_at' => $this->period])->save();
     $this->table = $table;
+    $workspace = app(ServiceWorkspace::class);
+    $floor = fn () => $workspace->sections($this->restaurant, $this->owner, $this->branch->fresh());
+    $available = $floor()['tables'][0];
+    $party = new Seating($table->id, 6, seatingVersion: $available['seatingVersion']);
+    $seat = fn () => DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), $party));
     ($this->draft)(false);
     ($this->queue)($table);
     $cutoff = ($this->cutoff)();
-    $workspace = app(ServiceWorkspace::class);
-    $floor = fn () => $workspace->sections($this->restaurant, $this->owner, $this->branch->fresh());
-    $seat = fn () => DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, 6)));
-    expect($floor()['tables'][0]['name'])->toBe('5');
+    expect($available['name'])->toBe('5')
+        ->and($floor()['tables'][0]['seatingVersion'])->toBe($available['seatingVersion']);
     if ($seatFirst) {
+        $configuration = ($this->reviewTable)($table);
         $before = $seat()['tables'][0];
-        expect($before['visit']['inactive'])->toBeFalse();
+        expect($before['visit']['inactive'])->toBeFalse()
+            ->and(($this->reviewTable)($table))->toBe($configuration);
     }
     $this->post($this->cutoffUrl, $cutoff)->assertSessionHasNoErrors();
     $after = $seat();
     expect($after['opened'])->toBeFalse();
     if ($seatFirst) {
         expect($after['tables'][0]['bill'])->toBe($before['bill'])
+            ->and($after['tables'][0]['seatingVersion'])->toBeGreaterThan($before['seatingVersion'])
             ->and($after['tables'][0]['visit'])->toMatchArray(['guests' => 6, 'inactive' => true]);
         $correct = fn (int $previous, int $guests) => DB::transaction(fn () => $workspace->saveSeating(
             $this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, $guests, $before['bill']['id'], $previous),
@@ -117,6 +123,17 @@ it('preserves a seated party but rejects stale seating after an effective deacti
         $this->assertDatabaseEmpty('bills');
     }
     expect(array_column($floor()['tables'], 'name'))->toBe(['Terrace']);
+    $hidden = $floor()['hiddenTableVersions'][$table->id] ?? 0;
+    expect($hidden)->toBeGreaterThan($available['seatingVersion']);
+
+    ($this->draft)(true);
+    ($this->queue)($table);
+    $this->post($this->cutoffUrl, ($this->cutoff)())->assertSessionHasNoErrors();
+    $reopened = $seat();
+    expect($reopened['opened'])->toBeFalse()
+        ->and($reopened['tables'][0]['seatingVersion'])->toBeGreaterThan($hidden);
+    $fresh = new Seating($table->id, 4, seatingVersion: $reopened['tables'][0]['seatingVersion']);
+    expect(DB::transaction(fn () => $workspace->saveSeating($this->restaurant, $this->owner, $this->branch->fresh(), $fresh))['opened'])->toBeTrue();
 })->with([true, false]);
 
 it('rejects invalid capacities without creating a table or overwriting the current value, queue or draft', function (string $capacity) {

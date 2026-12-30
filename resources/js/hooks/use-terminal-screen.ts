@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Seating } from '@/components/service-floor';
-import type { WorkspaceProps } from '@/components/service-workspace';
-import type { Orders, OrderRequest } from '@/components/bill-orders';
+import type { OrderRequest } from '@/components/bill-orders';
 import { terminalRequest } from '@/lib/browser-mode';
+import { type Floor, withNewerSeating } from '@/lib/service-seating';
 import { randomUuid } from '@/lib/uuid';
 
 type Screen = {
@@ -11,24 +11,31 @@ type Screen = {
     branch: string;
     names: { name: string; selection: string }[];
     actor:
-        | (Pick<
-              WorkspaceProps,
-              'sections' | 'tables' | 'canOpen' | 'preparation'
-          > & {
+        | (Floor & {
               name: string;
               screen: string;
               remaining: number;
               opened?: boolean;
               updated?: boolean;
-              orders?: Orders;
+              orders?: Awaited<ReturnType<OrderRequest>>;
           })
         | null;
 };
 
-type TerminalSeating = Seating & {
+function mergeSeating(screen: Screen | null, other: Screen | null) {
+    if (!screen?.actor || screen.actor.screen !== other?.actor?.screen)
+        return screen;
+    const actor = withNewerSeating(screen.actor, other.actor);
+    return actor === screen.actor ? screen : { ...screen, actor };
+}
+
+type TerminalBillRequest = {
     screen: string;
     signal: AbortSignal;
-};
+} & (
+    | Seating
+    | { order: Parameters<OrderRequest>[0] & { automatic_retry?: true } }
+);
 
 // A version is not a credential. Never store names, PINs or work in the browser.
 const locking = 'mechero-terminal-lock';
@@ -44,7 +51,9 @@ export function useTerminalScreen() {
     const deadline = useRef(0);
     const expiry = useRef<number>(undefined);
     const writing = useRef(false);
-    const opening = useRef<number>(undefined);
+    const opening = useRef<{ generation: number; cancelling?: number }>(
+        undefined,
+    );
 
     const hide = useCallback(() => {
         generation.current++;
@@ -58,23 +67,32 @@ export function useTerminalScreen() {
 
     const check = useCallback(
         async function check(
-            activity?:
-                | string
-                | TerminalSeating
-                | { screen: string; order: object; signal: AbortSignal },
+            activity?: string | TerminalBillRequest,
             message = '',
         ) {
             if (document.hidden || writing.current) return;
-            // A bill operation returns the whole screen. Only a reset can supersede it.
-            if (opening.current === generation.current) return;
+            const billRequest = typeof activity === 'object';
+            const order =
+                billRequest && 'order' in activity ? activity.order : undefined;
+            // A poll can release the table before the cancellation receipt arrives.
+            // Keep the old visit locked without blocking work on another bill.
+            const active = opening.current;
+            if (active?.generation === generation.current) {
+                if (!billRequest || !active.cancelling) return;
+                const bill = 'visit' in activity ? activity.visit : order?.bill;
+                if (bill === active.cancelling) return;
+            }
             const current = ++generation.current;
             const started = Date.now();
-            const seating = typeof activity === 'object';
             let result: Response | undefined;
             let readingBody = false;
             try {
-                if (seating) {
-                    opening.current = current;
+                if (billRequest) {
+                    opening.current = {
+                        generation: current,
+                        cancelling:
+                            order?.action === 'cancel' ? order.bill : undefined,
+                    };
                     const { signal, ...party } = activity;
                     result =
                         'order' in party
@@ -93,7 +111,23 @@ export function useTerminalScreen() {
                 readingBody = true;
                 const next: Screen = await result.json();
                 readingBody = false;
-                if (current !== generation.current || document.hidden) return;
+                if (document.hidden) return;
+                if (current !== generation.current) {
+                    if (Date.now() >= deadline.current) return;
+                    // An earlier poll can see a later visit. A late receipt can
+                    // confirm its own cancellation. Neither can renew a session.
+                    if (!billRequest)
+                        setScreen((active) => mergeSeating(active, next));
+                    else if (
+                        next.actor?.screen === activity.screen &&
+                        next.actor.orders &&
+                        'cancelled' in next.actor.orders
+                    ) {
+                        setScreen((active) => mergeSeating(active, next));
+                        return next.actor.orders;
+                    }
+                    return;
+                }
                 window.clearTimeout(expiry.current);
                 setRetry('');
                 setError(message);
@@ -117,14 +151,14 @@ export function useTerminalScreen() {
                         void check();
                     }, delay);
                 }
-                setScreen(next);
+                setScreen((active) => mergeSeating(next, active));
                 return (
                     next.actor?.orders ??
                     next.actor?.updated ??
                     next.actor?.opened
                 );
             } catch (error) {
-                if (seating) {
+                if (billRequest) {
                     if (
                         current === generation.current &&
                         !activity.signal.aborted
@@ -140,10 +174,14 @@ export function useTerminalScreen() {
                             );
                             throw error;
                         }
-                        // Recheck identity without dropping an edit on a lost response.
+                        // Recheck identity without dropping an edit on a validation error or lost response.
                         if (
                             'order' in activity &&
-                            (!result || readingBody || result.status >= 500)
+                            (!result ||
+                                readingBody ||
+                                (order?.action === 'cancel' &&
+                                    result.status === 422) ||
+                                result.status >= 500)
                         )
                             opening.current = undefined;
                         else hide();
@@ -158,7 +196,8 @@ export function useTerminalScreen() {
                 hide();
                 setError('Service is unavailable on this terminal.');
             } finally {
-                if (opening.current === current) opening.current = undefined;
+                if (opening.current?.generation === current)
+                    opening.current = undefined;
             }
         },
         [hide],

@@ -1020,7 +1020,9 @@ test('personal Service and a stale terminal see the same party without exposing 
     await seat(personal).click();
     await committed.promise;
     await seat(page).click();
-    await expect(page.getByText(/no longer available/)).toBeVisible();
+    await expect(
+        page.getByText('Table 2 changed. Check the updated floor.'),
+    ).toBeVisible();
     await observer.getByRole('button', { name: 'List' }).click();
     await expect(observer.getByText('2 free / 3 total')).toBeVisible();
     await expect(observer.getByText(/7 guests/)).toBeVisible();
@@ -1581,6 +1583,235 @@ test('the assigned owner reviews unsent dishes and resumes the same bill across 
     await personal.close();
 });
 
+function addServiceTable(name: string) {
+    sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active)
+        SELECT branch_id, '${name}', CURRENT_TIMESTAMP, 1 FROM dining_tables WHERE name='Window'
+        AND branch_id IN (SELECT branches.id FROM branches JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre')`);
+}
+
+const button = (tab: Page, name: string) =>
+    tab.getByRole('button', { name, exact: true });
+
+async function openBill(tab: Page, table: string, guests: string) {
+    await button(tab, `Open bill · ${table}`).click();
+    await tab.getByLabel('Guest count').fill(guests);
+    await button(tab, 'Open bill').click();
+    await expect(button(tab, `Open menu · ${table}`)).toBeEnabled();
+}
+
+async function startOwnerVisit(page: Page, table: string) {
+    addServiceTable(table);
+    await signIn(page, '/service-login', 'terminal@example.test');
+    await page.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    await openBill(page, table, '2');
+}
+
+async function reviewCancellation(tab: Page, table: string) {
+    await button(tab, `Open menu · ${table}`).click();
+    await reviewOrder(tab);
+    await button(tab, 'Cancel bill').click();
+    await tab.getByLabel('Duplicate seating').check();
+    return button(tab, 'Confirm cancellation');
+}
+
+async function cancelBill(tab: Page, table: string) {
+    const confirm = await reviewCancellation(tab, table);
+    await confirm.click({ delay: 1350 });
+    await expect(tab.getByText(`cancelled · Table ${table}`)).toBeVisible();
+}
+
+test('owners must give a reason and review the latest unsent items in both Service modes', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    test.setTimeout(60000);
+    addServiceTable('Fountain');
+    const personal = await browser.newPage({
+        baseURL,
+        ignoreHTTPSErrors: true,
+    });
+    const waiter = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await openService(page, personal);
+    await unlock(page, 'Inés Luna', '731905');
+    await signIn(personal, '/service-login', 'terminal@example.test');
+    await signIn(waiter, '/service-login', 'mario-cruz@example.test');
+    for (const tab of [personal, waiter])
+        await tab.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    for (const owner of [page, personal]) {
+        await owner.reload();
+        await openBill(owner, 'Fountain', '3');
+        await button(owner, 'Open menu · Fountain').click();
+        await reviewOrder(owner);
+        await button(owner, 'Cancel bill').click();
+        const confirm = button(owner, 'Confirm cancellation');
+        await expect(confirm).toBeDisabled();
+        await owner.getByLabel('Opened by mistake').check();
+        await button(owner, 'Back to order').click();
+        await button(owner, 'Cancel bill').click();
+        await expect(owner.getByLabel('Opened by mistake')).not.toBeChecked();
+        await owner.getByLabel('Other', { exact: true }).check();
+        const note = owner.getByLabel('Note (required)');
+        await note.fill('   ');
+        await expect(confirm).toBeDisabled();
+        await note.fill('Moved to the patio');
+        const sent = owner.waitForRequest(
+            (r) =>
+                r.url().endsWith('/orders') &&
+                r.postDataJSON().action === 'cancel',
+        );
+        await confirm.click({ delay: 1350 });
+        const original = await sent;
+        await expect(
+            owner.getByText(/cancelled · Table Fountain/),
+        ).toBeVisible();
+        await expect(button(owner, 'Open bill · Fountain')).toBeEnabled();
+
+        await waiter.reload();
+        await openBill(waiter, 'Fountain', '3');
+        await button(waiter, 'Open menu · Fountain').click();
+        await button(waiter, 'Quick add Burger').click();
+        await reviewOrder(waiter);
+        await expect(waiter.getByText('1 × Burger')).toBeVisible();
+        await expect(button(waiter, 'Cancel bill')).toHaveCount(0);
+
+        const replay = await owner.request.post(original.url(), {
+            headers: original.headers(),
+            data: original.postData()!,
+        });
+        expect(replay.status()).toBe(403);
+        await owner.reload();
+        await button(owner, 'View bill details · Fountain').click();
+        await button(owner, 'Cancel bill').click();
+        await expect(owner.getByText(/Bill #\d+ · Mario Cruz/)).toBeVisible();
+        await expect(owner.getByText('1 × Burger')).toBeVisible();
+        const discard = button(owner, 'Discard items and cancel bill');
+        await owner.getByLabel('Duplicate seating').check();
+        await button(waiter, 'Increase Burger').click();
+        await expect(waiter.getByText('2 × Burger')).toBeVisible();
+        await discard.click({ delay: 1350 });
+        await expect(owner.getByText(/This bill changed/)).toBeVisible();
+        await expect(owner.getByText('2 × Burger')).toBeVisible();
+        await button(owner, 'Review changes').click();
+        await button(owner, 'Cancel bill').click();
+        await expect(discard).toBeDisabled();
+        await owner.getByLabel('Duplicate seating').check();
+        if (owner === personal)
+            sql("UPDATE dining_tables SET is_active=0 WHERE name='Fountain'");
+        await discard.click({ delay: 1350 });
+        await expect(
+            owner.getByText(/cancelled · Table Fountain/),
+        ).toBeVisible();
+        await expect(
+            owner.getByRole('heading', { name: 'Tables' }),
+        ).toBeVisible();
+        await expect(button(owner, 'Open bill · Fountain')).toHaveCount(
+            owner === personal ? 0 : 1,
+        );
+        await expect(button(owner, 'View bill details · Fountain')).toHaveCount(
+            0,
+        );
+    }
+    await waiter.close();
+    await personal.close();
+});
+
+test('a stale guest correction cannot follow a cancelled bill into the next visit', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Gazebo');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    await page.route('**/bills', (route) =>
+        route.request().method() === 'GET' ? route.abort() : route.continue(),
+    );
+    const menu = button(page, 'Open menu · Gazebo');
+    await menu.press('Shift+Enter');
+    await page.getByLabel('Guest count', { exact: true }).fill('5');
+    await cancelBill(peer, 'Gazebo');
+    // Even the previous guest count matches: only the visit ID distinguishes the parties.
+    await openBill(peer, 'Gazebo', '2');
+    await button(page, 'Save').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/This table changed/)).toBeVisible();
+    await expect(
+        page.getByRole('listitem').filter({ has: menu }),
+    ).toContainText('2 guests');
+});
+
+test('a guest count change invalidates the cancellation confirmation', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Sunroom');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const confirm = await reviewCancellation(page, 'Sunroom');
+    await page.route('**/bills', (route) => route.fulfill({ status: 503 }));
+    await button(peer, 'Open menu · Sunroom').press('Shift+Enter');
+    await peer.getByLabel('Guest count', { exact: true }).fill('7');
+    await button(peer, 'Save').click();
+    await expect(peer.getByRole('dialog')).toHaveCount(0);
+    await confirm.click({ delay: 1350 });
+    await expect(page.getByText(/This bill changed/)).toBeVisible();
+    await button(page, 'Review changes').click();
+    await button(page, 'Cancel bill').click();
+    await expect(page.getByRole('complementary')).toContainText('7 guests');
+    await expect(page.getByLabel('Duplicate seating')).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+});
+
+test('even a free preparation round prevents cancellation of a previously empty bill', async ({
+    page,
+    context,
+}) => {
+    await startOwnerVisit(page, 'Hyacinth');
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const confirm = await reviewCancellation(page, 'Hyacinth');
+    sql(`INSERT INTO products(restaurant_id, name, category_id, currency, price, published)
+        SELECT restaurant_id, 'Bread', category_id, currency, 0,
+            json_set(published, '$.name', 'Bread', '$.price', '0.00')
+        FROM products WHERE name='Burger' AND restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`);
+    try {
+        await button(peer, 'Open menu · Hyacinth').click();
+        await button(peer, 'Quick add Bread').click();
+        await reviewOrder(peer);
+        await hold(peer, 'Send to preparation · 0.00');
+        await expect(peer.getByText('Unsent · 0')).toBeVisible();
+        await expect(button(peer, 'Cancel bill')).toHaveCount(0);
+    } finally {
+        sql(
+            `UPDATE products SET published=NULL WHERE name='Bread' AND restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`,
+        );
+    }
+    await confirm.click({ delay: 1350 });
+    await expect(page.getByText('1 × Bread')).toBeVisible();
+    await expect(button(page, 'Cancel bill')).toHaveCount(0);
+});
+
+test('Check bill reads an uncertain cancellation without repeating it', async ({
+    page,
+}) => {
+    await startOwnerVisit(page, 'Mulberry');
+    const confirm = await reviewCancellation(page, 'Mulberry');
+    const actions: string[] = [];
+    await page.route('**/orders', (route) => {
+        const action = route.request().postDataJSON().action;
+        actions.push(action);
+        if (action === 'cancel') return route.fulfill({ status: 503 });
+        return route.continue();
+    });
+    await confirm.click({ delay: 1350 });
+    await button(page, 'Check bill').click();
+    await expect(button(page, 'Cancel bill')).toBeEnabled();
+    expect(actions).toEqual(['cancel', 'view']);
+    await button(page, 'Cancel bill').click();
+    await expect(page.getByLabel('Duplicate seating')).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+});
+
 test('a narrow menu identifies the table and returns to its place in either layout', async ({
     page,
 }) => {
@@ -1855,8 +2086,8 @@ test('table history follows the active visit and reader across reuse, revocation
         await expect(
             timeline(page).getByRole('button', { name: 'Close' }),
         ).toBeInViewport();
-        releaseTable('10');
         await owner.reload();
+        await cancelBill(owner, '10');
         await seat(owner, '10', '6');
         await expect(page.getByText('Guest count · 4 → 3')).toHaveCount(0, {
             timeout: 10000,
@@ -1900,6 +2131,7 @@ test('table history follows the active visit and reader across reuse, revocation
         await expect(page.getByText('Opened by Ana López')).toHaveCount(0);
         await click(page, 'View bill details · 10');
         await expect(page.getByText(/Bill #/)).toBeVisible();
+        await expect(button(page, 'Cancel bill')).toHaveCount(0);
         await expect(
             page.getByRole('button', { name: /View table history/ }),
         ).toHaveCount(0);

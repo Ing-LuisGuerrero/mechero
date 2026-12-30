@@ -35,12 +35,22 @@ class PersonalServiceController extends Controller
 
         try {
             return response()->json($sessions->withAccess($team, $location, $credential,
-                fn (User $actor, Team $current, Branch $destination) => match (true) {
-                    $visit !== null => $workspace->history($current, $actor, $destination, $visit),
-                    $request->routeIs('service.tickets') => $workspace->tickets($current, $actor, $destination, TicketSelection::from($request)),
-                    $order !== null => $orders->handle($current, $actor, $destination, $order),
-                    $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating),
-                    default => $workspace->sections($current, $actor, $destination),
+                function (User $actor, Team $current, Branch $destination) use ($request, $workspace, $order, $orders, $seating, $visit) {
+                    if ($order !== null) {
+                        $result = $orders->handle($current, $actor, $destination, $order);
+                        if ($result['cancelled'] ?? false) {
+                            $result['floor'] = $workspace->sections($current, $actor, $destination);
+                        }
+
+                        return $result;
+                    }
+
+                    return match (true) {
+                        $visit !== null => $workspace->history($current, $actor, $destination, $visit),
+                        $request->routeIs('service.tickets') => $workspace->tickets($current, $actor, $destination, TicketSelection::from($request)),
+                        $seating !== null => $workspace->saveSeating($current, $actor, $destination, $seating),
+                        default => $workspace->sections($current, $actor, $destination),
+                    };
                 }));
         } catch (ServiceSignInRequired) {
             abort(403);

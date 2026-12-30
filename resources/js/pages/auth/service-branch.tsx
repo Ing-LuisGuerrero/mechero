@@ -7,6 +7,7 @@ import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
 import { Button } from '@/components/ui/button';
+import { type Floor, withNewerSeating } from '@/lib/service-seating';
 import { index } from '@/routes/service';
 
 export default function ServiceBranch({
@@ -18,14 +19,9 @@ export default function ServiceBranch({
     revision: string;
 }) {
     const { url } = usePage();
-    const [floor, setFloor] =
-        useState<
-            Pick<
-                WorkspaceProps,
-                'sections' | 'tables' | 'canOpen' | 'preparation'
-            >
-        >(workspace);
+    const [floor, setFloor] = useState<Floor>(workspace);
     const generation = useRef(0);
+    const invalidated = useRef(0);
     const refreshFloor = useCallback(async () => {
         if (document.hidden) return;
         const current = ++generation.current;
@@ -47,8 +43,14 @@ export default function ServiceBranch({
                     window.location.reload();
                 return;
             }
-            const result = await response.json();
-            if (current === generation.current) setFloor(result);
+            const result: Floor = await response.json();
+            if (current <= invalidated.current) return;
+            const newestRequest = current === generation.current;
+            setFloor((latest) =>
+                newestRequest
+                    ? withNewerSeating(result, latest)
+                    : withNewerSeating(latest, result),
+            );
         } catch {
             // The next session check or visible poll retries the read, never the write.
         }
@@ -56,7 +58,7 @@ export default function ServiceBranch({
     useEffect(() => {
         const timer = window.setInterval(refreshFloor, 15000);
         return () => {
-            generation.current++;
+            invalidated.current = ++generation.current;
             window.clearInterval(timer);
         };
     }, [refreshFloor]);
@@ -75,18 +77,29 @@ export default function ServiceBranch({
             body: JSON.stringify(data),
         });
         if (!response.ok) {
+            if ('action' in data && data.action === 'cancel') {
+                // The bill may have ended while the next party started ordering.
+                if (response.status === 403) void refreshFloor();
+                if (response.status === 403 || response.status === 422)
+                    throw response;
+            }
             if (path === 'orders' && response.status >= 500) throw response;
             if (response.status !== 422) window.location.reload();
             throw new Error();
         }
         return response.json();
     }
+    function applyFloor(result: Floor, current: number) {
+        // Keep a newer snapshot, but don't wait for a stalled read to show the change.
+        setFloor((latest) =>
+            latest === floor ? result : withNewerSeating(latest, result),
+        );
+        if (current !== generation.current) void refreshFloor();
+    }
     async function saveSeating(party: Seating, signal: AbortSignal) {
         const current = ++generation.current;
         const result = await post('bills', party, signal);
-        // Keep a newer snapshot, but don't wait for a stalled read to show the change.
-        setFloor((latest) => (latest === floor ? result : latest));
-        if (current !== generation.current) void refreshFloor();
+        applyFloor(result, current);
         return result.updated ?? result.opened;
     }
     return (
@@ -101,33 +114,50 @@ export default function ServiceBranch({
                 personalSession={session}
                 saveSeating={saveSeating}
                 orderRequest={async (data, signal) => {
+                    if (data.action === 'cancel') generation.current++;
+                    const current = generation.current;
                     const orders = await post('orders', data, signal);
+                    if (orders.cancelled) {
+                        applyFloor(orders.floor, current);
+                        return orders;
+                    }
                     const table = floor.tables?.find(
                         (row) => row.bill?.id === data.bill,
                     );
                     if (
                         !signal.aborted &&
                         table &&
-                        !!table.visit?.awaitingPayment !==
-                            orders.awaitingPayment
+                        (orders.seatingVersion > table.seatingVersion ||
+                            table.name !== orders.tableName ||
+                            !!table.visit?.awaitingPayment !==
+                                orders.awaitingPayment)
                     ) {
                         // Apply the ticket identity before accepting new input. A late
                         // floor refresh for this transition must not remount the menu.
                         setFloor((latest) => ({
                             ...latest,
                             tables: latest.tables?.map((row) =>
-                                row.bill?.id === data.bill && row.visit
+                                row.bill?.id === data.bill &&
+                                row.visit &&
+                                orders.seatingVersion >= row.seatingVersion &&
+                                (row.name === table.name ||
+                                    orders.seatingVersion > row.seatingVersion)
                                     ? {
                                           ...row,
+                                          name: orders.tableName,
+                                          seatingVersion: orders.seatingVersion,
                                           orderBill: orders.canOrder
                                               ? data.bill
                                               : undefined,
                                           visit: {
                                               ...row.visit,
+                                              guests: orders.guests,
                                               awaitingPayment:
                                                   orders.awaitingPayment ||
                                                   undefined,
-                                              editableId: undefined,
+                                              editableId: orders.awaitingPayment
+                                                  ? undefined
+                                                  : row.visit.editableId,
                                           },
                                       }
                                     : row,

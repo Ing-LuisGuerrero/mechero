@@ -78,6 +78,7 @@ it('traces protected and assigned Service grants independently as branches and r
         ->where('employees.1.serviceSources.2.sources', [
             'service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [],
             'orders:take' => [], 'bills:view-own-history' => [], 'bills:view-any-history' => [], 'bills:request-payment' => [], 'bills:resume-ordering' => [],
+            'bills:cancel-own-empty' => [], 'bills:cancel-any-empty' => [],
         ]));
     $this->roles->remove($team, $this->owner, $this->owner, $floor);
     $this->get($url)->assertInertia(fn ($page) => $page
@@ -85,7 +86,7 @@ it('traces protected and assigned Service grants independently as branches and r
         ->where('employees.0.serviceSources.2.sources', [
             'service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'],
             'orders:take' => ['owner'], 'bills:view-own-history' => ['owner'], 'bills:view-any-history' => ['owner'],
-            'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner'],
+            'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner'], 'bills:cancel-own-empty' => ['owner'], 'bills:cancel-any-empty' => ['owner'],
         ]));
 });
 

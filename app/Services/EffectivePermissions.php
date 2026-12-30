@@ -127,7 +127,7 @@ class EffectivePermissions
 
     public function grants(RoleSnapshot $role, AccessPermission $permission, ?Branch $branch): bool
     {
-        if (in_array($permission, AccessPermission::PROTECTED_CHECKOUT, true)) {
+        if (in_array($permission, AccessPermission::PROTECTED_BILL_ACTIONS, true)) {
             return false;
         }
         $grant = $role->grants[$permission->value] ?? null;

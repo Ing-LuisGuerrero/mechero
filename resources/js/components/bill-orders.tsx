@@ -50,16 +50,30 @@ type Change = { line: number; version: number } & (
     | { action: 'remove' }
     | ({ action: 'edit' } & Dish)
 );
+const cancellationReasons = {
+    'opened-by-mistake': 'Opened by mistake',
+    'guests-left-before-ordering': 'Guests left before ordering',
+    'duplicate-seating': 'Duplicate seating',
+    other: 'Other',
+};
 type Operation =
     | Change
     | { action: 'view' }
+    | { action: 'cancel'; review: string; reason: string; note: string | null }
     | {
           action: 'send' | 'discard' | 'request-payment' | 'resume-ordering';
           review: string;
       }
     | ({ action: 'add'; product: number } & Dish);
-type TicketOperation = Operation | { action: 'review-checkout' };
+type TicketOperation =
+    | Operation
+    | { action: 'review-checkout' }
+    | { action: 'review-cancel' };
 export type Orders = {
+    cancellationReview?: string;
+    seatingVersion: number;
+    tableName: string;
+    guests: number;
     canOrder: boolean;
     awaitingPayment: boolean;
     checkoutReview?: string | null;
@@ -78,7 +92,7 @@ export type OrderRequest = (
     operation: Operation & { bill: number; operation?: string },
     signal: AbortSignal,
     automaticRetry: boolean,
-) => Promise<Orders>;
+) => Promise<Orders | { cancelled: true }>;
 
 async function requestWithRetries(
     request: OrderRequest,
@@ -106,6 +120,7 @@ async function requestWithRetries(
             if (
                 !transient ||
                 payload.action === 'view' ||
+                payload.action === 'cancel' ||
                 attempt >= delays.length ||
                 signal.aborted
             )
@@ -808,9 +823,159 @@ function CheckoutActions({
     );
 }
 
+function CancellationReview({
+    orders,
+    busy,
+    rejected,
+    apply,
+    back,
+    children,
+}: {
+    orders: Orders;
+    busy: boolean;
+    rejected: boolean;
+    apply: (operation: Operation) => void;
+    back: () => void;
+    children: ReactNode;
+}) {
+    const [reason, setReason] = useState('');
+    const [note, setNote] = useState('');
+    const other = reason === 'other';
+    const invalid =
+        other &&
+        (note.includes('\0') ||
+            !/[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(
+                note,
+            ));
+    const input = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (rejected) input.current?.focus();
+        input.current?.scrollIntoView({ block: 'nearest' });
+    }, [other, rejected, invalid]);
+    return (
+        <>
+            <div className="min-h-0 grow space-y-4 overflow-y-auto overscroll-contain border-t py-3">
+                <h3 className="text-lg font-bold">Cancel bill?</h3>
+                <fieldset
+                    disabled={busy}
+                    className="min-w-0 space-y-1 text-muted-foreground"
+                >
+                    {children}
+                </fieldset>
+                <p className="rounded-2xl bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+                    This ends the visit without taking payment. Only active
+                    tables become available again.
+                </p>
+                {orders.draft.length > 0 && (
+                    <section className="space-y-3">
+                        <h4 className="font-semibold text-red-800 dark:text-red-300">
+                            Unsent items to discard · {orders.draft.length}
+                        </h4>
+                        {orders.draft.map((line) => (
+                            <Item key={line.id} line={line} />
+                        ))}
+                    </section>
+                )}
+                <fieldset
+                    disabled={busy}
+                    className="grid min-w-0 gap-1.5 sm:grid-cols-2"
+                >
+                    <legend className="mb-2 font-semibold">
+                        Reason for cancellation
+                    </legend>
+                    {Object.entries(cancellationReasons).map(
+                        ([value, label]) => (
+                            <label
+                                key={value}
+                                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 has-checked:border-orange-600 has-checked:bg-orange-50 dark:has-checked:bg-orange-950"
+                            >
+                                <input
+                                    type="radio"
+                                    name="reason"
+                                    required
+                                    value={value}
+                                    checked={reason === value}
+                                    onChange={() => setReason(value)}
+                                    className="size-4 shrink-0 accent-orange-700"
+                                />
+                                {label}
+                            </label>
+                        ),
+                    )}
+                </fieldset>
+                {other && (
+                    <div className="grid gap-2">
+                        <Label htmlFor="cancellation-note">
+                            Note (required)
+                        </Label>
+                        <Input
+                            ref={input}
+                            id="cancellation-note"
+                            className="h-11 scroll-mb-3 rounded-xl"
+                            readOnly={busy}
+                            required
+                            maxLength={1000}
+                            value={note}
+                            onChange={(event) => setNote(event.target.value)}
+                        />
+                    </div>
+                )}
+            </div>
+            <GuardedActions
+                guarded={false}
+                busy={busy}
+                className="grid min-w-0 gap-1.5 border-t pt-2"
+            >
+                {rejected ? (
+                    <p role="alert">
+                        Check the cancellation reason and note, then try again.
+                    </p>
+                ) : (
+                    invalid &&
+                    note && (
+                        <p role="alert">
+                            Enter a note with visible text and no null
+                            characters.
+                        </p>
+                    )
+                )}
+                <HoldButton
+                    key={JSON.stringify([reason, note])}
+                    disabled={!reason || invalid}
+                    duration={1200}
+                    className="rounded-2xl bg-red-700 font-semibold text-white hover:bg-red-800"
+                    onConfirm={() =>
+                        apply({
+                            action: 'cancel',
+                            review: orders.cancellationReview!,
+                            reason,
+                            note: other ? note.trim() : null,
+                        })
+                    }
+                >
+                    {busy
+                        ? 'Cancelling…'
+                        : orders.draft.length
+                          ? 'Discard items and cancel bill'
+                          : 'Confirm cancellation'}
+                </HoldButton>
+                <Button
+                    variant="ghost"
+                    className="h-11 rounded-2xl"
+                    onClick={back}
+                >
+                    Back to order
+                </Button>
+            </GuardedActions>
+        </>
+    );
+}
+
 export default function BillOrders({
     inactive,
     guests,
+    seatingVersion,
+    onCancelled,
     bill,
     table,
     request,
@@ -820,6 +985,8 @@ export default function BillOrders({
 }: {
     inactive: boolean;
     guests: number;
+    seatingVersion: number;
+    onCancelled: () => void;
     bill: number;
     table: string;
     request: OrderRequest;
@@ -844,8 +1011,16 @@ export default function BillOrders({
     const [rejected, setRejected] = useState<Change>();
     const [review, setReview] = useState(false);
     const [checkout, setCheckout] = useState(false);
+    const [cancellation, setCancellation] = useState<'review' | 'invalid'>();
+    const changed =
+        !!cancellation &&
+        !!orders &&
+        (seatingVersion > orders.seatingVersion ||
+            orders.tableName !== table ||
+            orders.guests !== guests);
     const reviewChanges =
-        orders?.issue === 'bill-changed' && !orders.awaitingPayment;
+        changed ||
+        (orders?.issue === 'bill-changed' && !orders.awaitingPayment);
     const items = useRef<HTMLDivElement>(null);
     const running = useRef<AbortController | null>(null);
     // An autosave can return after the waiter has continued typing.
@@ -876,7 +1051,10 @@ export default function BillOrders({
         const controller = new AbortController();
         running.current = controller;
         const operation: Operation =
-            intent.action === 'review-checkout' ? { action: 'view' } : intent;
+            intent.action === 'review-checkout' ||
+            intent.action === 'review-cancel'
+                ? { action: 'view' }
+                : intent;
         if (operation.action !== 'view' && !('review' in operation))
             id ??= randomUuid();
         const payload = { bill, ...operation, operation: id };
@@ -891,6 +1069,15 @@ export default function BillOrders({
                 resumedOnline,
             );
             if (controller.signal.aborted) return;
+            if ('cancelled' in response) {
+                onCancelled();
+                return;
+            }
+            setCancellation(
+                intent.action === 'review-cancel' && response.cancellationReview
+                    ? 'review'
+                    : undefined,
+            );
             const checking = intent.action === 'review-checkout';
             const next: Orders =
                 (checking || (reviewChanges && operation.action === 'view')) &&
@@ -931,8 +1118,17 @@ export default function BillOrders({
                         current && { ...current, savedNote: operation.note },
                 );
             }
-        } catch {
+        } catch (error) {
             if (controller.signal.aborted) return;
+            if (
+                intent.action === 'cancel' &&
+                error instanceof Response &&
+                error.status === 422
+            ) {
+                setCancellation('invalid');
+                return;
+            }
+            setCancellation(undefined);
             setFailed({ operation: intent, id });
             if (!detail) requestAnimationFrame(showTicket);
         } finally {
@@ -944,12 +1140,19 @@ export default function BillOrders({
         }
     }
     const retry = failed
-        ? () => void apply(failed.operation, failed.id)
+        ? () =>
+              void apply(
+                  failed.operation.action === 'cancel'
+                      ? { action: 'view' }
+                      : failed.operation,
+                  failed.id,
+              )
         : undefined;
     const load = useEffectEvent(() => void apply({ action: 'view' }));
     const catalog = orders?.canOrder && !review && !failed && !conflict;
     const backToMenu = !catalog && orders?.canOrder && !failed;
     function showMenu() {
+        setCancellation(undefined);
         setCheckout(false);
         setReview(false);
     }
@@ -961,13 +1164,14 @@ export default function BillOrders({
         };
     }, [bill]);
     useEffect(() => {
-        if (!failed || navigator.onLine) return;
+        if (!failed || failed.operation.action === 'cancel' || navigator.onLine)
+            return;
         const resume = () => void apply(failed.operation, failed.id, true);
         window.addEventListener('online', resume);
         return () => window.removeEventListener('online', resume);
     }, [failed]);
     const notice =
-        orders?.issue === 'bill-changed'
+        changed || orders?.issue === 'bill-changed'
             ? 'This bill changed. Review the current total and items before continuing.'
             : orders?.alreadySent
               ? `Round ${orders.alreadySent} was already sent.`
@@ -1006,17 +1210,21 @@ export default function BillOrders({
                         </span>
                     )}
                 </div>
-                {!catalog && !failed && !conflict && !checkout && (
-                    <Button
-                        variant="ghost"
-                        className={icon}
-                        disabled={busy}
-                        aria-label="Refresh bill"
-                        onClick={() => void apply({ action: 'view' })}
-                    >
-                        <RefreshCw />
-                    </Button>
-                )}
+                {!catalog &&
+                    !failed &&
+                    !conflict &&
+                    !checkout &&
+                    !cancellation && (
+                        <Button
+                            variant="ghost"
+                            className={icon}
+                            disabled={busy}
+                            aria-label="Refresh bill"
+                            onClick={() => void apply({ action: 'view' })}
+                        >
+                            <RefreshCw />
+                        </Button>
+                    )}
             </header>
             {orders?.canOrder && (
                 <GuardedActions
@@ -1063,18 +1271,42 @@ export default function BillOrders({
                     aria-label="Ticket"
                     className="flex min-h-0 flex-1 flex-col px-3 pb-[max(8px,env(safe-area-inset-bottom))] text-sm wrap-anywhere tabular-nums md:px-5"
                 >
-                    {failed ? (
+                    {failed?.operation.action === 'cancel' ? (
+                        <div role="alert" className="grid gap-3">
+                            Could not confirm cancellation.
+                            <Button onClick={retry}>Check bill</Button>
+                        </div>
+                    ) : failed ? (
                         <div role="alert" className="grid gap-3">
                             {failed.operation.action === 'view' ||
+                            failed.operation.action === 'review-cancel' ||
                             failed.operation.action === 'review-checkout'
                                 ? 'Could not load the bill.'
                                 : 'Could not confirm the change. You can safely retry.'}
                             <Button onClick={retry}>Retry</Button>
                         </div>
-                    ) : pending === 'review-checkout' ? (
+                    ) : pending === 'review-checkout' ||
+                      pending === 'review-cancel' ? (
                         <p role="status">Checking total and unsent items…</p>
                     ) : !orders ? (
                         <p role="status">Loading items…</p>
+                    ) : cancellation &&
+                      !changed &&
+                      orders.cancellationReview ? (
+                        <div
+                            className="contents"
+                            onChange={() => setCancellation('review')}
+                        >
+                            <CancellationReview
+                                orders={orders}
+                                busy={pending === 'cancel'}
+                                rejected={cancellation === 'invalid'}
+                                apply={apply}
+                                back={() => setCancellation(undefined)}
+                            >
+                                {children}
+                            </CancellationReview>
+                        </div>
                     ) : (
                         <>
                             <div
@@ -1281,6 +1513,22 @@ export default function BillOrders({
                                             Review changes
                                         </Button>
                                     )}
+                                    {orders.cancellationReview &&
+                                        !reviewChanges &&
+                                        !conflict &&
+                                        !checkout && (
+                                            <Button
+                                                variant="outline"
+                                                className="min-h-11 rounded-2xl text-red-700 dark:text-red-300"
+                                                onClick={() =>
+                                                    void apply({
+                                                        action: 'review-cancel',
+                                                    })
+                                                }
+                                            >
+                                                Cancel bill
+                                            </Button>
+                                        )}
                                     {orders.canOrder &&
                                         !reviewChanges &&
                                         !conflict &&

@@ -159,6 +159,15 @@ foreach (['Alma Vidal' => '047293', 'Ana López' => '385107', 'Carlos Díaz' => 
         $reader = $roles->create($terminalRestaurant, $lead, $definition, $definition->revision(), (string) Str::uuid());
         $roles->assign($terminalRestaurant, $lead, $person, $reader);
     }
+    if ($name === 'Mario Cruz') {
+        foreach (['Waiter' => ['floor:view', 'bills:open', 'orders:take'], 'Bill reader' => ['bills:view']] as $title => $permissions) {
+            $definition = new RoleDefinition($terminalRestaurant->id, $title, RoleTemplate::CustomService, array_fill_keys(
+                $permissions, ['scope' => PermissionScope::NamedBranches->value, 'branches' => [$centro->id]],
+            ));
+            $role = $roles->create($terminalRestaurant, $lead, $definition, $definition->revision(), (string) Str::uuid());
+            $roles->assign($terminalRestaurant, $lead, $person, $role);
+        }
+    }
     if ($pin !== null) {
         $pins->replace($employment, $pin);
     }

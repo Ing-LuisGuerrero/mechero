@@ -31,7 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectUsersTo(fn () => route('teams.index'));
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
-        $middleware->trimStrings(except: ['service_pin', 'service_pin_confirmation']);
+        // OrderRequest needs the original note before normalization can strip NUL.
+        $middleware->trimStrings(except: ['service_pin', 'service_pin_confirmation', 'note']);
 
         // Run after session/CSRF-token initialization, before default CSRF and
         // any authentication, context resolution or Inertia shared payload.

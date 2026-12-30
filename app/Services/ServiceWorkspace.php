@@ -17,9 +17,9 @@ final readonly class ServiceWorkspace
 
     /**
      * Both session types hold the restaurant and branch locks through seating and the resulting floor read.
-     * The unique active visit index settles competing inserts without locking unrelated tables.
+     * Claim only the availability the employee selected, even if a visit opened and ended in between.
      *
-     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool, opened?: bool, updated?: bool}
+     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, opened?: bool, updated?: bool}
      */
     public function saveSeating(Team $restaurant, User $actor, Branch $branch, Seating $seating): array
     {
@@ -35,12 +35,17 @@ final readonly class ServiceWorkspace
 
             return ['updated' => $updated] + $this->sections($restaurant, $actor, $branch);
         }
-        $opened = $branch->tables()->whereKey($seating->table)->whereNotNull('applied_at')->where('is_active', true)->exists()
-            && DB::table('bills')->insertOrIgnore([
+        $opened = $branch->tables()->whereKey($seating->table)->whereNotNull('applied_at')->where('is_active', true)
+            ->where('seating_version', $seating->seatingVersion)
+            ->whereNotExists(DB::table('bills')->where('dining_table_id', $seating->table)->whereNull('visit_ended_at'))
+            ->increment('seating_version') === 1;
+        if ($opened) {
+            DB::table('bills')->insert([
                 'dining_table_id' => $seating->table, 'guest_count' => $seating->guests,
                 'opened_by' => $member->id, 'waiter_id' => $member->id,
                 'opened_at' => $this->clock->now()->format('Y-m-d H:i:s.u'),
-            ]) === 1;
+            ]);
+        }
 
         return ['opened' => $opened] + $this->sections($restaurant, $actor, $branch);
     }
@@ -56,6 +61,7 @@ final readonly class ServiceWorkspace
             return false;
         }
 
+        DB::table('dining_tables')->where('id', $seating->table)->increment('seating_version');
         DB::table('guest_count_changes')->insert([
             'bill_id' => $seating->visit, 'changed_by' => $member,
             'changed_at' => $this->clock->now()->format('Y-m-d H:i:s.u'),
@@ -183,7 +189,7 @@ final readonly class ServiceWorkspace
         return array_values($tickets);
     }
 
-    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, canOpen?: bool, preparation?: array<string,mixed>} */
+    /** @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, preparation?: array<string,mixed>} */
     public function sections(Team $restaurant, User $actor, Branch $branch): array
     {
         $stations = $this->permissions->ticketStations($restaurant, $actor, $branch);
@@ -204,45 +210,54 @@ final readonly class ServiceWorkspace
         array_unshift($result['sections'], 'Mesas');
         $result['canOpen'] = $canOpen;
 
-        $visits = DB::table('bills')->whereNull('visit_ended_at')
-            ->whereIn('dining_table_id', $branch->tables()->select('id'))
-            ->join('team_members', 'team_members.id', '=', 'bills.waiter_id')
+        // Read each seating version and its active visit in the same database snapshot.
+        $floor = DB::table('dining_tables as tables')->where('tables.branch_id', $branch->id)->whereNotNull('tables.applied_at')
+            ->leftJoin('bills', fn ($join) => $join->on('bills.dining_table_id', '=', 'tables.id')->whereNull('bills.visit_ended_at'))
+            ->leftJoin('team_members', 'team_members.id', '=', 'bills.waiter_id')
             ->leftJoin('users', 'users.id', '=', 'team_members.user_id')
-            ->get(['bills.id', 'dining_table_id', 'guest_count', 'opened_at', 'awaiting_payment', 'team_members.user_id', 'users.name as waiter'])->keyBy('dining_table_id');
+            ->get(['tables.id', 'tables.name', 'tables.capacity', 'tables.zone_id', 'tables.is_active', 'tables.seating_version',
+                'bills.id as visit_id', 'bills.guest_count', 'bills.opened_at', 'bills.awaiting_payment', 'team_members.user_id', 'users.name as waiter'])
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE);
         $now = $this->clock->now();
         $zones = $branch->zones()->whereNotNull('applied_at')->get(['id', 'name'])->keyBy('id');
-        $floor = $branch->tables()->whereNotNull('applied_at')
-            ->where(fn ($query) => $query->where('is_active', true)->orWhereIn('id', $visits->keys()))
-            ->get(['id', 'name', 'capacity', 'zone_id', 'is_active'])
-            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE);
         $tables = [];
         foreach ($floor as $table) {
+            if (! $table->is_active && $table->visit_id === null) {
+                // A delayed response can still contain the old visit. Keep its successor's
+                // version without returning inactive table details or any bill information.
+                if ($table->seating_version > 0) {
+                    $result['hiddenTableVersions'][$table->id] = $table->seating_version;
+                }
+
+                continue;
+            }
             $row = [
                 'id' => $table->id,
                 'name' => $table->name,
                 'capacity' => $table->capacity,
                 'zone' => $zones->get($table->zone_id)?->name,
+                'seatingVersion' => $table->seating_version,
             ];
-            if ($visit = $visits->get($table->id)) {
-                $opened = CarbonImmutable::parse($visit->opened_at, 'UTC');
+            if ($table->visit_id !== null) {
+                $opened = CarbonImmutable::parse($table->opened_at, 'UTC');
                 $row['visit'] = [
-                    'inactive' => ! $table->is_active, 'guests' => $visit->guest_count,
+                    'inactive' => ! $table->is_active, 'guests' => $table->guest_count,
                     'elapsed' => (int) $opened->diffInSeconds($now),
                 ];
-                if ($visit->awaiting_payment) {
+                if ($table->awaiting_payment) {
                     $row['visit']['awaitingPayment'] = true;
                 }
-                if ($history === AccessPermission::ViewAnyTableHistory || ($history === AccessPermission::ViewOwnTableHistory && $visit->user_id === $actor->id)) {
-                    $row['visit']['historyId'] = $visit->id;
+                if ($history === AccessPermission::ViewAnyTableHistory || ($history === AccessPermission::ViewOwnTableHistory && $table->user_id === $actor->id)) {
+                    $row['visit']['historyId'] = $table->visit_id;
                 }
-                if (! $visit->awaiting_payment && $canUpdate && $visit->user_id === $actor->id) {
-                    $row['visit']['editableId'] = $visit->id;
+                if (! $table->awaiting_payment && $canUpdate && $table->user_id === $actor->id) {
+                    $row['visit']['editableId'] = $table->visit_id;
                 }
-                if (! $visit->awaiting_payment && $ordering && $visit->user_id === $actor->id) {
-                    $row['orderBill'] = $visit->id;
+                if (! $table->awaiting_payment && $ordering && $table->user_id === $actor->id) {
+                    $row['orderBill'] = $table->visit_id;
                 }
                 if ($details) {
-                    $row['bill'] = ['id' => $visit->id, 'waiter' => $visit->waiter ?? 'Former employee', 'opened' => $opened->toISOString(), 'timeZone' => $branch->time_zone];
+                    $row['bill'] = ['id' => $table->visit_id, 'waiter' => $table->waiter ?? 'Former employee', 'opened' => $opened->toISOString(), 'timeZone' => $branch->time_zone];
                 }
             }
             $tables[] = $row;

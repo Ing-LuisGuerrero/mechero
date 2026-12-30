@@ -2,12 +2,15 @@
 
 use App\Data\OrderInput;
 use App\Data\Seating;
+use App\Enums\BillCancellationReason;
 use App\Enums\OrderAction;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\DatabaseClock;
 use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
@@ -15,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Laravel\Fortify\Events\RecoveryCodeReplaced;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\SharedDatabaseClock;
 
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
@@ -56,6 +60,10 @@ try {
     } else {
         [$restaurant, $proof, $selection, $pin, $key] = $args;
         config(['auth.service_pin_keys' => $key]);
+        if ($action === 'expiring-cancel') {
+            $app->instance(DatabaseClock::class, new SharedDatabaseClock);
+            $action = 'cancel';
+        }
         $sessions = app(TerminalSessions::class);
         if ($action === 'add') {
             $order = new OrderInput($args[3], OrderAction::Add, product: $args[5], quantity: 2, operation: $args[6]);
@@ -66,13 +74,21 @@ try {
             $result = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders'];
             exit(json_encode([$result['alreadySent'], $result['total']], JSON_THROW_ON_ERROR));
         }
+        if ($action === 'cancel') {
+            $order = new OrderInput($args[3], OrderAction::Cancel, review: $args[5], reason: BillCancellationReason::OpenedByMistake);
+            $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor'];
+            exit($actor ? ($actor['orders']['issue'] ?? 'cancelled') : 'locked');
+        }
         if ($action === 'request-payment' || $action === 'discard') {
             $order = new OrderInput($args[3], OrderAction::from($action), review: $args[5]);
             exit($sessions->screen(Team::findOrFail($restaurant), $proof, $selection, order: $order)['actor']['orders']['issue']);
         }
         if ($action === 'seat') {
-            $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, new Seating($args[3], 2))['actor'];
+            $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, new Seating($args[3], 2, seatingVersion: 0))['actor'];
             $table = $actor['tables'][0];
+            if (! $actor['opened'] && ! isset($table['visit'])) {
+                exit('available');
+            }
             exit(json_encode([$actor['opened'], $table['bill']['id'], $table['visit']['guests'], $table['bill']['waiter']], JSON_THROW_ON_ERROR));
         }
         if ($action === 'unlock') {
@@ -84,6 +100,8 @@ try {
         }
     }
     echo 'completed';
+} catch (AuthorizationException) {
+    echo 'unavailable';
 } catch (HttpException $error) {
     echo match ($error->getStatusCode()) {
         403 => 'unavailable',

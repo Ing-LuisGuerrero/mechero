@@ -1,7 +1,10 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\OrderInput;
 use App\Data\RoleDefinition;
+use App\Enums\BillCancellationReason;
+use App\Enums\OrderAction;
 use App\Enums\RoleTemplate;
 use App\Models\User;
 use App\Services\EstablishmentChanges;
@@ -32,18 +35,138 @@ beforeEach(function () {
     $this->url = "https://localhost/service/{$this->team->slug}/branches/{$this->branch->id}";
     $session = $this->get($this->url)->assertOk()->inertiaProps('session');
     $this->withSession(['_token' => 'csrf'])->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => 'csrf', 'X-Service-Session' => $session]);
-    $this->seat = fn ($table) => $this->postJson($this->url.'/bills', ['table' => $table->id, 'guests' => 2])->assertJsonPath('opened', true)->collect('tables')->firstWhere('id', $table->id)['orderBill'];
+    $this->seat = function ($table) {
+        $row = $this->getJson($this->url.'/bills')->assertOk()->collect('tables')->firstWhere('id', $table->id);
+
+        return $this->postJson($this->url.'/bills', ['table' => $table->id, 'guests' => 2, 'seatingVersion' => $row['seatingVersion']])
+            ->assertJsonPath('opened', true)->collect('tables')->firstWhere('id', $table->id)['orderBill'];
+    };
     $this->bill = ($this->seat)($this->table);
     $this->order = fn ($action, $data = []) => $this->postJson($this->url.'/orders', $data + ['bill' => $this->bill, 'action' => $action, 'operation' => (string) Str::uuid()]);
     $this->add = fn ($product, $quantity = 1, $note = null) => ($this->order)('add', ['product' => $product->id, 'quantity' => $quantity, 'note' => $note])->assertOk();
     $this->send = fn ($review) => ($this->order)('send', compact('review'))->assertOk();
 });
 
+it('requires a reviewed bill, a reason and an explanation for Other while the owner is still active', function () {
+    $review = ($this->order)('view')->assertOk()->json('cancellationReview');
+    ($this->order)('cancel', ['reason' => 'duplicate-seating'])->assertJsonValidationErrors('review');
+    ($this->order)('cancel', compact('review'))->assertJsonValidationErrors('reason');
+    ($this->order)('cancel', ['review' => $review, 'reason' => 'paid'])->assertJsonValidationErrors('reason');
+    $other = ['review' => $review, 'reason' => 'other'];
+    ($this->order)('cancel', $other)->assertJsonValidationErrors('note');
+    ($this->order)('cancel', $other + ['note' => " \t\n\u{00a0}"])->assertJsonValidationErrors('note');
+    $this->team->memberships()->update(['status' => 'inactive']);
+    ($this->order)('cancel', $other + ['note' => 'Moved to the patio'])->assertForbidden();
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $this->bill, 'visit_ended_at' => null]);
+});
+
+it('keeps the visit and draft open until Other has a visible explanation that can be stored intact', function () {
+    $draft = ($this->add)($this->burger);
+    $cancel = ['reason' => 'other', 'review' => $draft->json('cancellationReview')];
+    ($this->order)('cancel', ['reason' => 'duplicate-seating', 'note' => "Moved\0 to the patio"] + $cancel)->assertJsonValidationErrors('note');
+    foreach (["\u{2066}", "\u{fff9}", "\u{2066}\0Patio", "Moved\0 to the patio", "\0Patio", "Patio\0"] as $note) {
+        ($this->order)('cancel', $cancel + compact('note'))->assertUnprocessable()->assertJsonValidationErrors('note');
+        expect(fn () => new OrderInput($this->bill, OrderAction::Cancel, note: $note, review: $cancel['review'], reason: BillCancellationReason::Other))
+            ->toThrow(InvalidArgumentException::class);
+    }
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $this->bill, 'visit_ended_at' => null])
+        ->assertDatabaseHas('order_lines', ['id' => $draft->json('draft.0.id'), 'bill_id' => $this->bill, 'round_id' => null]);
+
+    $note = "Moved to \u{fff9}\u{2066}Patio\u{2069}";
+    ($this->order)('cancel', $cancel + ['note' => "  $note\n"])->assertJsonPath('cancelled', true);
+    $this->assertDatabaseHas('bill_cancellations', ['bill_id' => $this->bill, 'note' => $note]);
+});
+
+it('requires a fresh cancellation review after only the guest count changes', function () {
+    $draft = ($this->add)($this->burger);
+    $floor = $this->postJson($this->url.'/bills', [
+        'table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 7,
+    ])->assertJsonPath('updated', true);
+    expect($floor->json('tables.0.seatingVersion'))->toBeGreaterThan($draft->json('seatingVersion'));
+
+    $cancel = fn ($ticket) => ($this->order)('cancel', ['reason' => 'duplicate-seating', 'review' => $ticket->json('cancellationReview')]);
+    $current = $cancel($draft)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('guests', 7)
+        ->assertJsonPath('seatingVersion', $floor->json('tables.0.seatingVersion'))
+        ->assertJsonPath('review', $draft->json('review'))->assertJsonPath('draft', $draft->json('draft'));
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $this->bill, 'visit_ended_at' => null, 'guest_count' => 7])
+        ->assertDatabaseHas('order_lines', ['id' => $draft->json('draft.0.id'), 'bill_id' => $this->bill]);
+
+    $cancel($current)->assertJsonPath('cancelled', true);
+    $this->assertDatabaseCount('bill_cancellations', 1)->assertDatabaseEmpty('order_lines');
+});
+
+it('requires a fresh cancellation review when only the applied table name changes', function () {
+    $draft = ($this->add)($this->burger);
+    $this->table->update(['name' => 'Garden']);
+
+    $cancel = fn ($ticket) => ($this->order)('cancel', ['reason' => 'duplicate-seating', 'review' => $ticket->json('cancellationReview')]);
+    $current = $cancel($draft)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('tableName', 'Garden')
+        ->assertJsonPath('seatingVersion', $draft->json('seatingVersion'))->assertJsonPath('draft', $draft->json('draft'));
+    $this->assertDatabaseEmpty('bill_cancellations')->assertDatabaseHas('bills', ['id' => $this->bill, 'visit_ended_at' => null]);
+
+    $cancel($current)->assertJsonPath('cancelled', true);
+    $this->assertDatabaseHas('bill_cancellations', ['bill_id' => $this->bill])->assertDatabaseEmpty('order_lines');
+});
+
+it('releases an active table once and keeps stale cancellations and guest edits off the next visit', function () {
+    $first = $this->bill;
+    $actor = $this->team->memberships()->sole()->id;
+    $version = $this->getJson($this->url.'/bills')->json('tables.0.seatingVersion');
+    $cancel = ['reason' => 'opened-by-mistake', 'review' => ($this->order)('view')->json('cancellationReview')];
+    ($this->order)('cancel', $cancel)->assertJsonPath('cancelled', true)->assertJsonPath('floor.tables.0.id', $this->table->id)
+        ->assertJsonMissingPath('floor.tables.0.visit')->assertJsonMissingPath('floor.tables.0.bill');
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 2, 'seatingVersion' => $version])
+        ->assertJsonPath('opened', false)->assertJsonMissingPath('tables.0.visit');
+    $edit = ['table' => $this->table->id, 'visit' => $first, 'previous' => 2, 'guests' => 5];
+    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('updated', false);
+    $this->bill = ($this->seat)($this->table);
+    expect($this->bill)->not->toBe($first);
+    ($this->order)('cancel', ['bill' => $first] + $cancel)->assertForbidden();
+    ($this->order)('cancel', $cancel)->assertJsonPath('issue', 'bill-changed');
+    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('updated', false)->assertJsonPath('tables.0.bill.id', $this->bill);
+    $event = DB::table('bill_cancellations')->sole();
+    expect($event->bill_id)->toBe($first)->and($event->cancelled_by)->toBe($actor)
+        ->and($event->reason)->toBe('opened-by-mistake')->and($event->cancelled_at)->not->toBeNull();
+    $this->assertDatabaseHas('bills', ['id' => $first, 'guest_count' => 2, 'visit_ended_at' => $event->cancelled_at, 'awaiting_payment' => false])
+        ->assertDatabaseHas('bills', ['id' => $this->bill, 'guest_count' => 2, 'visit_ended_at' => null])
+        ->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('bill_checkout_events');
+});
+
+it('discards only the reviewed draft without taking over another waiter’s inactive table', function () {
+    $actor = $this->team->memberships()->sole()->id;
+    $waiter = $this->team->memberships()->create(['user_id' => User::factory()->create()->id]);
+    $first = ($this->add)($this->burger, 2, 'No onion');
+    $second = ($this->add)($this->burger, 1, 'Extra cheese');
+    $cancel = fn ($ticket) => ($this->order)('cancel', ['reason' => 'other', 'note' => 'Moved to another table', 'review' => $ticket->json('cancellationReview')]);
+    $cancel($first)->assertJsonPath('issue', 'bill-changed')->assertJsonCount(2, 'draft');
+    $edited = ($this->order)('edit', ['line' => $first->json('draft.0.id'), 'version' => 1, 'quantity' => 2, 'note' => 'No garlic']);
+    $cancel($second)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('draft.0.note', 'No garlic');
+    DB::table('bills')->where('id', $this->bill)->update(['waiter_id' => $waiter->id]);
+    $current = $cancel($edited)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('canOrder', false);
+    $this->assertDatabaseCount('order_lines', 2)->assertDatabaseEmpty('bill_cancellations');
+    $this->table->forceFill(['is_active' => false])->save();
+    $before = $this->getJson($this->url.'/bills')->assertJsonCount(1, 'tables')->json('tables.0.seatingVersion');
+    $hidden = [$this->table->id => $before + 1];
+    $cancel($current)->assertJsonPath('cancelled', true)->assertJsonPath('floor.tables', [])->assertJsonPath('floor.hiddenTableVersions', $hidden);
+    $this->getJson($this->url.'/bills')->assertJsonPath('hiddenTableVersions', $hidden)->assertJsonPath('tables', []);
+    $cancel($current)->assertForbidden();
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 2, 'seatingVersion' => $this->table->refresh()->seating_version])->assertJsonPath('opened', false);
+    $event = DB::table('bill_cancellations')->sole();
+    $lines = json_decode($event->discarded_lines, true, flags: JSON_THROW_ON_ERROR);
+    expect($event->cancelled_by)->toBe($actor)->and($event->reason)->toBe('other')->and($event->note)->toBe('Moved to another table')
+        ->and(array_column($lines, 'quantity'))->toBe([2, 1])->and(array_column($lines, 'note'))->toBe(['No garlic', 'Extra cheese']);
+    $this->assertDatabaseHas('bills', ['id' => $this->bill, 'dining_table_id' => $this->table->id, 'waiter_id' => $waiter->id, 'visit_ended_at' => $event->cancelled_at])
+        ->assertDatabaseEmpty('order_lines')->assertDatabaseEmpty('order_rounds')->assertDatabaseEmpty('preparation_requests');
+});
+
 it('requires a positive submitted total and a fresh review of every unsent line', function () {
     ($this->order)('request-payment')->assertUnprocessable();
-    ($this->order)('view')->assertJsonPath('checkoutReview', null);
+    $empty = ($this->order)('view')->assertJsonPath('checkoutReview', null);
     $free = ($this->publish)('Sample', '0');
-    $zero = ($this->send)(($this->add)($free)->json('review'))->assertJsonPath('checkoutReview', null);
+    $zero = ($this->send)(($this->add)($free)->json('review'))->assertJsonPath('checkoutReview', null)->assertJsonMissingPath('cancellationReview');
+    ($this->order)('cancel', ['review' => $empty->json('cancellationReview'), 'reason' => 'duplicate-seating'])
+        ->assertJsonPath('issue', 'bill-changed')->assertJsonCount(1, 'rounds');
+    $this->assertDatabaseEmpty('bill_cancellations');
     ($this->order)('request-payment', ['review' => $zero->json('review')])->assertJsonPath('issue', 'bill-changed');
 
     $first = ($this->send)(($this->add)($this->burger)->json('review'))->json('checkoutReview');
@@ -59,6 +182,7 @@ it('requires a positive submitted total and a fresh review of every unsent line'
     ($this->order)('discard', ['review' => $draft->json('checkoutReview')])->assertJsonPath('issue', 'bill-changed')->assertJsonPath('draft.0.note', 'Separate plates');
     $this->assertDatabaseEmpty('bill_checkout_events');
     $discarded = ($this->order)('discard', ['review' => $updated->json('checkoutReview')])
+        ->assertJsonPath('seatingVersion', $updated->json('seatingVersion'))
         ->assertJsonCount(0, 'draft')->assertJsonPath('rounds', $sent->json('rounds'))->assertJsonPath('awaitingPayment', false);
     expect($discarded->json('checkoutReview'))->not->toBe($sent->json('checkoutReview'));
     $event = DB::table('bill_checkout_events')->sole();
@@ -72,10 +196,12 @@ it('pauses all open-only work on an inactive occupied table and rejects late con
     $request = ['review' => $sent->json('checkoutReview')];
     $paused = ($this->order)('request-payment', $request)->assertJsonPath('awaitingPayment', true)
         ->assertJsonPath('canOrder', false)->assertJsonPath('menu', [])->assertJsonPath('rounds', $sent->json('rounds'));
+    expect($paused->json('seatingVersion'))->toBeGreaterThan($sent->json('seatingVersion'));
     $this->getJson($this->url.'/bills')->assertJsonPath('tables.0.visit.awaitingPayment', true)->assertJsonPath('tables.0.visit.inactive', true)
+        ->assertJsonPath('tables.0.seatingVersion', $paused->json('seatingVersion'))
         ->assertJsonMissingPath('tables.0.visit.editableId')->assertJsonMissingPath('tables.0.orderBill');
     $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 5])->assertJsonPath('updated', false);
-    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 3])->assertJsonPath('opened', false);
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 3, 'seatingVersion' => $this->table->refresh()->seating_version])->assertJsonPath('opened', false);
     ($this->add)($this->burger)->assertJsonPath('issue', 'bill-changed');
     ($this->send)($review)->assertJsonPath('issue', 'bill-changed')->assertJsonMissingPath('alreadySent');
     foreach (['edit', 'remove'] as $action) {
@@ -83,6 +209,8 @@ it('pauses all open-only work on an inactive occupied table and rejects late con
     }
     $resume = ['review' => $paused->json('checkoutReview')];
     $open = ($this->order)('resume-ordering', $resume)->assertJsonPath('canOrder', true)->assertJsonPath('rounds', $sent->json('rounds'));
+    expect($open->json('seatingVersion'))->toBeGreaterThan($paused->json('seatingVersion'));
+    $this->getJson($this->url.'/bills')->assertJsonPath('tables.0.seatingVersion', $open->json('seatingVersion'));
     ($this->order)('request-payment', $request)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('awaitingPayment', false);
     ($this->order)('request-payment', ['review' => $open->json('checkoutReview')])->assertJsonPath('awaitingPayment', true);
     ($this->order)('resume-ordering', $resume)->assertJsonPath('issue', 'bill-changed')->assertJsonPath('awaitingPayment', true);
@@ -167,7 +295,9 @@ it('keeps captured prices and notes through guest changes, publication and a lat
     $before = ($this->order)('view')->json();
     $correct(2, 4)->assertJsonPath('updated', true);
     $correct(2, 4)->assertJsonPath('updated', false);
-    ($this->order)('view')->assertExactJson($before);
+    $after = ($this->order)('view')->assertJsonPath('guests', 4)->json();
+    $seating = ['guests', 'seatingVersion', 'cancellationReview'];
+    expect(Arr::except($after, $seating))->toBe(Arr::except($before, $seating));
     $this->burger->publish($this->burger->draftRevision());
     $review = ($this->add)($this->burger)->assertJsonPath('draft.1.unit_price', '135.00')->json('review');
     ($this->send)($review)->assertJsonPath('total', '375.00')->assertJsonCount(0, 'draft');
@@ -176,7 +306,7 @@ it('keeps captured prices and notes through guest changes, publication and a lat
     $later = ($this->add)($this->burger)->assertJsonPath('draft.0.unit_price', '145.00')->json('draft');
     $correct(4, 7)->assertJsonPath('updated', true);
     $correct(2, 4)->assertJsonPath('updated', false);
-    ($this->send)($review)->assertJsonPath('alreadySent', 1)->assertJsonPath('draft', $later)->assertJsonPath('total', '375.00');
+    ($this->send)($review)->assertJsonPath('alreadySent', 1)->assertJsonPath('guests', 7)->assertJsonPath('draft', $later)->assertJsonPath('total', '375.00');
     ($this->order)('view')->assertJsonPath('total', '375.00')->assertJsonPath('rounds.0.lines.0.amount', '240.00')
         ->assertJsonPath('rounds.0.lines.0.published_price_at_send', '135.00')->assertJsonPath('rounds.0.lines.0.note', 'No onion')
         ->assertJsonPath('rounds.0.lines.1.note', null)->assertJsonPath('rounds.0.lines.1.amount', '135.00');
@@ -336,6 +466,28 @@ it('rejects the entire round if a dish is no longer published', function () {
     $this->assertDatabaseEmpty('preparation_requests')->assertDatabaseEmpty('order_rounds');
 });
 
+it('keeps the same-numbered table and its unsent items intact when another branch cancels a bill', function () {
+    $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
+    $south->forceFill(['table_service' => true])->save();
+    $table = $south->tables()->create(['name' => $this->table->name]);
+    $table->forceFill(['is_active' => true, 'applied_at' => now()])->save();
+    $url = "https://localhost/service/{$this->team->slug}/branches/{$south->id}";
+    $floor = $this->postJson($url.'/bills', ['table' => $table->id, 'guests' => 9, 'seatingVersion' => 0])->assertJsonPath('opened', true);
+    $bill = $floor->json('tables.0.orderBill');
+    $draft = $this->postJson($url.'/orders', [
+        'bill' => $bill, 'action' => 'add', 'operation' => (string) Str::uuid(),
+        'product' => $this->burger->id, 'quantity' => 2, 'note' => 'No onions',
+    ])->assertOk()->assertJsonPath('draft.0.quantity', 2)->json('draft');
+
+    $review = ($this->add)($this->burger)->json('cancellationReview');
+    ($this->order)('cancel', ['review' => $review, 'reason' => 'duplicate-seating'])->assertJsonPath('cancelled', true);
+
+    $this->getJson($url.'/bills')->assertOk()->assertJsonPath('tables.0.orderBill', $bill)
+        ->assertJsonPath('tables.0.visit.guests', 9)->assertJsonPath('tables.0.seatingVersion', $floor->json('tables.0.seatingVersion'));
+    $this->postJson($url.'/orders', ['bill' => $bill, 'action' => 'view'])->assertOk()->assertJsonPath('draft', $draft);
+    $this->assertDatabaseCount('bill_cancellations', 1)->assertDatabaseHas('bill_cancellations', ['bill_id' => $this->bill]);
+});
+
 it('numbers rounds per visit and orders per branch without accepting another branch’s visit or assignment', function () {
     $south = $this->team->branches()->create(['name' => 'South', 'slug' => 'south', 'is_active' => true]);
     $south->forceFill(['table_service' => true])->save();
@@ -345,8 +497,10 @@ it('numbers rounds per visit and orders per branch without accepting another bra
     $area->forceFill(['effective' => ['name' => 'Grill', 'active' => true], 'applied_at' => now()])->save();
     $south->areaAssignments()->make()->forceFill(['restaurant_id' => $this->team->id, 'product_id' => $this->burger->id, 'area_id' => $area->id, 'applied_at' => now()])->save();
     $url = "https://localhost/service/{$this->team->slug}/branches/{$south->id}";
-    $bill = $this->postJson($url.'/bills', ['table' => $table->id, 'guests' => 2])->assertOk()->json('tables.0.orderBill');
+    $bill = $this->postJson($url.'/bills', ['table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])->assertOk()->json('tables.0.orderBill');
     ($this->order)('view', compact('bill'))->assertForbidden();
+    $other = $this->postJson($url.'/orders', ['bill' => $bill, 'action' => 'view'])->json('cancellationReview');
+    ($this->order)('cancel', ['bill' => $bill, 'reason' => 'duplicate-seating', 'review' => $other])->assertForbidden();
     $add = ['action' => 'add', 'product' => $this->burger->id, 'quantity' => 1, 'bill' => $bill, 'operation' => (string) Str::uuid()];
     ($this->order)('add', $add)->assertForbidden();
     $review = $this->postJson($url.'/orders', $add)->assertOk()->json('review');
