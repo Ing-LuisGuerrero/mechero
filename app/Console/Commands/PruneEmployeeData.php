@@ -20,6 +20,7 @@ class PruneEmployeeData extends Command
         $cutoff = $now->subDays(30)->format('Y-m-d H:i:s.u');
         DB::table('terminal_request_budgets')->where('period', '<', $now->getTimestamp())->delete();
         DB::table('terminal_pairings')->where('expires_at', '<=', $current)->delete();
+        DB::table('terminal_approval_sessions')->where('expires_at', '<=', $current)->delete();
         DB::table('terminal_employee_sessions')->where('idle_expires_at', '<=', $current)->orWhere('absolute_expires_at', '<=', $current)->delete();
         DB::table('account_login_attempts')->where('expires_at', '<=', $current)->delete();
         foreach (['personal_service_login_attempts', 'personal_service_passkey_challenges'] as $proof) {

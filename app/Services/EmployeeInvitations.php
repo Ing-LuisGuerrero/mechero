@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Models\User;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -17,7 +18,11 @@ use Illuminate\Support\Str;
 /** Internal transitions. Callers must authenticate the Dashboard actor or personal account separately. */
 class EmployeeInvitations
 {
-    public function __construct(private EffectivePermissions $permissions, private DatabaseClock $clock) {}
+    public function __construct(
+        private EffectivePermissions $permissions,
+        private DatabaseClock $clock,
+        private Gate $gate,
+    ) {}
 
     public function issue(Team $restaurant, User $actor, string $email, int $roleId, string $attempt): int
     {
@@ -26,7 +31,7 @@ class EmployeeInvitations
 
         return DB::transaction(function () use ($restaurant, $actor, $email, $roleId, $attempt) {
             $restaurant = $this->lockRestaurant($restaurant);
-            $role = $this->requireOffer($restaurant, $actor, $roleId, AccessPermission::InviteEmployees);
+            $role = $this->authorizeOffer($restaurant, $actor, $roleId, 'inviteEmployees');
             $prior = DB::table('employee_invitation_notices')->where('attempt', $attempt)->first();
             if ($prior) {
                 if ($prior->event !== 'issued' || $prior->actor_id !== $actor->id || $prior->role_snapshot_id !== $roleId
@@ -60,7 +65,7 @@ class EmployeeInvitations
             if ($invitation->status !== 'pending') {
                 return $invitation->status;
             }
-            $this->requireOffer($restaurant, $actor, $roleId, AccessPermission::AdministerInvitations);
+            $this->authorizeOffer($restaurant, $actor, $roleId, 'administerInvitations');
             $this->requireEligibleEmail($restaurant, $invitation->email);
             if ($roleId === $invitation->role_snapshot_id) {
                 throw new DomainException('Choose a different role.');
@@ -84,7 +89,7 @@ class EmployeeInvitations
             $restaurant = $this->lockRestaurant($restaurant);
             $invitation = $this->forAdministrator($restaurant, $actor, $id, $revision);
             if ($invitation->status === 'pending') {
-                $this->requireOffer($restaurant, $actor, $invitation->role_snapshot_id, AccessPermission::AdministerInvitations);
+                $this->authorizeOffer($restaurant, $actor, $invitation->role_snapshot_id, 'administerInvitations');
                 if ($invitation->needs_replacement) {
                     throw new DomainException('The invitation needs a replacement role.');
                 }
@@ -115,10 +120,7 @@ class EmployeeInvitations
     {
         return DB::transaction(function () use ($restaurant, $actor) {
             $restaurant = Team::query()->where('is_personal', false)->sharedLock()->findOrFail($restaurant->id);
-            if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)
-                || ! $this->permissions->has($restaurant, $actor, AccessPermission::ViewInvitations)) {
-                throw new AuthorizationException;
-            }
+            $this->gate->forUser($actor)->authorize('viewInvitations', $restaurant);
 
             $closed = $restaurant->closedBranchIds();
 
@@ -134,6 +136,47 @@ class EmployeeInvitations
                     ];
                 })->all());
         });
+    }
+
+    /** @return list<array{id: int, name: string}> */
+    public function pendingFor(User $recipient): array
+    {
+        return DB::transaction(function () use ($recipient) {
+            $recipient = User::query()->sharedLock()->find($recipient->id);
+            if (! $recipient?->hasVerifiedEmail()) {
+                return [];
+            }
+
+            $pending = EmployeeInvitation::query()->where('email', strtolower($recipient->email))->where('status', 'pending')
+                ->where('expires_at', '>', $this->clock->now()->format('Y-m-d H:i:s.u'));
+            $restaurants = Team::query()->where('is_personal', false)->whereNull('withdrawn_at')
+                ->whereIn('id', (clone $pending)->select('restaurant_id'))->orderBy('id')->sharedLock()->get()->keyBy('id');
+            if ($restaurants->isEmpty()) {
+                return [];
+            }
+
+            // A role replacement or cancellation may have committed while we waited for the restaurants.
+            $offers = $pending->whereIn('restaurant_id', $restaurants->modelKeys())
+                ->with(['role', 'authorizer'])->orderBy('expires_at')->get();
+            $links = [];
+            foreach ($offers as $offer) {
+                $restaurant = $restaurants[$offer->restaurant_id];
+                if ($recipient->can('accessAsRecipient', $offer) && $this->currentStatus($restaurant, $offer) === 'pending') {
+                    $links[] = ['id' => $offer->id, 'name' => $restaurant->name];
+                }
+            }
+
+            return $links;
+        });
+    }
+
+    public function restaurantForRecipient(User $recipient, int $id): Team
+    {
+        $invitation = EmployeeInvitation::query()->where('email', strtolower($recipient->email))
+            ->visibleAt($this->clock->now())->findOrFail($id);
+        $this->gate->forUser($recipient)->authorize('accessAsRecipient', $invitation);
+
+        return Team::query()->where('is_personal', false)->findOrFail($invitation->restaurant_id);
     }
 
     /** @return array<string, mixed> */
@@ -235,9 +278,9 @@ class EmployeeInvitations
         if ($this->clock->now()->gte($invitation->expires_at)) {
             return 'expired';
         }
-        $action = $invitation->revision === 1 ? AccessPermission::InviteEmployees : AccessPermission::AdministerInvitations;
+        $ability = $invitation->revision === 1 ? 'inviteEmployees' : 'administerInvitations';
         if ($restaurant->withdrawn_at !== null || ($invitation->authorized_as_owner && $restaurant->owner_id !== $invitation->authorizer_id)
-            || ! $this->permissions->canDelegate($restaurant, $invitation->authorizer, $invitation->role, $action)) {
+            || ! $invitation->authorizer->can($ability, [$restaurant, $invitation->role])) {
             return 'cancelled';
         }
 
@@ -246,10 +289,7 @@ class EmployeeInvitations
 
     private function forAdministrator(Team $restaurant, User $actor, int $id, int $revision): EmployeeInvitation
     {
-        if (! $this->permissions->has($restaurant, $actor, AccessPermission::AccessDashboard)
-            || ! $this->permissions->has($restaurant, $actor, AccessPermission::AdministerInvitations)) {
-            throw new AuthorizationException;
-        }
+        $this->gate->forUser($actor)->authorize('administerInvitations', $restaurant);
         $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->findOrFail($id);
         if ($this->stillPending($restaurant, $invitation) && $invitation->revision !== $revision) {
             throw new DomainException('The offered role changed. Review the invitation again.');
@@ -261,10 +301,7 @@ class EmployeeInvitations
     private function forRecipient(Team $restaurant, User $recipient, int $id): EmployeeInvitation
     {
         $invitation = EmployeeInvitation::query()->where('restaurant_id', $restaurant->id)->visibleAt($this->clock->now())->findOrFail($id);
-        if (! $recipient->hasVerifiedEmail() || strtolower($recipient->email) !== $invitation->email
-            || ($invitation->respondent_id !== null && $invitation->respondent_id !== $recipient->id)) {
-            throw new AuthorizationException;
-        }
+        $this->gate->forUser($recipient)->authorize('accessAsRecipient', $invitation);
 
         return $invitation;
     }
@@ -300,12 +337,14 @@ class EmployeeInvitations
         return hash_hmac('sha256', "employee-invitation:$invitation->id:$invitation->revision:$recipient->id", config('app.key'));
     }
 
-    private function requireOffer(Team $restaurant, User $actor, int $roleId, AccessPermission $action): RoleSnapshot
+    /** @param 'inviteEmployees'|'administerInvitations' $ability */
+    private function authorizeOffer(Team $restaurant, User $actor, int $roleId, string $ability): RoleSnapshot
     {
         $role = RoleSnapshot::query()->where('restaurant_id', $restaurant->id)->findOrFail($roleId);
-        if ($restaurant->withdrawn_at !== null || ! $this->permissions->canDelegate($restaurant, $actor, $role, $action)) {
+        if ($restaurant->withdrawn_at !== null) {
             throw new AuthorizationException;
         }
+        $this->gate->forUser($actor)->authorize($ability, [$restaurant, $role]);
         if (! $this->permissions->branchesAreSelectable($restaurant, $role->grants)) {
             throw new DomainException('Every named branch must be selectable in this restaurant.');
         }

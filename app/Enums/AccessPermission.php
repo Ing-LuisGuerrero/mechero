@@ -11,6 +11,8 @@ enum AccessPermission: string
     case OpenBill = 'bills:open';
     case UpdateGuestCount = 'bills:update-guests';
     case TakeOrders = 'orders:take';
+    case ViewOwnTableHistory = 'bills:view-own-history';
+    case ViewAnyTableHistory = 'bills:view-any-history';
     case ViewTickets = 'tickets:view';
     case RequestPayment = 'bills:request-payment';
     case ResumeOrdering = 'bills:resume-ordering';
@@ -27,7 +29,10 @@ enum AccessPermission: string
     case AuthorizeTerminals = 'terminals:authorize';
     case RevokeTerminals = 'terminals:revoke';
 
-    public const SERVICE_ROLE_GRANTS = [self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill, self::UpdateGuestCount, self::TakeOrders];
+    public const SERVICE_ROLE_GRANTS = [
+        self::AccessService, self::ViewFloor, self::ViewBillDetails, self::OpenBill,
+        self::UpdateGuestCount, self::TakeOrders, self::ViewOwnTableHistory, self::ViewAnyTableHistory,
+    ];
 
     // Direct owner execution only. These actions are not binary role grants.
     public const PROTECTED_BILL_ACTIONS = [self::RequestPayment, self::ResumeOrdering, self::CancelOwnEmptyBills, self::CancelAnyEmptyBill];

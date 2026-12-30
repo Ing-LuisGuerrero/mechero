@@ -1,12 +1,18 @@
 import { Monitor, UsersRound, Utensils } from 'lucide-react';
 
-export const serviceRoleGrants = [
+export const meseroDefaults = [
     'service:access',
     'floor:view',
     'bills:view',
     'bills:open',
     'bills:update-guests',
     'orders:take',
+    'bills:view-own-history',
+] as const;
+
+export const serviceRoleGrants = [
+    ...meseroDefaults,
+    'bills:view-any-history',
 ] as const;
 
 export const servicePermissions = [
@@ -25,6 +31,8 @@ export const permissions = {
     'bills:open': 'Open bill',
     'bills:update-guests': 'Update guest count',
     'orders:take': 'Take orders',
+    'bills:view-own-history': 'View own table history',
+    'bills:view-any-history': 'View any table history',
     'tickets:view': 'View tickets',
     'bills:request-payment': 'Record bill request',
     'bills:resume-ordering': 'Resume ordering',

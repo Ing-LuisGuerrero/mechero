@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Http\Middleware\SelectBrowserMode;
 use App\Models\ServiceTerminal;
 use App\Models\User;
 use App\Services\DatabaseClock;
@@ -22,7 +23,8 @@ beforeEach(function () {
     $this->dashboardAs($this->owner, $this->restaurant)->withHeader('Origin', 'https://localhost');
     $this->url = "https://localhost/{$this->restaurant->slug}/branches/{$this->branch->id}/terminals";
     $this->pairing = app(TerminalPairing::class);
-    $this->browser = hash('sha256', 'original');
+    $this->mode = bin2hex(random_bytes(32));
+    $this->browser = hash('sha256', $this->mode);
     $this->proof = $this->pairing->start($this->browser)['proof'];
     $this->request = $this->pairing->pending($this->browser);
     $this->review = function () {
@@ -143,6 +145,7 @@ it('does not authorize a terminal after :dataset', function (string $change, str
         'expiry' => $this->time = $this->time->addMinutes(5),
         'confirmation expiry' => DB::table('terminal_pairings')->update(['confirmed_until' => $this->time->format('Y-m-d H:i:s.u')]),
         'sign-out' => $this->post('https://localhost/logout')->assertRedirect(),
+        'the approving browser enters terminal mode' => $this->postJson('https://localhost/terminal/enter', ['confirmed' => true])->assertNoContent(),
         'renaming' => $this->branch->update(['name' => 'South']),
         'withdrawal' => $this->restaurant->update(['withdrawn_at' => $this->time]),
         'closure' => $this->closeBranch($this->restaurant, $this->branch),
@@ -151,7 +154,93 @@ it('does not authorize a terminal after :dataset', function (string $change, str
 })->with([
     ['cancel', HttpException::class], ['expiry', HttpException::class], ['confirmation expiry', HttpException::class],
     ['renaming', HttpException::class], ['withdrawal', HttpException::class], ['closure', ModelNotFoundException::class], ['sign-out', HttpException::class],
+    ['the approving browser enters terminal mode', HttpException::class],
 ]);
+
+it('keeps an approval made in another browser when the same owner enters terminal mode', function () {
+    $other = ($this->review)();
+    $this->postJson("$this->url/confirm", $other)->assertOk();
+
+    $this->dashboardAs($this->owner, $this->restaurant)->withHeader('Origin', 'https://localhost');
+    $screen = hash('sha256', 'second screen');
+    $this->pairing->start($screen);
+    $this->request = $this->pairing->pending($screen);
+    $this->postJson("$this->url/confirm", ($this->review)())->assertOk();
+    $this->postJson('https://localhost/terminal/enter', ['confirmed' => true])->assertNoContent();
+
+    expect($this->pairing->pending($screen))->toBeNull();
+    $this->pairing->complete($this->browser, $other['code'], $other['revision'], $this->proof);
+    expect(ServiceTerminal::sole()->browser_hash)->toBe($this->browser);
+});
+
+it('keeps a signed-out session closed until its last reviewed pairing expires', function () {
+    $earlier = ($this->review)();
+    // Sign-out read the clock before another tab reviewed a later request, but acquired the lock last.
+    $started = $this->time;
+    $clock = Mockery::mock(DatabaseClock::class);
+    $clock->allows('now')->andReturn($started);
+    $signOut = $this->app->makeWith(TerminalPairing::class, ['clock' => $clock]);
+
+    $this->time = $started->addSeconds(30);
+    $screen = hash('sha256', 'second screen');
+    $this->pairing->start($screen);
+    $this->request = $this->pairing->pending($screen);
+    $later = ($this->review)();
+    $this->postJson("$this->url/confirm", $earlier)->assertOk();
+    $signOut->endApprovalSession(session()->getId());
+
+    $this->time = $started->addMinutes(5);
+    $this->artisan('employees:prune')->assertSuccessful();
+    expect($this->pairing->pending($screen)['code'])->toBe($later['code']);
+    // Both requests already authenticated with the old session before sign-out.
+    $this->postJson("$this->url/confirm", $later)->assertConflict();
+    $this->postJson("$this->url/pair", ['code' => $later['code'], 'name' => $later['name']])->assertConflict();
+    expect($this->pairing->pending($screen)['review'])->toBeNull();
+
+    $this->time = $this->time->addSeconds(30);
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('terminal_approval_sessions');
+});
+
+it('keeps the sign-out marker for five full minutes when the reviewed pairing expires first', function () {
+    ($this->review)();
+    $sessionHash = hash('sha256', session()->getId());
+    $this->time = $this->time->addSeconds(30);
+    $deadline = $this->time->addMinutes(5);
+    $this->postJson('https://localhost/terminal/enter', ['confirmed' => true])->assertNoContent();
+
+    $this->time = $deadline->subMicrosecond();
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('terminal_pairings');
+    $this->assertDatabaseHas('terminal_approval_sessions', [
+        'session_hash' => $sessionHash, 'signed_out' => true, 'expires_at' => $deadline->format('Y-m-d H:i:s.u'),
+    ]);
+
+    $this->time = $deadline;
+    $this->artisan('employees:prune')->assertSuccessful();
+    $this->assertDatabaseEmpty('terminal_approval_sessions');
+});
+
+it('requires revocation to leave until the exact expiry even without the device cookie', function () {
+    $data = ($this->review)();
+    $this->postJson("$this->url/confirm", $data)->assertOk();
+    $this->pairing->complete($this->browser, $data['code'], $data['revision'], $this->proof);
+    $this->time = $this->time->addDays(30)->subMicrosecond();
+    $renewal = $this->pairing->start($this->browser);
+    $other = hash('sha256', 'other');
+    $this->pairing->start($other);
+    $this->withCookie(SelectBrowserMode::COOKIE, $this->mode);
+    $leave = fn () => $this->postJson('https://localhost/terminal/leave', ['confirmed' => true]);
+
+    $leave()->assertConflict()->assertExactJson(['message' => 'Terminal request denied.'])->assertCookieMissing(SelectBrowserMode::COOKIE);
+    $this->assertAuthenticatedAs($this->owner);
+    expect($this->pairing->pending($this->browser)['code'])->toBe($renewal['code']);
+
+    $this->time = $this->time->addMicrosecond();
+    $leave()->assertNoContent()->assertCookieExpired(SelectBrowserMode::COOKIE);
+    expect($this->pairing->pending($this->browser))->toBeNull()->and($this->pairing->pending($other))->not->toBeNull();
+    $this->assertDatabaseHas('service_terminals', ['browser_hash' => $this->browser, 'credential_hash' => hash('sha256', $this->proof), 'revoked_at' => null]);
+});
 
 it('rotates only on committed renewal, never resurrects revoked access and requires fresh pairing to move', function () {
     $approve = function () {

@@ -1826,6 +1826,9 @@ test('an owner cancels only the reviewed visit, including a waiter’s draft, in
         await expect(owner.getByLabel('Other', { exact: true })).toBeDisabled();
         await expect(button(owner, 'Back to order')).toBeDisabled();
         await expect(button(owner, 'Cancelling…')).toBeDisabled();
+        await expect(
+            owner.getByRole('complementary').locator('button:enabled'),
+        ).toHaveCount(0);
         gate.resolve();
         const notice = owner.getByText(/Bill #\d+ cancelled · Table Fountain/);
         await expect(notice).toBeVisible();
@@ -3429,7 +3432,8 @@ test('a late cancellation and a held touch cannot replace or open the next visit
     await button(local, 'Tables').click();
     await reviewCancellation(local, 'Alcove');
     const other = await reviewCancellation(remote, 'Alcove');
-    await confirm.scrollIntoViewIfNeeded();
+    // Keep the held touch above the sticky navigation that returns with the floor.
+    await confirm.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const box = (await confirm.boundingBox())!;
     const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const touch = await context.newCDPSession(local);
@@ -3583,6 +3587,223 @@ test('leaving a failed conflict resolution does not replay the uncertain change'
     expect(writes).toBe(attempts);
 });
 
+async function grantServiceRole(
+    admin: Page,
+    employee: string,
+    grants: { permissions: string[] } | { stations: string[] },
+) {
+    const click = (name: string) =>
+        admin.getByRole('button', { name, exact: true }).click();
+    await admin.goto('/casa-cobre/roles');
+    await click('New role');
+    await admin.getByLabel('Custom Service role').check();
+    if ('stations' in grants) {
+        for (const station of grants.stations)
+            await admin.getByLabel(station, { exact: true }).check();
+    } else {
+        for (const name of grants.permissions) {
+            await admin.getByRole('checkbox', { name, exact: true }).check();
+            await admin
+                .getByRole('group', { name, exact: true })
+                .getByLabel(/All branches/)
+                .check();
+        }
+    }
+    const name = `${employee} ${'stations' in grants ? 'tickets' : 'tables'}`;
+    await admin.getByLabel('Role name').fill(name);
+    await click('Review role');
+    await expect(admin.getByText(/Service: No/)).toBeVisible();
+    await click('Create role');
+    await expect(admin.getByRole('status')).toContainText('Role created');
+    await admin.getByRole('link', { name: 'Employees', exact: true }).click();
+    await admin
+        .getByRole('button', { name: `${employee}, employee #` })
+        .click();
+    await admin
+        .getByRole('link', { name: `Manage roles for ${employee}` })
+        .click();
+    const role = admin.getByRole('article').filter({ hasText: name });
+    await role.getByText('Review assignment').click();
+    if ('stations' in grants)
+        await expect(
+            admin.getByText('Gains access', { exact: true }),
+        ).toHaveCount(grants.stations.length);
+    await click('Assign role');
+    await expect(role.getByText('Review removal')).toBeVisible();
+}
+
+test('table history follows the active visit and reader across reuse, revocation and a late terminal response', async ({
+    page,
+    browser,
+    baseURL,
+}) => {
+    test.setTimeout(90000);
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    const click = (tab: Page, name: string) =>
+        tab.getByRole('button', { name, exact: true }).click();
+    const timeline = (tab: Page) =>
+        tab.getByRole('dialog', { name: 'Table history' });
+    const seat = async (tab: Page, table: string, guests: string) => {
+        await click(tab, `Open bill · ${table}`);
+        await tab.getByLabel('Guest count').fill(guests);
+        await click(tab, 'Open bill');
+        await expect(tab.getByRole('dialog')).toHaveCount(0);
+    };
+    const releaseTable = (table: string) =>
+        sql(`UPDATE bills SET visit_ended_at=CURRENT_TIMESTAMP
+        WHERE visit_ended_at IS NULL AND dining_table_id IN (SELECT dining_tables.id FROM dining_tables
+        JOIN branches ON branches.id=dining_tables.branch_id JOIN teams ON teams.id=branches.restaurant_id
+        WHERE teams.slug='casa-cobre' AND dining_tables.name='${table}')`);
+    releaseTable('2');
+    releaseTable('10');
+    await openService(page, owner);
+    try {
+        await grantServiceRole(owner, 'Ana López', {
+            permissions: ['Open bill', 'View own table history'],
+        });
+        await grantServiceRole(owner, 'Alma Vidal', {
+            permissions: ['View floor', 'View any table history'],
+        });
+        await grantServiceRole(owner, 'Carlos Díaz', {
+            permissions: ['View floor', 'View bill details'],
+        });
+        await unlock(page, 'Ana López', '385107');
+        await seat(page, '2', '1');
+        await signIn(owner, '/service-login', 'terminal@example.test');
+        await owner.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+        await seat(owner, '10', '2');
+        for (const count of ['9', '4', '3']) {
+            await owner
+                .getByRole('button', { name: 'Open menu · 10', exact: true })
+                .press('Shift+Enter');
+            await owner.getByRole('spinbutton').fill(count);
+            if (count === '9') {
+                await click(owner, 'View table history');
+                await expect(
+                    timeline(owner).getByRole('heading', { level: 3 }),
+                ).toHaveText(['Visit opened · 2 guests']);
+                await timeline(owner)
+                    .getByRole('button', { name: 'Close' })
+                    .click();
+                await expect(owner.getByRole('spinbutton')).toHaveValue('9');
+            }
+            await click(owner, count === '9' ? 'Cancel' : 'Save');
+            await expect(owner.getByRole('dialog')).toHaveCount(0);
+        }
+        await owner.reload();
+        await click(owner, 'Open menu · 10');
+        await reviewOrder(owner);
+        await owner.getByLabel('Table details').click();
+        await click(owner, 'View table history');
+        const counts = [
+            'Visit opened · 2 guests',
+            'Guest count · 2 → 4',
+            'Guest count · 4 → 3',
+        ];
+        await expect(
+            timeline(owner).getByRole('heading', { level: 3 }),
+        ).toHaveText(counts);
+        await expect(timeline(owner)).toContainText(
+            'Initial waiter: Inés Luna',
+        );
+        await expect(
+            timeline(owner).getByText('Changed by Inés Luna'),
+        ).toHaveCount(2);
+        await expect(timeline(owner).locator('time')).toHaveCount(3);
+        await expect(timeline(owner).getByRole('button')).toHaveCount(1);
+        await click(owner, 'Close');
+        await returnToTables(owner);
+        await click(owner, 'View bill details · 2');
+        await click(owner, 'View table history');
+        await expect(timeline(owner)).toContainText('Opened by Ana López');
+        await click(owner, 'Close');
+
+        await page.reload();
+        await expect(
+            page.getByRole('button', { name: 'View table history · 10' }),
+        ).toHaveCount(0);
+        await click(page, 'View table history · 2');
+        await expect(timeline(page)).toContainText('Opened by Ana López');
+        sql(
+            `DELETE FROM role_assignments WHERE role_snapshot_id IN (SELECT id FROM role_snapshots WHERE name='Ana López tables')`,
+        );
+        await expect(page.getByText('Opened by Ana López')).toHaveCount(0, {
+            timeout: 10000,
+        });
+        await page.reload();
+        await expect(
+            page.getByRole('heading', { name: 'Tables' }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole('button', { name: /View table history/ }),
+        ).toHaveCount(0);
+
+        await click(page, 'Switch employee');
+        await unlock(page);
+        await page.setViewportSize({ width: 320, height: 640 });
+        await click(page, 'View table history · 10');
+        await expect(
+            timeline(page).getByRole('heading', { level: 3 }),
+        ).toHaveText(counts);
+        await expect(
+            timeline(page).getByRole('button', { name: 'Close' }),
+        ).toBeInViewport();
+        await owner.reload();
+        await cancelBill(owner, '10');
+        await seat(owner, '10', '6');
+        await expect(page.getByText('Guest count · 4 → 3')).toHaveCount(0, {
+            timeout: 10000,
+        });
+        await page.reload();
+        await click(page, 'View table history · 10');
+        await expect(
+            timeline(page).getByRole('heading', { level: 3 }),
+        ).toHaveText(['Visit opened · 6 guests']);
+        await click(page, 'Close');
+
+        const peer = await page.context().newPage();
+        await peer.goto(page.url());
+        const held = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const delivered = Promise.withResolvers<void>();
+        await page.route(
+            '**/terminal/bills/*/history?*',
+            async (route) => {
+                const response = await route.fetch();
+                expect((await response.json()).opening.employee).toBe(
+                    'Ana López',
+                );
+                held.resolve();
+                await release.promise;
+                await route.fulfill({ response });
+                delivered.resolve();
+            },
+            { times: 1 },
+        );
+        await click(page, 'View table history · 2');
+        await held.promise;
+        await click(peer, 'Switch employee');
+        await unlock(peer, 'Carlos Díaz', '689204');
+        await expect(
+            page.getByRole('heading', { name: 'Carlos Díaz' }),
+        ).toBeVisible();
+        release.resolve();
+        await delivered.promise;
+        await expect(timeline(page)).toHaveCount(0);
+        await expect(page.getByText('Opened by Ana López')).toHaveCount(0);
+        await click(page, 'View bill details · 10');
+        await expect(page.getByText(/Bill #/)).toBeVisible();
+        await expect(
+            page.getByRole('button', { name: /View table history/ }),
+        ).toHaveCount(0);
+    } finally {
+        sql(
+            `DELETE FROM role_assignments WHERE role_snapshot_id IN (SELECT id FROM role_snapshots WHERE name IN ('Ana López tables','Alma Vidal tables','Carlos Díaz tables'))`,
+        );
+        await owner.close();
+    }
+});
+
 test('station readers follow real submissions and discard late tickets after a switch', async ({
     page,
     browser,
@@ -3596,38 +3817,13 @@ test('station readers follow real submissions and discard late tickets after a s
         UPDATE bills SET visit_ended_at=CURRENT_TIMESTAMP WHERE dining_table_id IN (SELECT dining_tables.id FROM dining_tables JOIN branches ON branches.id=dining_tables.branch_id JOIN teams ON teams.id=branches.restaurant_id WHERE teams.slug='casa-cobre');`);
     const click = (tab: Page, name: string) =>
         tab.getByRole('button', { name, exact: true }).click();
-    async function grant(employee: string, stations: string[]) {
-        await admin.goto('/casa-cobre/roles');
-        await click(admin, 'New role');
-        await admin.getByLabel('Custom Service role').check();
-        for (const station of stations)
-            await admin.getByLabel(station, { exact: true }).check();
-        const name = `${employee} tickets`;
-        await admin.getByLabel('Role name').fill(name);
-        await click(admin, 'Review role');
-        await expect(admin.getByText(/Service: No/)).toBeVisible();
-        await click(admin, 'Create role');
-        await expect(admin.getByRole('status')).toContainText('Role created');
-        await admin
-            .getByRole('link', { name: 'Employees', exact: true })
-            .click();
-        await admin
-            .getByRole('button', { name: `${employee}, employee #` })
-            .click();
-        await admin
-            .getByRole('link', { name: `Manage roles for ${employee}` })
-            .click();
-        const role = admin.getByRole('article').filter({ hasText: name });
-        await role.getByText('Review assignment').click();
-        await expect(
-            admin.getByText('Gains access', { exact: true }),
-        ).toHaveCount(stations.length);
-        await click(admin, 'Assign role');
-        await expect(role.getByText('Review removal')).toBeVisible();
-    }
-    await grant('Ana López', ['Bar']);
-    await grant('Alma Vidal', ['General preparation']);
-    await grant('Carlos Díaz', ['Kitchen', 'Bar']);
+    await grantServiceRole(admin, 'Ana López', { stations: ['Bar'] });
+    await grantServiceRole(admin, 'Alma Vidal', {
+        stations: ['General preparation'],
+    });
+    await grantServiceRole(admin, 'Carlos Díaz', {
+        stations: ['Kitchen', 'Bar'],
+    });
     const personal = async (email: string) => {
         const tab = await device();
         await signIn(tab, '/service-login', email + '@example.test');

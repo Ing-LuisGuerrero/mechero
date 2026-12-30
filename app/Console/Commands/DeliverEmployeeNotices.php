@@ -150,7 +150,7 @@ class DeliverEmployeeNotices extends Command
         }
         $employee = User::query()->findOrFail($offer->employee_id);
         if (in_array($event, ['send', 'resend'], true)) {
-            if (! $employee->hasVerifiedEmail() || $offer->currentStatus($restaurant, $clock->now()) !== 'pending'
+            if (! $employee->can('accessAsRecipient', $offer) || $offer->currentStatus($restaurant, $clock->now()) !== 'pending'
                 || ! ($roles = $offer->selectableRoles($restaurant, $permissions))) {
                 return null;
             }
@@ -160,7 +160,7 @@ class DeliverEmployeeNotices extends Command
                 'body' => "Restaurant: {$restaurant->name}\nProposed roles: {$names}\nExpires: ".$offer->expires_at->utc()->format('Y-m-d H:i:s.u')." UTC\n\nSign in to your personal account to review the full request. Opening this link does not restore access.\n".route('reactivation-response.show', $id)];
         }
         $owner = User::query()->find($restaurant->owner_id);
-        if (! $owner?->hasVerifiedEmail() || ! $permissions->activeEmployment($restaurant, $owner) || $offer->status !== $event) {
+        if (! $owner?->hasVerifiedEmail() || ! $owner->can('manageEmployeeReactivations', $restaurant) || $offer->status !== $event) {
             return null;
         }
 

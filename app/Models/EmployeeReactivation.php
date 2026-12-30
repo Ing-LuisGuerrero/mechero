@@ -4,8 +4,11 @@ namespace App\Models;
 
 use App\Concerns\HasOfferHistory;
 use App\Enums\EmploymentStatus;
+use App\Exceptions\ReactivationAttemptConflict;
 use App\Services\EffectivePermissions;
 use Carbon\CarbonImmutable;
+use DomainException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -44,7 +47,8 @@ class EmployeeReactivation extends Model
         self::cancelUnexpired($query);
     }
 
-    public function currentStatus(Team $restaurant, CarbonImmutable $now): string
+    /** @param Collection<int, Membership>|null $memberships Both participants read under the restaurant lock. */
+    public function currentStatus(Team $restaurant, CarbonImmutable $now, ?Collection $memberships = null): string
     {
         if ($this->status !== 'pending') {
             return $this->status;
@@ -53,13 +57,39 @@ class EmployeeReactivation extends Model
             return 'expired';
         }
         if ($restaurant->id !== $this->restaurant_id || $restaurant->withdrawn_at || $restaurant->owner_id !== $this->owner_id
-            || $restaurant->owner_id === $this->employee_id
-            || ! $restaurant->memberships()->where('user_id', $this->owner_id)->where('status', EmploymentStatus::Active)->exists()
-            || ! $restaurant->memberships()->whereKey($this->membership_id)->where('user_id', $this->employee_id)->where('status', EmploymentStatus::Inactive)->exists()) {
+            || $restaurant->owner_id === $this->employee_id) {
+            return 'cancelled';
+        }
+
+        $memberships ??= $restaurant->memberships()->whereIn('user_id', [$this->owner_id, $this->employee_id])->get();
+        $ownerEmployment = $memberships->firstWhere('user_id', $this->owner_id);
+        $member = $memberships->find($this->membership_id);
+        if (! $ownerEmployment || ! $restaurant->owner->can('manageEmployeeReactivations', [$restaurant, $ownerEmployment])
+            || $member?->team_id !== $restaurant->id || $member->user_id !== $this->employee_id
+            || $member->status !== EmploymentStatus::Inactive) {
             return 'cancelled';
         }
 
         return 'pending';
+    }
+
+    /** @param list<int> $roleIds */
+    public function proposeRoles(array $roleIds): void
+    {
+        sort($roleIds);
+        if ($this->exists) {
+            if ($roleIds === $this->role_ids) {
+                throw new DomainException('Select a different set or resend the existing request.');
+            }
+            $this->revision++;
+            $this->needs_replacement = false;
+        }
+        $this->role_ids = $roleIds;
+    }
+
+    public function employeeRevision(): string
+    {
+        return hash_hmac('sha256', json_encode(['reactivation', $this->id, $this->employee_id, $this->revision, $this->role_ids], JSON_THROW_ON_ERROR), config('app.key'));
     }
 
     /** @return list<RoleSnapshot>|null */
@@ -79,11 +109,14 @@ class EmployeeReactivation extends Model
 
     public function notice(string $event, string $attempt, CarbonImmutable $now): void
     {
-        abort_if(DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists(), 409);
+        if (DB::table('retired_offer_attempts')->where('attempt', $attempt)->exists()) {
+            throw new ReactivationAttemptConflict('This reactivation attempt has expired.');
+        }
         $stamp = $now->format('Y-m-d H:i:s.u');
         $notice = ['reactivation_id' => $this->id, 'attempt' => $attempt, 'event' => $event];
-        if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])) {
-            abort_unless(DB::table('reactivation_notices')->where($notice)->exists(), 409);
+        if (! DB::table('reactivation_notices')->insertOrIgnore($notice + ['created_at' => $stamp, 'deliver_at' => $stamp])
+            && ! DB::table('reactivation_notices')->where($notice)->exists()) {
+            throw new ReactivationAttemptConflict('This attempt was used for a different reactivation notice.');
         }
     }
 }

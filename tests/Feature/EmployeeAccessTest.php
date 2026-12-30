@@ -1,8 +1,10 @@
 <?php
 
 use App\Actions\Teams\CreateTeam;
+use App\Data\EmploymentConfirmation;
 use App\Data\RoleDefinition;
 use App\Enums\AccessPermission as Permission;
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Enums\PermissionScope as Scope;
 use App\Enums\RoleTemplate as Template;
@@ -15,15 +17,20 @@ use App\Services\DatabaseClock;
 use App\Services\EffectivePermissions;
 use App\Services\EmployeeAccessDirectory;
 use App\Services\EmployeeInvitations;
+use App\Services\EmployeeLifecycle;
 use App\Services\PersonalServiceSessions;
 use App\Services\RoleAdministration;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 function employeeAt(Team $restaurant): User
@@ -68,11 +75,19 @@ it('traces protected and assigned Service grants independently as branches and r
         ->where('employees.0.serviceSources.0.sources.floor:view', ['owner', $floor->id])
         ->where('employees.1.serviceSources.0.sources.floor:view', [$floor->id])
         ->where('employees.1.serviceSources.2.name', 'West')
-        ->where('employees.1.serviceSources.2.sources', ['service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [], 'orders:take' => [], 'bills:request-payment' => [], 'bills:resume-ordering' => [], 'bills:cancel-own-empty' => [], 'bills:cancel-any-empty' => []]));
+        ->where('employees.1.serviceSources.2.sources', [
+            'service:access' => [$entry->id], 'floor:view' => [], 'bills:view' => [], 'bills:open' => [], 'bills:update-guests' => [],
+            'orders:take' => [], 'bills:view-own-history' => [], 'bills:view-any-history' => [], 'bills:request-payment' => [], 'bills:resume-ordering' => [],
+            'bills:cancel-own-empty' => [], 'bills:cancel-any-empty' => [],
+        ]));
     $this->roles->remove($team, $this->owner, $this->owner, $floor);
     $this->get($url)->assertInertia(fn ($page) => $page
         ->where('employees.0.serviceSources.0.sources.floor:view', ['owner'])
-        ->where('employees.0.serviceSources.2.sources', ['service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'], 'orders:take' => ['owner'], 'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner'], 'bills:cancel-own-empty' => ['owner'], 'bills:cancel-any-empty' => ['owner']]));
+        ->where('employees.0.serviceSources.2.sources', [
+            'service:access' => ['owner'], 'floor:view' => ['owner'], 'bills:view' => ['owner'], 'bills:open' => ['owner'], 'bills:update-guests' => ['owner'],
+            'orders:take' => ['owner'], 'bills:view-own-history' => ['owner'], 'bills:view-any-history' => ['owner'],
+            'bills:request-payment' => ['owner'], 'bills:resume-ordering' => ['owner'], 'bills:cancel-own-empty' => ['owner'], 'bills:cancel-any-empty' => ['owner'],
+        ]));
 });
 
 it('checks proposed floor gaps against all remaining roles and protected grants at each open branch', function () {
@@ -261,7 +276,8 @@ it('lets an employee leave once with fresh MFA and notifies both parties without
     $this->delete($url, $data + ['reason' => 'private'])->assertSessionHasErrors('reason');
     expect($this->employee->refresh()->recoveryCodes())->toBe(['one-use']);
     $this->delete($url, $data)->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
-    $this->delete($url, $data)->assertRedirect(route('teams.index'));
+    $this->delete($url, $data)->assertRedirect(route('teams.index'))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('teams.index'));
     expect($this->employee->refresh()->recoveryCodes())->not->toContain('one-use')
         ->and(app(DashboardAccess::class)->restaurantChoices($this->employee))->toBe([$other->only('name', 'slug') + ['requiresLogin' => false]]);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $review['membership'], 'role_snapshot_id' => $role->id]);
@@ -312,7 +328,8 @@ it('reveals only the latest change note to the current owner in the original Das
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     $note = route('owner-note', [$this->restaurant, $member->id]);
     $deactivate = route('deactivation.review', [$this->restaurant, $member->id]);
-    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($deactivate)->inertiaProps('employee');
+    $this->dashboardAs($this->owner, $this->restaurant)->get($note)->assertNotFound();
+    $review = $this->get($deactivate)->inertiaProps('employee');
     $this->post($deactivate, $review + ['confirmed' => true, 'reason' => 'Private'])->assertSessionHasNoErrors();
     $this->get($note)->assertExactJson(['note' => 'Private'])->assertHeader('Cache-Control', 'no-store, private');
     $this->withHeader('X-Dashboard-Context', 'old')->get($note)->assertForbidden();
@@ -321,6 +338,49 @@ it('reveals only the latest change note to the current owner in the original Das
     $review = $this->dashboardAs($this->owner, $this->restaurant)->get($terminate)->inertiaProps('employee');
     $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
     $this->get($note)->assertExactJson(['note' => null]);
+});
+
+it('transfers note access to the new owner and rejects the former owner’s deactivation retry', function () {
+    $lifecycle = app(EmployeeLifecycle::class);
+    $team = $this->restaurant;
+    $successor = employeeAt($team);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = $lifecycle->review($team, $this->owner, EmploymentAction::Deactivate, $id, 'session')['employee'];
+    $input = new EmploymentConfirmation($review['attempt'], $review['revision'], reason: 'Private');
+    $deactivate = fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Deactivate, $id, 'session', $input);
+    $note = fn (User $actor) => $lifecycle->ownerNote($team, $actor, $id);
+    expect($deactivate())->toBeTrue()->and($note($this->owner))->toBe('Private')
+        ->and(fn () => $note($successor))->toThrow(AuthorizationException::class);
+
+    $team->fresh()->update(['owner_id' => $successor->id]);
+
+    expect(fn () => $note($this->owner))->toThrow(AuthorizationException::class)
+        ->and($deactivate)->toThrow(AuthorizationException::class)
+        ->and($note($successor))->toBe('Private');
+    $this->assertDatabaseCount('employment_changes', 1);
+});
+
+it('keeps owner notes available after withdrawal only for memberships in that restaurant', function () {
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other restaurant');
+    $other->members()->attach($this->employee);
+    $deactivate = function (Team $restaurant, string $reason): int {
+        $id = $this->permissions->activeEmployment($restaurant, $this->employee)->id;
+        $url = route('deactivation.review', [$restaurant, $id]);
+        $review = $this->dashboardAs($this->owner, $restaurant)->get($url)->assertOk()->inertiaProps('employee');
+        $this->post($url, $review + ['confirmed' => true, 'reason' => $reason])->assertSessionHasNoErrors();
+
+        return $id;
+    };
+    $foreign = $deactivate($other, 'Other note');
+    $this->get(route('owner-note', [$other, $foreign]))->assertOk()->assertExactJson(['note' => 'Other note']);
+
+    app()->forgetScopedInstances();
+    $local = $deactivate($this->restaurant, 'Local note');
+    $this->withdrawRestaurant($this->restaurant);
+    expect($this->restaurant->fresh()->withdrawn_at)->not->toBeNull();
+
+    $this->get(route('owner-note', [$this->restaurant, $local]))->assertOk()->assertExactJson(['note' => 'Local note']);
+    $this->get(route('owner-note', [$this->restaurant, $foreign]))->assertNotFound()->assertDontSee('Other note');
 });
 
 it('deactivates a personnel administrator once without affecting other restaurants or exposing the owner note', function (bool $withdrawn) {
@@ -341,7 +401,8 @@ it('deactivates a personnel administrator once without affecting other restauran
         ->missing('auth')->missing('teams')->where('employee.name', $this->employee->name))->inertiaProps('employee');
     $data = $review + ['confirmed' => true, 'reason' => str_repeat('é', 1000)];
     $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasErrors('employment');
     expect($membership->refresh()->status)->toBe(EmploymentStatus::Inactive)
         ->and($membership->dashboard_entry_version)->toBe(1)
         ->and($this->employee->belongsToTeam($this->restaurant))->toBeFalse()
@@ -384,6 +445,66 @@ it('denies personnel administrators and protects owner and foreign employments d
     $this->assertDatabaseCount('employment_changes', 0);
 })->with(['deactivation', 'termination']);
 
+it('hides and denies employment changes without blocking role assignments or reactivation', function () {
+    $team = $this->restaurant;
+    $active = $this->permissions->activeEmployment($team, $this->employee);
+    $inactive = $team->memberships()->create(['user_id' => User::factory()->create()->id, 'status' => EmploymentStatus::Inactive]);
+    Gate::before(fn (User $user, string $ability) => $ability === 'manageEmployment' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get(route('employees', $team))->assertInertia(fn ($page) => $page
+        ->where('canManageEmployment', false)->has('assignmentTargets', 2)->where('reactivationTargets', [$inactive->id]));
+    $unavailable = fn ($page) => $page->component('auth/dashboard-unavailable')->missing('employee')->missing('currentTeam')->missing('dashboard');
+    foreach (['deactivation', 'termination'] as $action) {
+        $this->get(route($action.'.review', [$team, 0]))->assertForbidden()->assertInertia($unavailable);
+        $this->post(route($action.'.store', [$team, $active->id]))->assertForbidden()->assertInertia($unavailable)->assertSessionHasNoErrors();
+    }
+    $this->get(route('owner-note', [$team, $inactive->id]))->assertForbidden()->assertExactJson(['message' => 'Owner note unavailable.']);
+    $this->get(route('reactivation.edit', [$team, $inactive->id]))->assertOk();
+    $this->assertDatabaseEmpty('employment_changes');
+});
+
+it('rechecks the supplied owner’s permission for reviews, confirmations, retries and private notes', function () {
+    $this->actingAs($this->employee);
+    $lifecycle = app(EmployeeLifecycle::class);
+    $team = $this->restaurant;
+    $member = $this->permissions->activeEmployment($team, $this->employee);
+    $review = fn (EmploymentAction $action) => $lifecycle->review($team, $this->owner, $action, $member->id, 'session')['employee'];
+    $deactivation = $review(EmploymentAction::Deactivate);
+    $input = new EmploymentConfirmation($deactivation['attempt'], $deactivation['revision'], reason: 'Private');
+    $deactivate = fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Deactivate, $member->id, 'session', $input);
+    $note = fn () => $lifecycle->ownerNote($team, $this->owner, $member->id);
+    expect($deactivate())->toBeTrue()->and($note())->toBe('Private');
+    $termination = $review(EmploymentAction::Terminate);
+    $confirmation = new EmploymentConfirmation($termination['attempt'], $termination['revision'], password: 'password');
+
+    Gate::before(fn (User $user, string $ability) => $user->is($this->owner) && $ability === 'manageEmployment' ? false : null);
+
+    expect(fn () => $lifecycle->authorize($team, $this->owner, EmploymentAction::Terminate, $member->id))->toThrow(AuthorizationException::class)
+        ->and(fn () => $review(EmploymentAction::Terminate))->toThrow(AuthorizationException::class)
+        ->and(fn () => $lifecycle->confirm($team, $this->owner, EmploymentAction::Terminate, $member->id, 'session', $confirmation))->toThrow(AuthorizationException::class)
+        ->and($deactivate)->toThrow(AuthorizationException::class)
+        ->and($note)->toThrow(AuthorizationException::class);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Inactive);
+    $this->assertDatabaseCount('employment_changes', 1);
+});
+
+it('rejects a reviewed employment change outside Dashboard after :dataset', function (string $change) {
+    $lifecycle = app(EmployeeLifecycle::class);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $review = $lifecycle->review($this->restaurant, $this->owner, EmploymentAction::Deactivate, $member->id, 'session')['employee'];
+    $input = new EmploymentConfirmation($review['attempt'], $review['revision']);
+    match ($change) {
+        'ownership' => $this->restaurant->fresh()->update(['owner_id' => employeeAt($this->restaurant)->id]),
+        'employment' => $this->permissions->activeEmployment($this->restaurant, $this->owner)->update(['status' => EmploymentStatus::Inactive]),
+        'verification' => $this->owner->fresh()->forceFill(['email_verified_at' => null])->save(),
+    };
+
+    expect(fn () => $lifecycle->confirm($this->restaurant, $this->owner, EmploymentAction::Deactivate, $member->id, 'session', $input))
+        ->toThrow(AuthorizationException::class);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active);
+    $this->assertDatabaseEmpty('employment_changes');
+})->with(['ownership transfer' => 'ownership', 'owner suspension' => 'employment', 'loss of email verification' => 'verification']);
+
 it('requires explicit confirmation and rejects private note overflow, changed targets and newer activations', function () {
     $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
     $url = route('deactivation.review', [$this->restaurant, $member->id]);
@@ -424,10 +545,11 @@ it('requires fresh password confirmation to terminate :dataset employment and ne
     $invitations = app(EmployeeInvitations::class);
     $newRole = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $id = $invitations->issue($this->restaurant, $this->owner, $this->employee->email, $newRole->id, (string) Str::uuid());
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
+    $this->get($url)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasErrors('employment');
     $offer = $invitations->review($this->restaurant, $this->employee, $id);
     $invitations->respond($this->restaurant, $this->employee, $id, $offer['revision'], true);
-    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant));
+    $this->post($url, $data)->assertRedirect(route('employees', $this->restaurant))->assertSessionHasNoErrors();
     expect($member->refresh()->status)->toBe(EmploymentStatus::Active)
         ->and($this->permissions->roles($this->restaurant, $this->employee)->modelKeys())->toBe([$newRole->id]);
     $this->assertDatabaseCount('employment_changes', 1);
@@ -463,7 +585,7 @@ it('keeps each employment period’s roles and original deadline when an employe
     $now = $now->addMinute();
     $this->post($terminate, $data)->assertSessionHasNoErrors();
     $review = $this->get($terminate)->inertiaProps('employee');
-    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password'])->assertSessionHasNoErrors();
+    $this->post($terminate, $review + ['confirmed' => true, 'password' => 'password', 'reason' => 'Last period'])->assertSessionHasNoErrors();
     $changes = DB::table('employment_changes')->orderBy('id')->get();
     expect($changes->pluck('retention_ends_at')->all())->toBe([
         '2029-02-28 23:59:00.123456', '2029-02-28 23:59:00.123456', '2029-03-01 00:00:00.123456',
@@ -471,12 +593,15 @@ it('keeps each employment period’s roles and original deadline when an employe
         ->toBe([[$admin->id, $service->id], [$admin->id, $service->id], [$service->id]]);
 
     $directory = app(EmployeeAccessDirectory::class);
+    $note = route('owner-note', [$this->restaurant, $member->id]);
     $now = CarbonImmutable::parse('2029-03-01 00:00:00.123455', 'UTC');
     $this->artisan('employees:prune')->assertSuccessful();
     $this->assertDatabaseCount('employment_changes', 1);
     $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $service->id]);
     expect($directory->employees($this->restaurant, $this->owner))->toHaveCount(2);
+    $this->get($note)->assertExactJson(['note' => 'Last period']);
     $now = $now->addMicrosecond();
+    $this->get($note)->assertExactJson(['note' => null]);
     expect(array_column($directory->employees($this->restaurant, $this->owner), 'name'))->toBe([$this->owner->name]);
     $this->artisan('employees:prune')->assertSuccessful();
     $this->artisan('employees:prune')->assertSuccessful();
@@ -533,6 +658,20 @@ it('binds termination to its own review and consumes the owner recovery code onl
     $this->post($url, $fresh + $proof)->assertSessionHasNoErrors();
     expect($member->refresh()->status)->toBe(EmploymentStatus::Terminated)
         ->and($this->owner->refresh()->recoveryCodes())->not->toContain('one-use');
+});
+
+it('counts failed termination confirmations when the rate limiter uses the application database', function () {
+    RateLimiter::swap(new CacheRateLimiter(Cache::store('database')));
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('termination.review', [$this->restaurant, $member->id]);
+    $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('employee') + ['confirmed' => true];
+
+    for ($i = 0; $i < 5; $i++) {
+        $this->post($url, $review + ['password' => 'incorrect'])->assertSessionHasErrors('password');
+    }
+    $this->post($url, $review + ['password' => 'password'])->assertSessionHasErrors(['password' => 'Too many attempts. Try again in a minute.']);
+    expect($member->refresh()->status)->toBe(EmploymentStatus::Active);
+    $this->assertDatabaseEmpty('employment_changes');
 });
 
 it('rolls back termination and recovery code consumption at the exact five-minute deadline', function () {
@@ -971,6 +1110,24 @@ test('creation retries return one result while deliberate duplicate definitions 
     $this->assertDatabaseCount('role_delegations', 0);
 });
 
+it('checks the role creation policy for the explicit actor on reviews, duplicate lookups and retries', function () {
+    $this->actingAs($this->employee);
+    $review = fn () => $this->roles->reviewCreation($this->restaurant, $this->owner, Template::ServiceAccess, Scope::AllBranches);
+    $definition = $review()['definition'];
+    $attempt = (string) Str::uuid();
+    $create = fn () => $this->roles->create($this->restaurant, $this->owner, $definition, $definition->revision(), $attempt);
+    $matches = fn () => $this->roles->matchingSnapshots($this->restaurant, $this->owner, $definition);
+    $role = $create();
+    expect($matches()->modelKeys())->toBe([$role->id]);
+
+    Gate::before(fn (User $user, string $ability) => $ability === 'createRole' ? false : null);
+
+    expect($review)->toThrow(AuthorizationException::class)
+        ->and($matches)->toThrow(AuthorizationException::class)
+        ->and($create)->toThrow(AuthorizationException::class);
+    $this->assertDatabaseCount('role_snapshots', 1);
+});
+
 test('changing only the reviewed name template or scope rejects creation', function (string $field) {
     $reviewed = new RoleDefinition($this->restaurant->id, 'North', Template::ServiceAccess, Scope::NamedBranches, [$this->north->id, $this->south->id]);
     $changed = new RoleDefinition(
@@ -1026,6 +1183,136 @@ test('snapshots reject editing renaming and deletion after creation', function (
     expect($role->fresh()->name)->toBe('Role');
 })->with(['rename', 'delete']);
 
+it('hides assignment links and denies all editor routes before target lookup when the view policy denies access', function () {
+    $team = $this->restaurant;
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($team, $this->owner, $this->employee, $admin);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    Gate::before(fn (User $user, string $ability) => $ability === 'viewRoleAssignments' ? false : null);
+
+    $this->dashboardAs($this->owner, $team)->get(route('employees', $team))->assertOk()->assertInertia(fn ($page) => $page
+        ->where('assignmentTargets', [])->where('delegationTargets', [$id])->where('dashboard.roles', true));
+    $url = route('assignments.edit', [$team, 0]);
+    $this->get($url)->assertForbidden();
+    $this->put("$url/$admin->id")->assertForbidden();
+    $this->delete("$url/$admin->id")->assertForbidden();
+});
+
+it('requires the assignment view policy for reviews and confirmations but keeps role actions independent', function () {
+    $this->actingAs($this->employee);
+    $team = $this->restaurant;
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = fn () => $this->roles->reviewAssignments($team, $this->owner, $id);
+    $revision = $review()['revision'];
+    Gate::before(fn (User $user, string $ability) => $ability === 'viewRoleAssignments' ? false : null);
+
+    expect($review)->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->confirmAssignment($team, $this->owner, $id, $role->id, true, $revision))->toThrow(AuthorizationException::class)
+        ->and($this->roles->assignmentChoices($team, $this->owner, $this->employee))->toBe(['assignable' => [$role->id], 'removable' => []]);
+    $this->roles->assign($team, $this->owner, $this->employee, $role);
+    expect($this->roles->removalRetainsAccess($team, $this->owner, $this->employee, $role))->toBeFalse();
+    $this->roles->remove($team, $this->owner, $this->employee, $role);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('rechecks the :dataset policy for the delegated actor on role choices, previews and writes', function (string $denied) {
+    $this->actingAs($this->owner);
+    $team = $this->restaurant;
+    $actor = employeeAt($team);
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $assigned = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $available = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($team, $this->owner, $actor, $admin);
+    $this->roles->assign($team, $this->owner, $this->employee, $assigned);
+    $list = $this->roles->delegationList($team, $this->owner, $actor);
+    $this->roles->setDelegationList($team, $this->owner, $actor, [$assigned->id, $available->id], $list['revision']);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $review = fn () => $this->roles->reviewAssignments($team, $actor, $id);
+    $revision = $review()['revision'];
+    Gate::before(fn (User $user, string $ability) => $user->is($actor) && $ability === $denied ? false : null);
+
+    $choices = $this->roles->assignmentChoices($team, $actor, $this->employee);
+    $rows = $review()['roles'];
+    if ($denied === 'assignRole') {
+        expect($choices)->toBe(['assignable' => [], 'removable' => [$assigned->id]])
+            ->and(array_column($rows, 'id'))->toBe([$assigned->id])->and($rows[0]['removable'])->toBeTrue()
+            ->and(fn () => $this->roles->assign($team, $actor, $this->employee, $available))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $available->id, true, $revision))->toThrow(AuthorizationException::class);
+    } else {
+        expect($choices)->toBe(['assignable' => [$available->id], 'removable' => []])
+            ->and(array_column($rows, 'id'))->toBe([$assigned->id, $available->id])->and($rows[0]['removable'])->toBeFalse()
+            ->and(fn () => $this->roles->removalRetainsAccess($team, $actor, $this->employee, $assigned))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->remove($team, $actor, $this->employee, $assigned))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $assigned->id, false, $revision))->toThrow(AuthorizationException::class);
+    }
+    expect($this->permissions->roles($team, $this->employee)->modelKeys())->toBe([$assigned->id]);
+})->with(['assignRole', 'removeRole']);
+
+it('scopes both the employee and the role to the restaurant before checking the assignment review', function () {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $foreign = $other->memberships()->create(['user_id' => $this->employee->id])->refresh();
+    $definition = new RoleDefinition($other->id, 'Service', Template::ServiceAccess, Scope::AllBranches);
+    $otherRole = $this->roles->create($other, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $local = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('assignments.edit', [$this->restaurant, $local->id]);
+    $wrongEmployee = route('assignments.edit', [$this->restaurant, $foreign->id]);
+
+    foreach (['assignRole', 'removeRole'] as $ability) {
+        expect($this->owner->can($ability, [$this->restaurant, $local, $role]))->toBeTrue()
+            ->and($this->owner->can($ability, [$this->restaurant, $foreign, $role]))->toBeFalse()
+            ->and($this->owner->can($ability, [$this->restaurant, $local, $otherRole]))->toBeFalse();
+    }
+    $this->dashboardAs($this->owner, $this->restaurant)->get($wrongEmployee)->assertNotFound();
+    $this->put("$wrongEmployee/$role->id")->assertNotFound();
+    $this->delete("$url/$otherRole->id")->assertNotFound();
+    $this->put("$url/$role->id", ['revision' => ['invalid']])->assertRedirect($url)
+        ->assertSessionHasErrors(['assignment' => 'Roles or branches changed. Review the updated access before trying again.']);
+    $this->assertDatabaseEmpty('role_assignments');
+});
+
+it('returns to the directory without changing historical roles when employment ends after review', function (EmploymentStatus $status) {
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $role);
+    $member = $this->permissions->activeEmployment($this->restaurant, $this->employee);
+    $url = route('assignments.edit', [$this->restaurant, $member->id]);
+    $directory = route('employees', $this->restaurant);
+    $revision = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->inertiaProps('revision');
+    $member->update(['status' => $status]);
+
+    expect($this->owner->can('assignRole', [$this->restaurant, $member, $role]))->toBeFalse()
+        ->and($this->owner->can('removeRole', [$this->restaurant, $member, $role]))->toBeFalse();
+    $this->get($url)->assertRedirect($directory);
+    $this->get($directory)->assertInertia(fn ($page) => $page
+        ->where('assignmentTargets', [$this->permissions->activeEmployment($this->restaurant, $this->owner)->id]));
+    $this->delete("$url/$role->id", compact('revision'))->assertRedirect($directory)
+        ->assertSessionHasErrors(['assignment' => 'This employee is no longer active. No changes were saved.']);
+    $this->assertDatabaseHas('role_assignments', ['membership_id' => $member->id, 'role_snapshot_id' => $role->id]);
+})->with([EmploymentStatus::Inactive, EmploymentStatus::Terminated]);
+
+it('requires Dashboard, employee and role visibility to review or confirm a delegated assignment outside HTTP', function (Permission $missing) {
+    $this->actingAs($this->owner);
+    $team = $this->restaurant;
+    $actor = employeeAt($team);
+    // Analytical grants isolate each read permission from assignment authority.
+    $permissions = array_diff(['dashboard:access', 'employees:view', 'roles:view', 'roles:assign'], [$missing->value]);
+    $admin = RoleSnapshot::create([
+        'restaurant_id' => $team->id, 'name' => 'Analytical editor', 'template' => Template::EmployeeAdministrator,
+        'grants' => array_fill_keys($permissions, ['scope' => 'restaurant', 'branch_ids' => []]),
+        'creation_attempt' => (string) Str::uuid(), 'reviewed_revision' => str_repeat('0', 64),
+    ]);
+    $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($team, $this->owner, $actor, $admin);
+    $this->roles->setDelegationList($team, $this->owner, $actor, [$role->id], $this->roles->delegationList($team, $this->owner, $actor)['revision']);
+    $id = $this->permissions->activeEmployment($team, $this->employee)->id;
+    $revision = $this->roles->reviewAssignments($team, $this->owner, $id)['revision'];
+
+    expect(fn () => $this->roles->reviewAssignments($team, $actor, $id))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->confirmAssignment($team, $actor, $id, $role->id, true, $revision))->toThrow(AuthorizationException::class)
+        ->and($this->permissions->roles($team, $this->employee))->toBeEmpty();
+})->with([Permission::AccessDashboard, Permission::ViewEmployees, Permission::ViewRoles]);
+
 it('does not replay an interrupted Service assignment or removal after a later reversal', function (bool $assign) {
     $role = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
@@ -1068,6 +1355,7 @@ it('limits Dashboard role changes to the administrator’s current delegation an
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $admin, $personnel);
+    $this->roles->assign($this->restaurant, $this->owner, employeeAt($this->restaurant), $personnel);
     $this->roles->setDelegationList($this->restaurant, $this->owner, $admin, [$service->id], $this->roles->delegationList($this->restaurant, $this->owner, $admin)['revision']);
     $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
     $url = route('assignments.edit', [$this->restaurant, $id]);
@@ -1103,6 +1391,19 @@ it('allows only session-bound removal of existing roles after withdrawal', funct
     expect($this->restaurant->fresh()->owner_id)->toBe($this->owner->id);
 });
 
+it('hides delegation links and denies requests before target lookup or validation when the policy denies the owner', function () {
+    Gate::before(fn (User $user, string $ability) => $ability === 'manageRoleDelegation' ? false : null);
+
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $id = $this->permissions->activeEmployment($this->restaurant, $this->employee)->id;
+    $this->dashboardAs($this->owner, $this->restaurant)->get(route('employees', $this->restaurant))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('delegationTargets', [])->has('assignmentTargets', 2)->where('canManageEmployment', true));
+    $this->get(route('delegation.edit', [$this->restaurant, 0]))->assertForbidden();
+    $this->put(route('delegation.update', [$this->restaurant, $id]), [])->assertForbidden();
+    $this->assertDatabaseEmpty('role_delegations');
+});
+
 it('lets the owner save and clear one administrator’s list without granting Service access', function () {
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $north = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id]);
@@ -1122,14 +1423,49 @@ it('lets the owner save and clear one administrator’s list without granting Se
         ->where('roles.0.grants.service:access.branches.0.name', 'North')->where('roles.1.grants.service:access.scope', 'all_branches'))
         ->inertiaProps('revision');
     $this->put($url, ['revision' => $revision, 'roles' => [$north->id]])->assertRedirect($url)->assertSessionHasNoErrors();
-    $this->put($url, ['revision' => $revision, 'roles' => [$all->id]])->assertSessionHasErrors('roles');
+    $offer = app(EmployeeInvitations::class)->issue($this->restaurant, $this->employee, 'new@example.test', $north->id, (string) Str::uuid());
+    $this->put($url, ['revision' => $revision, 'roles' => [$all->id]])->assertRedirect($url)
+        ->assertSessionHasErrors(['roles' => 'The delegation list changed. Review it again.']);
+    $this->assertDatabaseHas('employee_invitations', ['id' => $offer, 'status' => 'pending']);
     $current = $this->get($url)->assertInertia(fn ($page) => $page->where('selected', [$north->id]))->inertiaProps('revision');
     expect($this->permissions->canDelegate($this->restaurant, $this->employee, $north, Permission::InviteEmployees))->toBeTrue()
         ->and($this->permissions->has($this->restaurant, $this->employee, Permission::AccessService, $this->north))->toBeFalse()
         ->and($this->roles->delegationList($this->restaurant, $this->owner, $other)['roles'])->toBe([]);
     $this->put($url, ['revision' => $current, 'roles' => []])->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('employee_invitations', ['id' => $offer, 'status' => 'cancelled']);
     $this->assertDatabaseCount('role_delegations', 0);
 });
+
+it('shows an existing protected delegation reference only so the owner can remove it', function () {
+    $team = $this->restaurant;
+    $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($team, $this->owner, $this->employee, $personnel);
+    $list = $this->roles->delegationList($team, $this->owner, $this->employee);
+    $this->roles->setDelegationList($team, $this->owner, $this->employee, [$service->id, $personnel->id], $list['revision']);
+    $revision = $this->roles->delegationList($team, $this->owner, $this->employee)['revision'];
+    $url = route('delegation.edit', [$team, $list['administrator']['membership_id']]);
+
+    $this->dashboardAs($this->owner, $team)->get($url)->assertInertia(fn ($page) => $page
+        ->where('revision', $revision)->where('selected', [$personnel->id, $service->id])->has('roles', 2)
+        ->where('roles.0.id', $personnel->id)->where('roles.0.protected', true)->where('roles.0.removalOnly', false)
+        ->where('roles.1.id', $service->id)->where('roles.1.protected', false));
+    $this->put($url, ['revision' => $revision, 'roles' => [$personnel->id, $service->id]])->assertRedirect($url)
+        ->assertSessionHasErrors(['roles' => 'Only the owner can grant employee administration.']);
+    $this->put($url, ['revision' => $revision, 'roles' => [$service->id]])->assertRedirect($url)->assertSessionHasNoErrors();
+    $this->get($url)->assertInertia(fn ($page) => $page->where('selected', [$service->id])->has('roles', 1)->where('roles.0.id', $service->id));
+});
+
+it('scopes delegation to an existing account in the restaurant before validating the form', function (string $case) {
+    $target = match ($case) {
+        'foreign' => app(CreateTeam::class)->handle($this->owner, 'Other')->memberships()->create(['user_id' => $this->employee->id]),
+        'deleted' => $this->restaurant->memberships()->create(['user_id' => null, 'status' => EmploymentStatus::Terminated]),
+    };
+    $url = route('delegation.edit', [$this->restaurant, $target->id]);
+    $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertNotFound();
+    $this->put($url)->assertNotFound();
+})->with(['foreign', 'deleted']);
 
 it('returns the owner to Employees without saving if the target loses administrator status during editing', function () {
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
@@ -1139,12 +1475,16 @@ it('returns the owner to Employees without saving if the target loses administra
     $review = $this->dashboardAs($this->owner, $this->restaurant)->get($url)->assertInertia(fn ($page) => $page->where('roles', []));
     $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->remove($this->restaurant, $this->owner, $this->employee, $personnel);
+    $this->get($url)->assertRedirectToRoute('employees', $this->restaurant);
+    $this->put($url, ['revision' => $review->inertiaProps('revision'), 'roles' => [$personnel->id]])->assertRedirect($url)
+        ->assertSessionHasErrors(['roles' => 'Only the owner can grant employee administration.']);
     $this->put($url, ['revision' => $review->inertiaProps('revision'), 'roles' => [$service->id]])
-        ->assertRedirectToRoute('employees', $this->restaurant)->assertSessionHasErrors('delegation');
+        ->assertRedirectToRoute('employees', $this->restaurant)
+        ->assertSessionHasErrors(['delegation' => 'This employee is no longer eligible for a delegation list. No changes were saved.']);
     $this->assertDatabaseCount('role_delegations', 0);
 });
 
-it('blocks direct delegation requests from administrators and rejects protected roles, foreign targets and stale forms', function () {
+it('blocks direct delegation requests from administrators and rejects protected roles, foreign roles and stale forms', function () {
     $personnel = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $personnel);
@@ -1154,14 +1494,19 @@ it('blocks direct delegation requests from administrators and rejects protected 
     $review = $this->get($url);
     $data = ['revision' => $review->inertiaProps('revision'), 'roles' => [$service->id]];
     $this->put($url, ['roles' => [$personnel->id]] + $data)->assertSessionHasErrors('roles');
-    $foreign = app(CreateTeam::class)->handle($this->owner, 'Other')->memberships()->first();
-    $this->get(route('delegation.edit', [$this->restaurant, $foreign->id]))->assertNotFound();
+    $other = app(CreateTeam::class)->handle($this->owner, 'Other');
+    $definition = new RoleDefinition($other->id, 'Other', Template::EmployeeAdministrator, Scope::Restaurant);
+    $foreign = $this->roles->create($other, $this->owner, $definition, $definition->revision(), (string) Str::uuid());
+    $this->put($url, ['roles' => [$service->id, $foreign->id]] + $data)->assertRedirect($url)
+        ->assertSessionHasErrors(['roles' => 'Every delegated role must belong to this restaurant.']);
+    $this->get($url)->assertInertia(fn ($page) => $page->where('selected', [])->where('revision', $data['revision']));
     $this->dashboardAs($this->owner, $this->restaurant)->withHeader('X-Dashboard-Context', $review->inertiaProps('dashboard.binding'))->put($url, $data)->assertForbidden();
     $this->dashboardAs($this->employee, $this->restaurant)->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('delegationTargets', []));
     $this->get($url)->assertForbidden()->assertInertia(fn ($page) => $page->missing('selected')->missing('roles')->missing('administrator'));
     $this->put($url, $data)->assertForbidden();
     $this->dashboardAs($this->owner, $this->restaurant);
     $this->restaurant->update(['withdrawn_at' => now()]);
+    $this->get(route('employees', $this->restaurant))->assertInertia(fn ($page) => $page->where('delegationTargets', [$id]));
     $this->get($url)->assertOk()->assertInertia(fn ($page) => $page->where('dashboard.readOnly', true));
     $this->put($url, $data)->assertForbidden();
     $this->assertDatabaseCount('role_delegations', 0);
@@ -1382,6 +1727,7 @@ test('a stale owner cannot create a role after ownership changes', function () {
     // authoritative fixture directly to exercise confirmation-time rechecking.
     DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]);
     expect(fn () => $this->roles->create($this->restaurant, $this->owner, $review['definition'], $review['revision'], (string) Str::uuid()))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->matchingSnapshots($this->restaurant, $this->owner, $review['definition']))->toThrow(AuthorizationException::class)
         ->and(fn () => $this->roles->reviewCreation($this->restaurant, $this->owner, Template::ServiceAccess, Scope::AllBranches))->toThrow(AuthorizationException::class);
     $this->assertDatabaseCount('role_snapshots', 0);
 });
@@ -1395,10 +1741,14 @@ test('an attempt cannot be reused for a different confirmed definition', functio
     $this->assertDatabaseCount('role_snapshots', 1);
 });
 
-it('denies restaurant Dashboard access for a personal team even to its owner', function () {
+it('denies Dashboard access and management of roles and employment for a personal team even to its owner', function () {
     $personal = Team::factory()->personal()->create(['owner_id' => $this->owner->id]);
     $personal->members()->attach($this->owner);
-    expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse();
+    expect($this->permissions->has($personal, $this->owner, Permission::AccessDashboard))->toBeFalse()
+        ->and($this->owner->can('createRole', $personal))->toBeFalse()
+        ->and($this->owner->can('manageRoleDelegation', $personal))->toBeFalse()
+        ->and($this->owner->can('viewRoleAssignments', $personal))->toBeFalse()
+        ->and($this->owner->can('manageEmployment', $personal))->toBeFalse();
 });
 
 test('the minimal directory stays restaurant wide with empty or north-only delegation', function () {
@@ -1764,6 +2114,19 @@ test('delegation reads return only current restaurant identity and selected immu
     $this->assertDatabaseCount('role_snapshots', 5);
 });
 
+it('rejects protected roles when confirming a delegation review outside HTTP', function () {
+    $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
+    $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $review = $this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee);
+    $confirm = fn (array $ids) => $this->roles->confirmDelegation($this->restaurant, $this->owner, $this->employee, $ids, $review['revision']);
+
+    expect(fn () => $confirm([$service->id, $admin->id]))->toThrow(DomainException::class, 'Only the owner can grant employee administration.');
+    $this->assertDatabaseEmpty('role_delegations');
+    $confirm([$service->id]);
+    expect($this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee)['selected'])->toBe([$service->id]);
+});
+
 test('delegation reads reject non-owner actors even with personnel viewing and management grants', function (string $actor) {
     $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
@@ -1792,19 +2155,25 @@ test('delegation reads and updates reject an ineligible target using current gra
     $this->assertDatabaseCount('role_delegations', 0);
 })->with(['owner', 'inactive', 'terminated', 'ordinary employee', 'terminal only']);
 
-test('delegation reads reserve no owner authority for later reads or updates', function (string $change) {
+it('rechecks the explicit actor’s authority on every delegation read and update', function (string $change) {
     $admin = ($this->createRole)(Template::EmployeeAdministrator, Scope::Restaurant);
+    $service = ($this->createRole)(Template::ServiceAccess, Scope::AllBranches);
     $this->roles->assign($this->restaurant, $this->owner, $this->employee, $admin);
+    $this->actingAs($this->employee);
+    $initial = $this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee);
+    $this->roles->confirmDelegation($this->restaurant, $this->owner, $this->employee, [$service->id], $initial['revision']);
     $review = $this->roles->delegationList($this->restaurant, $this->owner, $this->employee);
-    // Ownership and lifecycle writers remain outside this slice.
     match ($change) {
         'ownership' => DB::table('teams')->where('id', $this->restaurant->id)->update(['owner_id' => $this->employee->id]),
         'employment' => $this->restaurant->memberships()->where('user_id', $this->owner->id)->update(['status' => EmploymentStatus::Inactive->value]),
+        'policy' => Gate::before(fn (User $user, string $ability) => $ability === 'manageRoleDelegation' ? false : null),
     };
     expect(fn () => $this->roles->delegationList($this->restaurant, $this->owner, $this->employee))->toThrow(AuthorizationException::class)
-        ->and(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [], $review['revision']))->toThrow(AuthorizationException::class);
-    $this->assertDatabaseCount('role_delegations', 0);
-})->with(['ownership', 'employment']);
+        ->and(fn () => $this->roles->reviewDelegation($this->restaurant, $this->owner, $this->employee))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->setDelegationList($this->restaurant, $this->owner, $this->employee, [], $review['revision']))->toThrow(AuthorizationException::class)
+        ->and(fn () => $this->roles->confirmDelegation($this->restaurant, $this->owner, $this->employee, [], $review['revision']))->toThrow(AuthorizationException::class);
+    $this->assertDatabaseHas('role_delegations', ['membership_id' => $review['administrator']['membership_id'], 'role_snapshot_id' => $service->id]);
+})->with(['ownership', 'employment', 'policy']);
 
 test('assignment choices preserve duplicate references and explicit restaurant context without changing access', function () {
     $first = ($this->createRole)(Template::ServiceAccess, Scope::NamedBranches, [$this->north->id], 'Duplicate');

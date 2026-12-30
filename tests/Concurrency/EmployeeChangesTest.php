@@ -6,6 +6,7 @@ use App\Data\OrderInput;
 use App\Data\RoleDefinition;
 use App\Data\Seating;
 use App\Enums\BillCancellationReason;
+use App\Enums\EmploymentAction;
 use App\Enums\EmploymentStatus;
 use App\Enums\OrderAction;
 use App\Enums\PermissionScope;
@@ -21,10 +22,14 @@ use App\Services\EmployeeInvitations;
 use App\Services\EmploymentChanges;
 use App\Services\RoleAdministration;
 use App\Services\ServicePinStore;
+use App\Services\TerminalAdministration;
 use App\Services\TerminalPairing;
 use App\Services\TerminalSessions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Events\RecoveryCodeReplaced;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\Process\Process;
 use Tests\Support\SharedDatabaseClock;
 use Tests\TestCase;
@@ -69,10 +74,10 @@ function respondAfter(Team $restaurant, User $recipient, string $path, string $r
     return afterLockedChange($restaurant, $worker, $first);
 }
 
-function afterLockedChange(Team|Membership|Closure $record, Process $worker, Closure $first): string
+function afterLockedChange(Team|Membership|Closure $record, Process $worker, Closure $first, ?string $waitingOn = null): string
 {
     try {
-        DB::transaction(function () use ($record, $worker, $first) {
+        DB::transaction(function () use ($record, $worker, $first, $waitingOn) {
             if ($record instanceof Closure) {
                 $record();
             } else {
@@ -83,6 +88,9 @@ function afterLockedChange(Team|Membership|Closure $record, Process $worker, Clo
             while ($worker->isRunning() && hrtime(true) < $deadline) {
                 $pid = (int) $worker->getOutput();
                 if ($pid && DB::scalar('SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))', [$pid])) {
+                    if ($waitingOn !== null) {
+                        expect(DB::scalar('SELECT query FROM pg_stat_activity WHERE pid = ?', [$pid]))->toContain($waitingOn);
+                    }
                     $first();
 
                     return;
@@ -346,32 +354,97 @@ it('rejects a correct PIN on a second terminal when the fifth failure commits fi
     $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $member->id, 'failures' => 5]);
 });
 
-it('rejects a competing renewal after :dataset commits first', function (string $change) {
+it('leaves no usable approval when :dataset wins the race in the same browser', function (bool $confirmFirst) {
+    // Both posts otherwise contend on the traffic counter before they reach the approval.
+    config(['session.driver' => 'database', 'terminal' => []]);
+    $login = $this->post('https://localhost/login', ['email' => $this->owner->email, 'password' => 'password'])->assertRedirect();
+    $this->owner->forceFill(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode(['single-use']))])->save();
+    $cookie = $login->getCookie(config('session.cookie'), decrypt: false);
+    $binding = app(DashboardAccess::class)->restaurantBinding($this->team);
+    $this->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
+        ->withHeaders(['Origin' => 'https://localhost', 'X-CSRF-TOKEN' => csrf_token(), 'X-Dashboard-Context' => $binding]);
     $branch = $this->team->branches()->create(['name' => 'North', 'slug' => 'north']);
+    $url = "https://localhost/{$this->team->slug}/branches/{$branch->id}/terminals";
+    $pairing = app(TerminalPairing::class);
+    $browser = hash('sha256', 'screen');
+    $stage = $pairing->start($browser);
+    $data = ['name' => 'Desk', 'code' => $stage['code']];
+    $revision = $this->postJson("$url/pair", $data)->assertOk()->assertJsonPath('requires_mfa', true)->json('revision');
+    $confirm = ["$url/confirm", $data + ['revision' => $revision, 'identifier' => $pairing->pending($browser)['identifier'],
+        'password' => 'password', 'recovery_code' => 'single-use', 'confirmed' => true]];
+    $enter = ['https://localhost/terminal/enter', ['confirmed' => true]];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $args = [...($confirmFirst ? $enter : $confirm), $cookie->getValue(), csrf_token(), $binding];
+    $worker->setInput(json_encode([$this->schema, 'post', $args], JSON_THROW_ON_ERROR));
+
+    if ($confirmFirst) {
+        Event::fake([RecoveryCodeReplaced::class]);
+        $result = afterLockedChange(fn () => $this->postJson(...$confirm)->assertOk(), $worker,
+            fn () => expect($pairing->pending($browser)['review']['revision'])->toBe($revision), waitingOn: 'terminal_approval_sessions');
+        Event::assertDispatchedOnce(RecoveryCodeReplaced::class);
+        $codes = $this->owner->fresh()->recoveryCodes();
+        expect($codes)->toHaveCount(1)->and($codes[0])->toBeString()->not->toBeEmpty()->not->toBe('single-use');
+    } else {
+        // The other tab has already authenticated when it waits for the restaurant.
+        $result = afterLockedChange($this->team, $worker, fn () => $this->postJson(...$enter)->assertNoContent(), waitingOn: 'teams');
+        expect($this->owner->fresh()->recoveryCodes())->toBe(['single-use']);
+    }
+
+    expect(json_decode($result, true, flags: JSON_THROW_ON_ERROR))->toBe(['status' => $confirmFirst ? 204 : 409, 'replacements' => 0]);
+    expect(fn () => $pairing->complete($browser, $stage['code'], $revision, $stage['proof']))->toThrow(HttpException::class);
+    $this->assertDatabaseEmpty('service_terminals');
+})->with(['entering terminal mode' => false, 'confirmation' => true]);
+
+function approvedTerminalRenewal(Team $restaurant, User $owner): array
+{
+    $branch = $restaurant->branches()->create(['name' => 'North', 'slug' => 'north']);
     $browser = hash('sha256', 'screen');
     $device = ServiceTerminal::forceCreate(['browser_hash' => $browser, 'name' => 'Desk', 'branch_id' => $branch->id,
         'generation' => 'original', 'authorized_at' => now(), 'credential_hash' => hash('sha256', random_bytes(32))]);
     $pairing = app(TerminalPairing::class);
     $stage = $pairing->start($browser);
-    $revision = app(DashboardAccess::class)->withAccess($this->team, $this->owner, true, function ($actor, $restaurant) use ($browser, $pairing, $stage, $branch) {
+    $revision = app(DashboardAccess::class)->withAccess($restaurant, $owner, true, function ($actor, $restaurant) use ($browser, $pairing, $stage, $branch) {
         $review = fn ($confirmation) => $pairing->review($restaurant, $actor, $branch->id, $stage['code'], 'Desk', $confirmation);
         $revision = $review([])['revision'];
         $review(['identifier' => $pairing->pending($browser)['identifier'], 'password' => 'password', 'revision' => $revision]);
 
         return $revision;
     }, true);
+
+    return [$device, ['browser' => $browser, 'code' => $stage['code'], 'revision' => $revision, 'proof' => $stage['proof']]];
+}
+
+it('rejects a competing renewal after :dataset commits first', function (string $change) {
+    [$device, $renewal] = approvedTerminalRenewal($this->team, $this->owner);
     $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
-    $args = [$browser, $stage['code'], $revision, $stage['proof']];
-    $worker->setInput(json_encode([$this->schema, 'renew', $args], JSON_THROW_ON_ERROR));
-    $result = afterLockedChange($this->team, $worker, function () use ($pairing, $args, $device, $change) {
+    $worker->setInput(json_encode([$this->schema, 'renew', $renewal], JSON_THROW_ON_ERROR));
+    $result = afterLockedChange($this->team, $worker, function () use ($renewal, $device, $change) {
         if ($change === 'renewal') {
-            $pairing->complete(...$args);
+            app(TerminalPairing::class)->complete(...$renewal);
         } else {
-            $device->forceFill(['browser_hash' => null, 'credential_hash' => null, 'revoked_at' => now()])->save();
+            $target = route('terminals.revoke', [$this->team, $device->branch_id, $device->id]);
+            $revision = $this->dashboardAs($this->owner, $this->team)->getJson($target.'/revocation')->assertOk()->json('revision');
+            $this->deleteJson($target, ['confirmed' => true, 'revision' => $revision])->assertOk()->assertJsonPath('status', 'revoked');
         }
     });
-    expect($result)->toBe('denied')->and(ServiceTerminal::sole()->credential_hash)->toBe($change === 'renewal' ? hash('sha256', $stage['proof']) : null);
+    expect($result)->toBe('denied')->and(ServiceTerminal::sole()->credential_hash)->toBe($change === 'renewal' ? hash('sha256', $renewal['proof']) : null);
 })->with(['renewal', 'revocation']);
+
+it('rejects a waiting revocation when renewal rotates the terminal credential first', function () {
+    [$device, $renewal] = approvedTerminalRenewal($this->team, $this->owner);
+    $binding = app(DashboardAccess::class)->restaurantBinding($this->team);
+    $revision = app(TerminalAdministration::class)->revocation($this->team, $this->owner, $device->branch_id, $device->id, $binding)['revision'];
+    $worker = new Process([PHP_BINARY, base_path('tests/Support/terminal-worker.php')]);
+    $args = [$this->team->id, $this->owner->id, $device->branch_id, $device->id, $binding, $revision];
+    $worker->setInput(json_encode([$this->schema, 'revoke', $args], JSON_THROW_ON_ERROR));
+
+    $result = afterLockedChange($this->team, $worker, fn () => app(TerminalPairing::class)->complete(...$renewal));
+
+    expect($result)->toBe('stale')->and($device->refresh()->revoked_at)->toBeNull()
+        ->and($device->browser_hash)->toBe($renewal['browser'])
+        ->and($device->credential_hash)->toBe(hash('sha256', $renewal['proof']));
+});
 
 it('rechecks a waiting invitation response after :dataset commits', function (string $change, string $status) {
     $actor = $this->owner;
@@ -418,7 +491,7 @@ it('rechecks a waiting invitation response after :dataset commits', function (st
     'a decline' => ['decline', 'declined'],
 ]);
 
-it('does not restore inactive employment when :dataset wins the lock before acceptance', function (string $event) {
+it('does not restore inactive employment when :dataset wins the lock before acceptance', function (EmploymentAction $action) {
     $member = $this->team->memberships()->create(['user_id' => $this->employee->id, 'status' => EmploymentStatus::Inactive]);
     $manage = route('reactivation.edit', [$this->team, $member->id]);
     $page = $this->dashboardAs($this->owner, $this->team)->get($manage)->assertOk();
@@ -426,13 +499,13 @@ it('does not restore inactive employment when :dataset wins the lock before acce
         'revision' => $page->inertiaProps('revision')])->assertSessionHasNoErrors();
     $url = route('reactivation-response.show', EmployeeReactivation::sole()->id);
     $revision = $this->actingAs($this->employee)->get($url)->inertiaProps('revision');
-    $result = respondAfter($this->team, $this->employee, $url, $revision, function () use ($member, $event) {
-        app(EmploymentChanges::class)->record($this->team, $member, $event, (string) Str::uuid(), Str::random(64));
+    $result = respondAfter($this->team, $this->employee, $url, $revision, function () use ($member, $action) {
+        app(EmploymentChanges::class)->record($this->team, $member, $action, (string) Str::uuid(), Str::random(64));
     });
     expect($result)->toBe('redirect')->and($member->fresh()->status)->toBe(EmploymentStatus::Terminated)
         ->and(EmployeeReactivation::sole()->status)->toBe('cancelled');
     $this->assertDatabaseCount('employment_changes', 1);
-    $this->assertDatabaseCount('departure_owner_notices', $event === 'departed' ? 1 : 0);
+    $this->assertDatabaseCount('departure_owner_notices', $action === EmploymentAction::Depart ? 1 : 0);
     $this->assertDatabaseMissing('reactivation_notices', ['event' => 'accepted']);
     $this->assertDatabaseEmpty('role_assignments');
-})->with(['termination' => ['terminated'], 'voluntary departure' => ['departed']]);
+})->with(['termination' => EmploymentAction::Terminate, 'voluntary departure' => EmploymentAction::Depart]);

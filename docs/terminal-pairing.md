@@ -6,10 +6,15 @@ The target already holds a provisional random 256-bit proof **before** the final
 
 Terminal mode and pairing require HTTPS except in [local development](dashboard-sessions.md). Local HTTP uses separate encrypted HttpOnly cookies for browser mode and pairing. Switching from HTTP to HTTPS does not carry over the terminal authorization.
 
+Entering or leaving terminal mode signs out the account and personal Service in this browser only. Both transitions cancel unfinished sign-ins, including pending MFA challenges. Leaving repeats the cleanup in case a delayed sign-in response arrived after entry.
+
+Signing out cancels this session’s pending approvals. Reviews, confirmations and sign-out share a session lock, so another tab cannot obtain a review or consume a recovery code if sign-out wins. If confirmation wins, sign-out removes the approval unless the target has already completed pairing. [Cleanup](employee-retention.md) keeps the sign-out marker until every reviewed request has expired. Approvals from other sessions of the same account stay valid.
+
 - Lost start response or missing cookie: cancel and start again. Concurrent starts use one pending request without extending it. Cancelling or abandoning renewal leaves the existing verifier and deadline alone.
-- On the original screen, check approval and explicitly complete pairing. Signing out in the approving browser cancels its pending approvals. Completion rechecks the administrator’s account, employment and grants, restaurant, branch, reviewed details, target, both deadlines, provisional proof and source generation. Promote the verifier, replace any previous generation and consume the request in a single transaction. No response must deliver a credential after commit.
+- On the original screen, check approval and explicitly complete pairing. Completion rechecks the administrator’s account, employment and grants, restaurant, branch, reviewed details, target, both deadlines, provisional proof and source generation. Promote the verifier, replace any previous generation and consume the request in a single transaction. No response must deliver a credential after commit.
 - Lost final response: reload. A successful commit is already usable; a retry cannot create another terminal or extend time. If uncommitted, review again or cancel. A distinct cookie name per generation keeps a delayed response from overwriting a renewal. Unused cookies are cleared on the next pairing check.
-- A live authorization must be revoked in Dashboard before moving or exiting. Revocation detaches the browser; an outstanding renewal against that generation cannot become a new authorization. Start a new request for the destination. Failure never restores the source. Expired or revoked credentials cannot unlock employees. Administrator access is rechecked at completion, not required for subsequent use.
+- Revoke a live terminal in Dashboard before moving it or leaving terminal mode, even if the device cookie is missing. A rejected exit preserves any pending renewal. A successful exit cancels this browser’s pending request.
+- Revocation detaches the browser; an outstanding renewal against that generation cannot become a new authorization. Start a new request for the destination. Failure never restores the source. Expired or revoked credentials cannot unlock employees. Administrator access is rechecked at completion, not required for subsequent use.
 
 ## Using the paired terminal
 

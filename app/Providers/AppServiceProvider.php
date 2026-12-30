@@ -33,6 +33,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Route::model('current_team', Team::class);
+        Route::bind('visit', function (string $value): int {
+            $visit = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            abort_if($visit === false, 404);
+
+            return $visit;
+        });
 
         Auth::viaRequest(PersonalServiceCookies::AREA, function (Request $request): ?User {
             $credential = app(PersonalServiceCookies::class)->credential($request);

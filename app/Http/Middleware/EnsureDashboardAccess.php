@@ -10,9 +10,11 @@ use App\Models\User;
 use App\Services\DashboardAccess;
 use App\Services\DashboardManagement;
 use App\Services\EffectivePermissions;
+use App\Services\TerminalAdministration;
 use App\Tenancy\RestaurantContext;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -20,7 +22,13 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureDashboardAccess
 {
-    public function __construct(private DashboardAccess $access, private RestaurantContext $context, private EffectivePermissions $permissions) {}
+    public function __construct(
+        private DashboardAccess $access,
+        private RestaurantContext $context,
+        private EffectivePermissions $permissions,
+        private TerminalAdministration $terminals,
+        private Gate $gate,
+    ) {}
 
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
@@ -84,7 +92,6 @@ class EnsureDashboardAccess
             return $this->access->withAccess($restaurant, $request->user(), $write, function (User $actor, Team $current, DashboardManagement $management) use ($request, $next, $write): Response {
                 $binding = $this->access->restaurantBinding($current);
                 $request->setUserResolver(fn () => $actor);
-                $owner = $actor->id === $current->owner_id;
                 if ($request->routeIs('products.*')) {
                     $this->authorizeCatalog($request, $management);
                 }
@@ -92,16 +99,36 @@ class EnsureDashboardAccess
                     $management->require(ManagementAction::ViewRestaurantConfiguration);
                     $request->attributes->set('dashboardManagement', $management);
                 }
+                if ($request->routeIs('role-creation.*')) {
+                    $this->gate->forUser($actor)->authorize('createRole', $current);
+                }
+                if ($request->routeIs('delegation.*')) {
+                    $this->gate->forUser($actor)->authorize('manageRoleDelegation', $current);
+                }
+                if ($request->routeIs('assignments.*')) {
+                    $this->gate->forUser($actor)->authorize('viewRoleAssignments', $current);
+                }
+                if ($request->routeIs('employee-invitations.store')) {
+                    $this->gate->forUser($actor)->authorize('inviteEmployees', $current);
+                }
+                if ($request->routeIs('employee-invitations.replace', 'employee-invitations.resend', 'employee-invitations.cancel')) {
+                    $this->gate->forUser($actor)->authorize('administerInvitations', $current);
+                }
+                if ($request->routeIs('deactivation.*', 'termination.*', 'owner-note')) {
+                    $this->gate->forUser($actor)->authorize('manageEmployment', $current);
+                }
+                if ($request->routeIs('reactivation.*')) {
+                    $this->gate->forUser($actor)->authorize('manageEmployeeReactivations', $current);
+                }
                 $employees = $this->permissions->has($current, $actor, AccessPermission::ViewEmployees);
                 $roles = $this->permissions->has($current, $actor, AccessPermission::ViewRoles);
-                $terminals = $this->permissions->terminalBranches($current, $actor);
-                $invitations = $this->permissions->has($current, $actor, AccessPermission::ViewInvitations)
-                    || ($current->withdrawn_at === null && $this->permissions->has($current, $actor, AccessPermission::InviteEmployees));
-                if ((! $owner && $request->routeIs('role-creation.*', 'delegation.*', 'deactivation.*', 'termination.*', 'reactivation.*'))
-                    || (! $terminals && $request->routeIs('terminal-management'))
+                $terminals = $request->routeIs('terminals.*') ? [] : $this->terminals->branches($current, $actor);
+                $invitations = $actor->can('viewInvitations', $current)
+                    || ($current->withdrawn_at === null && $actor->can('inviteEmployees', $current));
+                if ((! $terminals && $request->routeIs('terminal-management'))
                     || (! $invitations && $request->routeIs('employee-invitations.index'))
-                    || (! $employees && $request->routeIs('employees', 'assignments.*'))
-                    || (! $roles && $request->routeIs('roles', 'assignments.*'))) {
+                    || (! $employees && $request->routeIs('employees'))
+                    || (! $roles && $request->routeIs('roles'))) {
                     throw new AuthorizationException;
                 }
                 // An open form belongs to the original session and destination,

@@ -48,6 +48,8 @@ export default function ServiceWorkspace({
         ),
         Mesas: tables && (
             <ServiceFloor
+                session={personalSession}
+                screen={terminalScreen}
                 tables={tables}
                 orderRequest={orderRequest}
                 canOpen={canOpen}

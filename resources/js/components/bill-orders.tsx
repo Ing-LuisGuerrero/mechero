@@ -837,9 +837,12 @@ function CancellationReview({
             <div className="min-h-0 grow space-y-4 overflow-y-auto overscroll-contain border-t py-3">
                 <div className="space-y-1">
                     <h3 className="text-lg font-bold">Cancel bill?</h3>
-                    <div className="space-y-1 text-muted-foreground">
+                    <fieldset
+                        disabled={busy}
+                        className="min-w-0 space-y-1 text-muted-foreground"
+                    >
                         {children}
-                    </div>
+                    </fieldset>
                 </div>
                 <p className="rounded-2xl bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
                     This ends the visit without taking payment. Only active
@@ -1348,7 +1351,10 @@ export default function BillOrders({
                                             {guests === 1 ? 'guest' : 'guests'}
                                         </span>
                                     </summary>
-                                    <div className="space-y-1 pb-2">
+                                    <fieldset
+                                        disabled={busy}
+                                        className="min-w-0 space-y-1 pb-2"
+                                    >
                                         <strong>Table {table}</strong>
                                         {children}
                                         {editGuests &&
@@ -1358,14 +1364,13 @@ export default function BillOrders({
                                                 <Button
                                                     variant="ghost"
                                                     className="-ml-3 h-11 text-orange-700 dark:text-orange-400"
-                                                    disabled={busy}
                                                     onClick={editGuests}
                                                 >
                                                     <Pencil />
                                                     Update guest count
                                                 </Button>
                                             )}
-                                    </div>
+                                    </fieldset>
                                 </details>
                                 {notice && (
                                     <p

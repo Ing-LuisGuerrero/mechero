@@ -22,8 +22,15 @@ Apply these standards to the code in scope. Use the application's existing struc
 
 - Validate external input at the entry point. Use Laravel validation for input shape, including required fields, types, lengths, and formats. Use a Form Request where appropriate and share reusable input rules through the existing validation mechanisms.
 - Keep controllers, Form Requests, job handlers, and commands focused on their entry-point responsibilities. Resolve the input and required context, enforce caller authorization where applicable, delegate the use case, and translate its outcome into the transport's response.
+- Keep use-case queries out of controllers, including reads for pages and lists. Ask the owning service or directory for the data and actions available to the actor in the requested scope. Load related records in batches to avoid N+1 queries, including during permission checks.
 - Put business decisions and state changes in the actions, services, or domain objects that own them. An action or service may serve as the public entry point for a use case and orchestrate internal collaborators with distinct responsibilities. Enforce business invariants on every execution path, including jobs and commands that bypass HTTP.
 - Use typed inputs and explicit preconditions for internal operations. When a business invariant or internal contract is violated, raise an exception that identifies the failure. Let unexpected failures propagate to the application's error handling. Translate known failures at the relevant boundary so internal code stays independent of HTTP responses and form validators. Enforce database invariants with constraints where appropriate, especially when concurrent writes can invalidate a prior check.
+
+## Authorization
+
+- Give independent permissions distinct Laravel policy abilities. For example, `TeamPolicy::viewTerminals` and `TeamPolicy::revokeTerminals` apply separately in each branch. The policy decides who may act. The use case and domain objects decide whether the target is eligible and how its state changes.
+- Reuse the same ability for navigation, action visibility, and direct requests. Use `$actor->can(...)` to present choices and `$this->gate->forUser($actor)->authorize(...)` to enforce access for the supplied actor.
+- Check route-level permissions before validating protected input. The use case must still authorize each review, confirmation, and retry. When permissions can change concurrently, recheck them against current data inside the transaction, after acquiring any required locks and before writing or returning a previous result.
 
 ## Module design and dependencies
 
@@ -66,6 +73,7 @@ Apply these standards to the code in scope. Use the application's existing struc
 ## Regression tests
 
 - Write self-explanatory test names that state the expected behavior and its condition, such as “it authorizes a member when they have the required permission.” Use Pest's `it(...)` for behavior tests. Describe the business rule directly instead of relying on specification labels or shorthand.
+- Test both the actions an actor can see and the ones they can invoke directly. For a reviewed write, revoke permission between review and confirmation and verify that the rejected request leaves the data unchanged.
 - Test each independent reason to reject an action by changing one input at a time. For stale publication, keep the other fields fixed, assert that the public menu still shows the previous values after rejection, then verify that reviewing and publishing the new draft updates the menu.
 - Make timing tests deterministic. Hold the write request open while checking the pending controls, then release it and check the resulting state. Use two tabs for stale-review scenarios so the test exercises what each person actually saw.
 - Give each browser test run its own disposable database. The runner that outlives the web server must own cleanup of the database and its side files. Verify cleanup after both a successful run and a forced failure; the runner may stop the server before the server's exit handler runs.

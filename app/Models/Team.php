@@ -96,6 +96,11 @@ class Team extends Model
             ->withTimestamps();
     }
 
+    public function employeeForMembership(int $membership): User
+    {
+        return $this->members()->wherePivot('id', $membership)->firstOrFail();
+    }
+
     /**
      * Get all memberships for this team.
      *

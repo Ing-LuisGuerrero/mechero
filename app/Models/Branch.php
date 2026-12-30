@@ -18,7 +18,7 @@ use LogicException;
  * @property array<string, array{mode: string|null, periods: list<array{start: string, end: string}>}>|null $weekly_hours
  */
 #[Fillable(['name', 'slug', 'is_active', 'uses_restaurant_name'])]
-#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'closure_version', 'requires_access_review', 'tables', 'zones', 'workAreas', 'areaAssignments'])]
+#[Hidden(['location', 'time_zone', 'weekly_hours', 'table_service', 'takeaway', 'resource_period_started_at', 'resource_queue_version', 'closure_version', 'requires_access_review', 'tables', 'zones', 'workAreas', 'areaAssignments', 'terminals'])]
 class Branch extends Model
 {
     public const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -50,6 +50,12 @@ class Branch extends Model
     public function workAreas(): HasMany
     {
         return $this->hasMany(WorkArea::class)->orderBy('id');
+    }
+
+    /** @return HasMany<ServiceTerminal, $this> */
+    public function terminals(): HasMany
+    {
+        return $this->hasMany(ServiceTerminal::class)->orderBy('id');
     }
 
     /** @return array<string, string> Inactive stations retain their submitted work. */

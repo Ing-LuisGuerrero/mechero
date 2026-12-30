@@ -6,6 +6,7 @@ use App\Enums\EmploymentStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ use Illuminate\Support\Str;
  * @property-read User $user
  */
 #[Fillable(['team_id', 'user_id', 'status'])]
-#[Hidden(['service_employment_version'])]
+#[Hidden(['service_employment_version', 'assignedRoles'])]
 class Membership extends Pivot
 {
     /**
@@ -64,12 +65,32 @@ class Membership extends Pivot
         });
     }
 
-    public function delegationRevision(): string
+    /** @return array{revision: string, selected: list<int>} */
+    public function delegationSelection(): array
     {
         $ids = DB::table('role_delegations')->where('restaurant_id', $this->team_id)
             ->where('membership_id', $this->id)->orderBy('role_snapshot_id')->pluck('role_snapshot_id')->all();
 
-        return hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $this->delegation_version, $ids], JSON_THROW_ON_ERROR));
+        return [
+            'revision' => hash('sha256', json_encode([$this->team_id, $this->id, $this->dashboard_entry_version, $this->delegation_version, $ids], JSON_THROW_ON_ERROR)),
+            'selected' => array_values($ids),
+        ];
+    }
+
+    /**
+     * @param  array<int, int|string>  $roleIds
+     * @param  array<int, string>  $branchLabels
+     * @param  array<int, int|string>  $closedBranchIds
+     */
+    public function assignmentRevision(array $roleIds, array $branchLabels, array $closedBranchIds): string
+    {
+        sort($roleIds);
+        sort($closedBranchIds);
+
+        return hash('sha256', json_encode([
+            $this->id, $this->dashboard_entry_version, $this->assignment_version,
+            $roleIds, $branchLabels, $closedBranchIds,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /** @param array<int, int> $branchIds */
@@ -99,6 +120,12 @@ class Membership extends Pivot
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** @return BelongsToMany<RoleSnapshot, $this> */
+    public function assignedRoles(): BelongsToMany
+    {
+        return $this->belongsToMany(RoleSnapshot::class, 'role_assignments', 'membership_id', 'role_snapshot_id');
     }
 
     /**
