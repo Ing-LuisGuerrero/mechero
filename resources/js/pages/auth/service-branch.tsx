@@ -2,7 +2,11 @@ import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AreaSignOut from '@/components/area-sign-out';
-import type { SaveSeating, SeatingResult } from '@/components/service-approval';
+import type {
+    ApprovalState,
+    SaveSeating,
+    SeatingResult,
+} from '@/components/service-approval';
 import ServiceWorkspace, {
     type WorkspaceProps,
 } from '@/components/service-workspace';
@@ -13,6 +17,7 @@ import { index } from '@/routes/service';
 export default function ServiceBranch({
     session,
     revision,
+    approval: initialApproval,
     ...workspace
 }: Omit<WorkspaceProps, 'saveSeating' | 'orderRequest'> & {
     session: string;
@@ -20,6 +25,7 @@ export default function ServiceBranch({
 }) {
     const { url } = usePage();
     const [floor, setFloor] = useState<Floor>(workspace);
+    const [approval, setApproval] = useState(initialApproval);
     const generation = useRef(0);
     const invalidated = useRef(0);
     const refreshFloor = useCallback(async () => {
@@ -44,14 +50,18 @@ export default function ServiceBranch({
                     window.location.reload();
                 return;
             }
-            const result: Floor = await response.json();
+            const { approval, ...snapshot }: Floor & ApprovalState =
+                await response.json();
             if (current <= invalidated.current) return;
-            if (result.approval) result.approval.requestStarted = started;
             const newestRequest = current === generation.current;
+            if (newestRequest)
+                setApproval(
+                    approval && { ...approval, requestStarted: started },
+                );
             setFloor((latest) =>
                 newestRequest
-                    ? withNewerSeating(result, latest)
-                    : withNewerSeating(latest, result),
+                    ? withNewerSeating(snapshot, latest)
+                    : withNewerSeating(latest, snapshot),
             );
         } catch {
             // The next session check or visible poll retries the read, never the write.
@@ -106,14 +116,16 @@ export default function ServiceBranch({
     const saveSeating: SaveSeating = async (party, signal) => {
         const current = ++generation.current;
         const started = Date.now();
-        const result: Floor & SeatingResult = await post(
+        const response: Floor & SeatingResult = await post(
             'approval' in party ? 'approvals' : 'bills',
             party,
             signal,
         );
-        if (result.approval) result.approval.requestStarted = started;
-        applyFloor(result, current);
-        return result;
+        // Requesting approval does not advance the table's seating version.
+        const { approval, ...snapshot } = response;
+        setApproval(approval && { ...approval, requestStarted: started });
+        applyFloor(snapshot, current);
+        return response;
     };
     return (
         <>
@@ -124,6 +136,7 @@ export default function ServiceBranch({
                 branch={workspace.branch}
                 employee={workspace.employee}
                 {...floor}
+                approval={approval}
                 personalSession={session}
                 saveSeating={saveSeating}
                 orderRequest={async (data, signal) => {

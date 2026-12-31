@@ -158,7 +158,7 @@ describe('guest approvals', function () {
         $review = $this->sessions->screen($this->team, 'first')['actor']['approval'];
         expect($review['id'])->toBe($this->review['id'])->and($review['candidates'][0]['name'])->toBe('Sonia Reyes');
         $confirm = new ApprovalInput($review['id'], ApprovalAction::Confirm, $review['candidates'][0]['selection'], '047293');
-        expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['updated'])->toBeTrue();
+        expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['result'])->toBe('updated');
         $this->assertDatabaseCount('guest_count_changes', 1);
     })->with(['correct PIN' => '047293', 'wrong PIN' => '731905']);
 
@@ -183,7 +183,7 @@ describe('guest approvals', function () {
     it('records one guest change when an approval races a :dataset', function (string $other) {
         $result = afterLockedChange(function () {
             $confirm = new ApprovalInput($this->review['id'], ApprovalAction::Confirm, $this->review['candidates'][0]['selection'], '047293');
-            expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['updated'])->toBeTrue();
+            expect($this->sessions->screen($this->team, 'first', $this->screen, $confirm)['actor']['result'])->toBe('updated');
         }, ($this->confirmation)($other), fn () => $this->assertDatabaseCount('guest_count_changes', 1));
         expect($result)->toBe('stale')->and(DB::table('bills')->sole()->guest_count)->toBe(4);
         $change = DB::table('guest_count_changes')->sole();
@@ -282,7 +282,7 @@ it('serializes cancellation with :dataset on the same visit', function (string $
     };
     $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $change, $sessions, $screens) {
         if ($change instanceof Seating) {
-            expect($sessions->screen($this->team, 'first', $screens['first'], $change)['actor']['updated'])->toBeTrue();
+            expect($sessions->screen($this->team, 'first', $screens['first'], $change)['actor']['result'])->toBe('updated');
         } else {
             expect($submit($change))->not->toHaveKey('issue');
         }
@@ -318,7 +318,7 @@ it('charges a reviewed round once when two terminals send it concurrently', func
     $worker->setInput(json_encode([$this->schema, 'send', [$this->team->id, 'second', $screens['second'], $bill, $key, $review]], JSON_THROW_ON_ERROR));
     $result = afterLockedChange(fn () => DB::table('bills')->where('id', $bill)->lockForUpdate()->sole(), $worker, function () use ($submit, $bill, $review, $sessions, $screens, $table) {
         $correction = new Seating($table->id, 4, $bill, 2);
-        expect($sessions->screen($this->team, 'first', $screens['first'], $correction)['actor']['updated'])->toBeTrue();
+        expect($sessions->screen($this->team, 'first', $screens['first'], $correction)['actor']['result'])->toBe('updated');
         expect($submit(new OrderInput($bill, OrderAction::Send, review: $review))['sent'])->toBe(1);
     });
     expect(json_decode($result, true))->toBe([1, '240.00']);

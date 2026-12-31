@@ -2384,7 +2384,7 @@ test('an owner delegates guest edits with one on-device approval in personal Ser
     const button = (tab: Page, name: string) =>
         tab.getByRole('button', { name, exact: true });
     await openService(page, admin);
-    for (const name of ['Courtyard', 'Corner', 'Garden bench']) {
+    for (const name of ['Courtyard', 'Corner', 'Garden bench', 'Side table']) {
         sql(`INSERT INTO dining_tables(branch_id, name, applied_at, is_active, capacity)
             SELECT id, '${name}', CURRENT_TIMESTAMP, 1, 3 FROM branches
             WHERE restaurant_id=(SELECT id FROM teams WHERE slug='casa-cobre')`);
@@ -2449,6 +2449,10 @@ test('an owner delegates guest edits with one on-device approval in personal Ser
         await expect(role.getByText('Review removal')).toBeVisible();
     }
 
+    const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+    await signIn(owner, '/service-login', 'terminal@example.test');
+    await owner.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
+    await personal.clock.install();
     await signIn(personal, '/service-login', 'alma-vidal@example.test');
     await personal.getByRole('link', { name: 'Centro at Casa Cobre' }).click();
     await personal.setViewportSize({ width: 320, height: 740 });
@@ -2470,8 +2474,25 @@ test('an owner delegates guest edits with one on-device approval in personal Ser
             name: 'Approve guest count',
         });
         await expect(approval).toHaveCount(0);
+        const otherTable = tab.locator('li').filter({ hasText: 'Side table' });
+        if (tab === personal) {
+            await openBill(owner, 'Side table', '3');
+            await owner.close();
+            await expect(otherTable).toContainText('Available');
+            // Let the activity refresh for Save update the other table before the POST returns.
+            await tab.clock.fastForward(1100);
+            await tab.route('**/bills', async (route) => {
+                if (route.request().method() === 'POST')
+                    await expect(otherTable).toContainText('3 guests');
+                await route.continue();
+            });
+        }
         await button(tab, 'Save').click();
         await expect(approval).toContainText('Requested by Alma Vidal');
+        if (tab === personal) {
+            await tab.unroute('**/bills');
+            await expect(otherTable).toContainText('3 guests');
+        }
         await expect(approval).toContainText(`Centro · Table ${name}`);
         await expect(approval.getByText('2', { exact: true })).toBeVisible();
         await expect(approval.getByText('4 guests')).toBeVisible();

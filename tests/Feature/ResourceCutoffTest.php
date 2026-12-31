@@ -113,11 +113,11 @@ it('preserves a seated party but rejects stale seating after an effective deacti
         $correct = fn (int $previous, int $guests) => DB::transaction(fn () => $workspace->saveSeating(
             $this->restaurant, $this->owner, $this->branch->fresh(), new Seating($table->id, $guests, $before['bill']['id'], $previous),
         ));
-        expect($correct(6, 10)['updated'])->toBeTrue()
+        expect($correct(6, 10)['result'])->toBe('updated')
             ->and($floor()['tables'][0]['visit'])->toMatchArray(['guests' => 10, 'inactive' => true])
             ->and($floor()['tables'][0]['bill'])->toBe($before['bill']);
         DB::table('bills')->update(['visit_ended_at' => now()]);
-        expect($correct(10, 3)['updated'])->toBeFalse();
+        expect($correct(10, 3)['result'])->toBe('stale');
         $this->assertDatabaseCount('guest_count_changes', 1);
     } else {
         $this->assertDatabaseEmpty('bills');

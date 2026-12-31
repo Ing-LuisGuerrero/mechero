@@ -35,12 +35,13 @@ export type ApprovalInput = { approval: string } & (
     | { action: 'confirm'; selection: string; service_pin: string }
 );
 
-export type SeatingResult = {
-    opened?: boolean;
-    updated?: boolean;
-    approval?: GuestApproval | null;
-    approvalIssue?: 'pending' | 'stale' | 'denied';
-};
+export type ApprovalState = { approval?: GuestApproval | null };
+export type SeatingResult = ApprovalState &
+    (
+        | { opened: boolean; result?: never }
+        | { result: 'approval_required'; approval: GuestApproval }
+        | { result: 'updated' | 'pending' | 'stale' | 'denied' | 'dismissed' }
+    );
 
 export type SaveSeating = (
     input: Seating | ApprovalInput,
@@ -119,12 +120,19 @@ export default function ServiceApproval({
         setBusy(true);
         setError('');
         try {
-            const result = await saveSeating(input, AbortSignal.timeout(10000));
-            if (result.updated || input.action === 'dismiss') {
+            const { result, approval } = await saveSeating(
+                input,
+                AbortSignal.timeout(10000),
+            );
+            if (
+                result === 'updated' ||
+                result === 'dismissed' ||
+                (result === 'stale' && input.action === 'dismiss')
+            ) {
                 finish(back);
             } else if (
-                result.approvalIssue === 'denied' &&
-                result.approval?.candidates.some(
+                result === 'denied' &&
+                approval?.candidates.some(
                     (person) => person.selection === approver?.selection,
                 )
             ) {

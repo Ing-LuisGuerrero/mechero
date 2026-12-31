@@ -573,7 +573,7 @@ export default function ServiceFloor({
                         AbortSignal.timeout(10000),
                     ]);
                     try {
-                        const result = await saveSeating(
+                        const response = await saveSeating(
                             {
                                 table: current.id,
                                 guests: Number(guests),
@@ -582,23 +582,21 @@ export default function ServiceFloor({
                             signal,
                         );
                         if (controller.signal.aborted) return;
-                        if (correction && !result.updated) {
-                            if (
-                                !result.approval ||
-                                result.approvalIssue === 'pending'
-                            ) {
-                                setError(
-                                    result.approvalIssue === 'pending'
-                                        ? 'Finish or dismiss your other pending approval first.'
-                                        : 'Guest count not saved. Check the latest table details.',
+                        if ('opened' in response) {
+                            if (!response.opened)
+                                setNotice(
+                                    `Table ${current.name} changed. Check the updated floor.`,
                                 );
-                                return;
-                            }
-                            showApproval(result.approval.id);
-                        } else if (!correction && !result.opened)
-                            setNotice(
-                                `Table ${current.name} changed. Check the updated floor.`,
+                        } else if (response.result === 'approval_required') {
+                            showApproval(response.approval.id);
+                        } else if (response.result !== 'updated') {
+                            setError(
+                                response.result === 'pending'
+                                    ? 'Finish or dismiss your other pending approval first.'
+                                    : 'Guest count not saved. Check the latest table details.',
                             );
+                            return;
+                        }
                         dismiss();
                     } catch (failure) {
                         if (controller.signal.aborted) return;

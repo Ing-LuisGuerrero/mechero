@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type {
     ApprovalInput,
+    ApprovalState,
     SaveSeating,
     SeatingResult,
 } from '@/components/service-approval';
@@ -17,7 +18,7 @@ type Screen = {
     names: { name: string; selection: string }[];
     actor:
         | (Floor &
-              SeatingResult & {
+              (ApprovalState | SeatingResult) & {
                   name: string;
                   screen: string;
                   remaining: number;
@@ -74,7 +75,7 @@ export function useTerminalScreen() {
         async function check(
             activity?: string | TerminalBillRequest,
             message = '',
-        ) {
+        ): Promise<Screen['actor'] | undefined> {
             if (document.hidden || writing.current) return;
             const billRequest = typeof activity === 'object';
             const order =
@@ -335,9 +336,10 @@ export function useTerminalScreen() {
 
     const saveSeating: SaveSeating = async (party, signal) => {
         if (!version || writing.current || document.hidden) throw new Error();
-        const result = await check({ screen: version, ...party, signal });
-        if (!result) throw new Error();
-        return result;
+        const actor = await check({ screen: version, ...party, signal });
+        if (!actor || !('opened' in actor || 'result' in actor))
+            throw new Error();
+        return actor;
     };
 
     const orderRequest: OrderRequest = async (

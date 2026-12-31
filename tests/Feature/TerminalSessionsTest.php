@@ -126,9 +126,9 @@ it('reads the entire active visit across midnight without mixing branches or reu
     $this->getJson("$other/$away/history")->assertOk()->assertJsonPath('opening.guests', 9)->assertJsonPath('changes', []);
 
     $this->time = $this->time->addSeconds(30);
-    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 2, 'guests' => 4])->assertJsonPath('updated', true);
+    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 2, 'guests' => 4])->assertJsonPath('result', 'updated');
     $this->time = $this->time->addMinute();
-    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 4, 'guests' => 3])->assertJsonPath('updated', true);
+    $this->postJson($url, ['table' => $table->id, 'visit' => $visit, 'previous' => 4, 'guests' => 3])->assertJsonPath('result', 'updated');
     $table->forceFill(['is_active' => false])->save();
     $this->getJson($url)->assertJsonPath('tables.0.visit.historyId', $visit)->assertJsonPath('tables.0.visit.inactive', true);
     $this->getJson($history)->assertOk()->assertHeader('Cache-Control', 'no-store, private')->assertExactJson([
@@ -213,7 +213,7 @@ it('rechecks the current assignment, role and terminal screen on every history r
     $this->roles->assign($this->team, $this->owner, $this->user, $any);
     $this->postJson($url, $edit)->assertForbidden();
     $grant('bills:update-guests');
-    $this->postJson($url, $edit)->assertJsonPath('actor.updated', true);
+    $this->postJson($url, $edit)->assertJsonPath('actor.result', 'updated');
     DB::table('bills')->where('id', $visit)->update(['waiter_id' => DB::raw('opened_by')]);
     $this->time = $this->time->addSeconds(119);
     $read()->assertOk()->assertJsonPath('opening.waiter', 'Sonia')->assertJsonPath('changes.0.employee', 'Luis');
@@ -250,15 +250,15 @@ it('corrects only the assigned open visit with a current branch grant and employ
     $this->postJson("$url/bills", $edit)->assertForbidden();
     $role = $grant('Corrections', ['bills:update-guests'], $this->branch->id);
     $this->getJson("$url/bills")->assertJsonPath('tables.0.visit.editableId', $bill['id'])->assertJsonMissingPath('tables.0.bill');
-    $this->postJson("https://localhost/service/{$this->team->slug}/branches/{$south->id}/bills", $edit)->assertJsonPath('updated', false);
+    $this->postJson("https://localhost/service/{$this->team->slug}/branches/{$south->id}/bills", $edit)->assertJsonPath('result', 'stale');
     foreach (['previous' => null, 'visit' => null, 'guests' => 2, 'seatingVersion' => 0] as $field => $invalid) {
         $this->postJson("$url/bills", [$field => $invalid] + $edit)->assertUnprocessable();
     }
-    $this->postJson("$url/bills", ['visit' => $bill['id'] + 1] + $edit)->assertJsonPath('updated', false);
+    $this->postJson("$url/bills", ['visit' => $bill['id'] + 1] + $edit)->assertJsonPath('result', 'stale');
     $this->postJson("$url/bills", $edit, ['X-Service-Session' => 'old'])->assertConflict();
     $this->time = $this->time->addSeconds(30);
-    $this->postJson("$url/bills", $edit)->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4);
-    $this->postJson("$url/bills", ['guests' => 8] + $edit)->assertJsonPath('updated', false);
+    $this->postJson("$url/bills", $edit)->assertJsonPath('result', 'updated')->assertJsonPath('tables.0.visit.guests', 4);
+    $this->postJson("$url/bills", ['guests' => 8] + $edit)->assertJsonPath('result', 'stale');
     expect((array) DB::table('bills')->sole())->toBe(array_replace($bill, ['guest_count' => 4]));
     $this->assertDatabaseHas('guest_count_changes', ['bill_id' => $bill['id'], 'changed_by' => $this->member->id,
         'previous_count' => 2, 'new_count' => 4, 'changed_at' => $this->time->format('Y-m-d H:i:s.u')]);
@@ -273,17 +273,17 @@ it('corrects only the assigned open visit with a current branch grant and employ
     $this->roles->remove($this->team, $this->owner, $this->user, $role);
     $this->postJson($terminal, $input)->assertForbidden();
     $this->roles->assign($this->team, $this->owner, $this->user, $role);
-    $this->postJson($terminal, $input)->assertJsonPath('actor.updated', true)->assertJsonPath('actor.tables.0.visit.guests', 5);
+    $this->postJson($terminal, $input)->assertJsonPath('actor.result', 'updated')->assertJsonPath('actor.tables.0.visit.guests', 5);
     $input = ['previous' => 5, 'guests' => 6] + $input;
     $this->sessions->lock($this->team, 'first', $screen);
     ($this->unlock)('first', 'Sonia', '731905');
     $this->postJson($terminal, $input)->assertConflict();
     $owner = ($this->screen)()['actor'];
-    $this->postJson($terminal, ['screen' => $owner['screen']] + $input)->assertJsonPath('actor.updated', false)->assertJsonMissingPath('actor.tables.0.visit.editableId');
+    $this->postJson($terminal, ['screen' => $owner['screen']] + $input)->assertJsonPath('actor.result', 'stale')->assertJsonMissingPath('actor.tables.0.visit.editableId');
     DB::table('bills')->update(['waiter_id' => $this->team->memberships()->where('user_id', $this->owner->id)->sole()->id]);
     $this->sessions->lock($this->team, 'first', $owner['screen']);
     ($this->unlock)();
-    $this->postJson($terminal, ['screen' => ($this->screen)()['actor']['screen']] + $input)->assertJsonPath('actor.updated', false);
+    $this->postJson($terminal, ['screen' => ($this->screen)()['actor']['screen']] + $input)->assertJsonPath('actor.result', 'stale');
     $this->assertDatabaseCount('guest_count_changes', 2)->assertDatabaseHas('bills', ['guest_count' => 5]);
 });
 
@@ -314,7 +314,7 @@ describe('guest count approval', function () {
         $this->postJson("$this->url/bills", ['table' => $table->id, 'guests' => 2, 'seatingVersion' => 0])->assertOk()->assertJsonPath('opened', true);
         $this->bill = (array) DB::table('bills')->sole();
         $this->edit = ['table' => $table->id, 'visit' => $this->bill['id'], 'previous' => 2, 'guests' => 4];
-        $this->propose = fn () => $this->postJson("$this->url/bills", $this->edit)->assertOk()->assertJsonPath('updated', false)
+        $this->propose = fn () => $this->postJson("$this->url/bills", $this->edit)->assertOk()->assertJsonPath('result', 'approval_required')
             ->assertJsonPath('tables', fn ($tables) => collect($tables)->firstWhere('id', $table->id)['visit']['guests'] === 2)
             ->assertJsonPath('approval.remaining', 120000)->json('approval');
         $this->confirm = fn (array $review, string $pin = '731905') => [
@@ -337,7 +337,7 @@ describe('guest count approval', function () {
         expect($choices->keys()->all())->toEqualCanonicalizing([$this->ownerMember->id, $this->leadMember->id]);
 
         $selection = $choices[$this->leadMember->id]['selection'];
-        $this->postJson("$this->url/approvals", compact('selection') + ($this->confirm)($review))->assertJsonPath('updated', true);
+        $this->postJson("$this->url/approvals", compact('selection') + ($this->confirm)($review))->assertJsonPath('result', 'updated');
         $this->assertDatabaseHas('service_approvals', ['id' => $review['id'], 'approved_by' => $this->leadMember->id]);
     });
 
@@ -359,15 +359,15 @@ describe('guest count approval', function () {
         $this->postJson($url, $confirm + ['guests' => 7])->assertUnprocessable();
         $this->postJson($url, ['service_pin' => ' 731905'] + $confirm)->assertUnprocessable();
         $this->postJson($url, $confirm, ['X-Service-Session' => 'previous'])->assertConflict();
-        $this->postJson("https://localhost/service/{$this->team->slug}/branches/$south->id/approvals", $confirm)->assertJsonPath('approvalIssue', 'stale');
-        $this->postJson($url, ['selection' => str_repeat('x', 64)] + $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson("https://localhost/service/{$this->team->slug}/branches/$south->id/approvals", $confirm)->assertJsonPath('result', 'stale');
+        $this->postJson($url, ['selection' => str_repeat('x', 64)] + $confirm)->assertJsonPath('result', 'denied');
         $this->assertDatabaseEmpty('service_pin_retries');
         $this->time = $this->time->addSeconds(37);
-        $this->postJson($url, ['service_pin' => '047293'] + $confirm)->assertJsonPath('approvalIssue', 'denied')->assertJsonPath('approval.remaining', 83000);
+        $this->postJson($url, ['service_pin' => '047293'] + $confirm)->assertJsonPath('result', 'denied')->assertJsonPath('approval.remaining', 83000);
         $this->assertDatabaseHas('service_pin_retries', ['membership_id' => $this->leadMember->id, 'failures' => 1]);
-        $this->postJson($url, $confirm)->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4)
+        $this->postJson($url, $confirm)->assertJsonPath('result', 'updated')->assertJsonPath('tables.0.visit.guests', 4)
             ->assertJsonPath('tables.0.seatingVersion', 2)->assertJsonPath('approval', null)->assertJsonMissingPath('tables.0.visit.historyId');
-        $this->postJson($url, $confirm)->assertJsonPath('updated', false)->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('tables.0.seatingVersion', 2);
+        $this->postJson($url, $confirm)->assertJsonPath('result', 'stale')->assertJsonPath('tables.0.seatingVersion', 2);
         $this->assertDatabaseEmpty('service_pin_retries')->assertDatabaseEmpty('terminal_employee_sessions');
         expect((array) DB::table('bills')->sole())->toBe(array_replace($this->bill, ['guest_count' => 4]))
             ->and($this->personal->authenticatedUser($this->credential)->id)->toBe($this->user->id);
@@ -382,7 +382,7 @@ describe('guest count approval', function () {
             ->assertJsonCount(1, 'changes')->assertJsonPath('changes.0.employee', 'Luis')->assertJsonPath('changes.0.from', 2)->assertJsonPath('changes.0.to', 4);
         $next = $this->postJson("$this->url/bills", ['previous' => 4, 'guests' => 5] + $this->edit)
             ->assertJsonPath('approval.candidates.0.name', 'Zoe')->json('approval');
-        $this->postJson($url, ['approval' => $next['id']] + $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson($url, ['approval' => $next['id']] + $confirm)->assertJsonPath('result', 'denied');
         $this->assertDatabaseEmpty('service_pin_retries');
         $this->time = $this->time->addMinutes(2);
         $this->artisan('employees:prune')->assertSuccessful();
@@ -394,21 +394,23 @@ describe('guest count approval', function () {
     });
 
     it('keeps a single original deadline through retry, a competing save and unrelated work, then requires fresh review', function () {
+        $this->postJson("$this->url/bills", ['previous' => 3] + $this->edit)->assertJsonPath('result', 'stale')->assertJsonPath('approval', null);
         $review = ($this->propose)();
         $this->time = $this->time->addSeconds(65);
-        $this->postJson("$this->url/bills", ['guests' => 7] + $this->edit)->assertJsonPath('approvalIssue', 'pending')
+        $this->getJson("$this->url/bills")->assertJsonMissingPath('result')->assertJsonPath('approval.id', $review['id']);
+        $this->postJson("$this->url/bills", ['guests' => 7] + $this->edit)->assertJsonPath('result', 'pending')
             ->assertJsonPath('approval.id', $review['id'])->assertJsonPath('approval.guests', 4);
         $table = $this->branch->tables()->create(['name' => 'Garden']);
         $table->forceFill(['applied_at' => now(), 'is_active' => true])->save();
         $this->postJson("$this->url/bills", ['table' => $table->id, 'guests' => 3, 'seatingVersion' => 0])->assertJsonPath('opened', true)->assertJsonPath('approval.remaining', 55000);
         $url = "$this->url/approvals";
         $this->time = $this->time->addSeconds(54);
-        $this->postJson($url, ['action' => 'retry', 'approval' => $review['id']])->assertJsonPath('approval.remaining', 1000);
+        $this->postJson($url, ['action' => 'retry', 'approval' => $review['id']])->assertJsonPath('result', 'approval_required')->assertJsonPath('approval.remaining', 1000);
         $this->time = $this->time->addSecond();
-        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('result', 'stale')->assertJsonPath('approval', null);
         $next = ($this->propose)();
-        $this->postJson($url, ['action' => 'dismiss', 'approval' => $next['id']])->assertJsonPath('approval', null);
-        $this->postJson($url, ($this->confirm)($next))->assertJsonPath('approvalIssue', 'stale');
+        $this->postJson($url, ['action' => 'dismiss', 'approval' => $next['id']])->assertJsonPath('result', 'dismissed')->assertJsonPath('approval', null);
+        $this->postJson($url, ($this->confirm)($next))->assertJsonPath('result', 'stale');
         $this->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
     });
 
@@ -426,7 +428,7 @@ describe('guest count approval', function () {
             ->assertJsonPath('approval.remaining', 103000)->assertJsonPath('approval.candidates.1.selection', $selection);
         $this->roles->remove($this->team, $this->owner, $this->$employee, $role);
         $this->postJson("$this->url/approvals", compact('selection') + ($this->confirm)($review))
-            ->assertJsonPath('updated', true)->assertJsonPath('tables.0.visit.guests', 4);
+            ->assertJsonPath('result', 'updated')->assertJsonPath('tables.0.visit.guests', 4);
         $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole);
         $this->assertDatabaseCount('guest_count_changes', 1)->assertDatabaseHas('service_approvals', [
             'id' => $review['id'], 'approved_by' => $this->leadMember->id,
@@ -461,7 +463,7 @@ describe('guest count approval', function () {
         $edit = ['table' => $table->id, 'visit' => $visit, 'previous' => 3, 'guests' => 5];
         $north = ($this->propose)();
         $this->time = $this->time->addSeconds(23);
-        $this->postJson("$url/bills", $edit)->assertJsonPath('approvalIssue', 'pending')->assertJsonPath('approval', null)
+        $this->postJson("$url/bills", $edit)->assertJsonPath('result', 'pending')->assertJsonPath('approval', null)
             ->assertDontSee($north['id'])->assertDontSee('Window');
         $this->getJson("$this->url/bills")->assertJsonPath('approval.id', $north['id'])->assertJsonPath('approval.remaining', 97000);
 
@@ -470,10 +472,10 @@ describe('guest count approval', function () {
             'visit' => DB::table('bills')->where('id', $this->bill['id'])->update(['visit_ended_at' => $this->time]),
             'employment' => $this->member->update(['status' => EmploymentStatus::Inactive]),
         };
-        $review = $this->postJson("$url/bills", $edit)->assertJsonMissingPath('approvalIssue')
+        $review = $this->postJson("$url/bills", $edit)->assertJsonPath('result', 'approval_required')
             ->assertJsonPath('approval.visit', $visit)->assertJsonPath('approval.remaining', 120000)->json('approval');
         $this->assertDatabaseMissing('service_approvals', ['id' => $north['id']]);
-        $this->postJson("$url/approvals", ($this->confirm)($review))->assertJsonPath('updated', true);
+        $this->postJson("$url/approvals", ($this->confirm)($review))->assertJsonPath('result', 'updated');
         $this->assertDatabaseHas('bills', ['id' => $this->bill['id'], 'guest_count' => 2])
             ->assertDatabaseHas('bills', ['id' => $visit, 'guest_count' => 5])->assertDatabaseCount('guest_count_changes', 1);
     })->with([
@@ -509,7 +511,7 @@ describe('guest count approval', function () {
                 ($this->grant)($this->user, 'Direct', ['bills:update-guests' => $this->all])),
         };
         $before = DB::table('bills')->orderBy('id')->get();
-        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('result', 'stale')->assertJsonPath('approval', null);
         expect(DB::table('bills')->orderBy('id')->get())->toEqual($before);
         $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_approvals');
     })->with(['another edit', 'reassignment', 'payment request', 'payment request and resume', 'a table rename', 'branch suspension and reopening', 'removal and restoration of the role', 'removal and restoration of floor access', 'temporary direct edit access']);
@@ -530,7 +532,7 @@ describe('guest count approval', function () {
         $party = new Seating($review['table'], 2, seatingVersion: $floor['tables'][0]['seatingVersion']);
         $next = $this->sessions->screen($this->team, 'second', $screen, $party)['actor']['tables'][0]['visit']['historyId'];
         expect($next)->not->toBe($visit);
-        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null)
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('result', 'stale')->assertJsonPath('approval', null)
             ->assertJsonPath('tables.0.visit.editableId', $next)->assertJsonPath('tables.0.visit.guests', 2);
         $this->getJson("$this->url/bills/$visit/history")->assertForbidden();
         $this->getJson("$this->url/bills/$next/history")->assertOk()->assertJsonPath('opening.guests', 2)->assertJsonPath('changes', []);
@@ -549,9 +551,9 @@ describe('guest count approval', function () {
             $this->roles->assign($this->team, $this->owner, $this->lead, $this->role);
         }
         $url = "$this->url/approvals";
-        $fresh = $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied')->json('approval');
+        $fresh = $this->postJson($url, $confirm)->assertJsonPath('result', 'denied')->json('approval');
         $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
-        $this->postJson($url, ['selection' => $fresh['candidates'][1]['selection']] + $confirm)->assertJsonPath('updated', true);
+        $this->postJson($url, ['selection' => $fresh['candidates'][1]['selection']] + $confirm)->assertJsonPath('result', 'updated');
         $this->assertDatabaseHas('service_approvals', ['approved_by' => $this->leadMember->id]);
     })->with(['employment', 'Service entry']);
 
@@ -561,7 +563,7 @@ describe('guest count approval', function () {
         $this->withCookie('__Host-mechero_personal_service', $other);
         $session = $this->get($this->url)->assertOk()->inertiaProps('session');
         $this->withHeader('X-Service-Session', $session);
-        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('approvalIssue', 'stale')->assertJsonPath('approval', null);
+        $this->postJson("$this->url/approvals", ($this->confirm)($review))->assertJsonPath('result', 'stale')->assertJsonPath('approval', null);
         $this->personal->end($this->credential);
         $this->assertDatabaseEmpty('service_approvals')->assertDatabaseEmpty('service_pin_retries')->assertDatabaseEmpty('guest_count_changes');
     });
@@ -572,19 +574,19 @@ describe('guest count approval', function () {
         $confirm = ['selection' => $review['candidates'][1]['selection']] + ($this->confirm)($review);
         $this->roles->remove($this->team, $this->owner, $this->lead, $this->approveRole);
         $url = "$this->url/approvals";
-        $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied')->assertJsonCount(1, 'approval.candidates')
+        $this->postJson($url, $confirm)->assertJsonPath('result', 'denied')->assertJsonCount(1, 'approval.candidates')
             ->assertJsonPath('approval.candidates.0.name', 'Sonia')->assertDontSee('Zoe');
         $this->roles->assign($this->team, $this->owner, $this->lead, $this->approveRole);
-        $this->postJson($url, $confirm)->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson($url, $confirm)->assertJsonPath('result', 'denied');
         $this->pins->replace($this->ownerMember, '047293');
-        $this->postJson($url, ($this->confirm)($review, '047293'))->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson($url, ($this->confirm)($review, '047293'))->assertJsonPath('result', 'denied');
         $this->roles->remove($this->team, $this->owner, $this->user, $this->editRole);
         $this->postJson($url, $confirm)->assertForbidden();
         $this->postJson("$this->url/bills", $this->edit)->assertForbidden();
         ($this->grant)($this->user, 'Direct', ['bills:update-guests' => $this->all]);
         $this->postJson($url, $confirm)->assertForbidden();
         $this->assertDatabaseEmpty('guest_count_changes')->assertDatabaseEmpty('service_pin_retries');
-        $this->postJson("$this->url/bills", $this->edit)->assertJsonPath('updated', true);
+        $this->postJson("$this->url/bills", $this->edit)->assertJsonPath('result', 'updated');
     });
 
     it('reports missing authority, setup or a shared pause without naming the blocked employee or automatically applying', function () {
@@ -605,7 +607,7 @@ describe('guest count approval', function () {
         for ($i = 0; $i < 3; $i++) {
             expect(($this->unlock)('second', 'Sonia', '987654'))->toBeFalse();
         }
-        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approvalIssue', 'denied');
+        $this->postJson($url, ($this->confirm)($review))->assertJsonPath('result', 'denied');
         $this->postJson($url, ($this->confirm)($review))->assertJsonPath('approval.unavailable', 'paused')
             ->assertJsonPath('approval.retryAfter', 300)->assertJsonCount(0, 'approval.candidates')->assertDontSee('Sonia');
         $pause = DB::table('service_pin_retries')->sole();
@@ -614,10 +616,10 @@ describe('guest count approval', function () {
         $this->postJson($url, ($this->confirm)($review, '052584'))->assertJsonPath('approval.retryAfter', 240);
         expect(($this->unlock)('second', 'Sonia', '052584'))->toBeFalse()->and(DB::table('service_pin_retries')->sole())->toEqual($pause);
         $this->time = $this->time->addMinutes(4);
-        $this->postJson($url, $retry)->assertJsonPath('approvalIssue', 'stale');
+        $this->postJson($url, $retry)->assertJsonPath('result', 'stale');
         $this->assertDatabaseEmpty('guest_count_changes');
         $fresh = ($this->propose)();
-        $this->postJson($url, ($this->confirm)($fresh, '052584'))->assertJsonPath('updated', true);
+        $this->postJson($url, ($this->confirm)($fresh, '052584'))->assertJsonPath('result', 'updated');
         $this->assertDatabaseEmpty('service_pin_retries');
     });
 
@@ -630,8 +632,10 @@ describe('guest count approval', function () {
         ServiceTerminal::where('name', 'first')->update(['browser_hash' => hash('sha256', $browser), 'generation' => 'original']);
         $this->withCookies(['__Host-mechero_terminal_mode' => $browser, '__Host-mechero_device_original' => 'first']);
         $url = 'https://localhost/terminal';
-        $review = $this->postJson("$url/bills", compact('screen') + $this->edit)->assertJsonPath('actor.name', 'Luis')->json('actor.approval');
-        $this->postJson("$url/approvals", compact('screen') + ($this->confirm)($personal))->assertJsonPath('actor.approvalIssue', 'stale');
+        $review = $this->postJson("$url/bills", compact('screen') + $this->edit)->assertJsonPath('actor.name', 'Luis')
+            ->assertJsonPath('actor.result', 'approval_required')->json('actor.approval');
+        $this->postJson("$url/approvals", compact('screen') + ($this->confirm)($personal))->assertJsonPath('actor.result', 'stale')
+            ->assertJsonPath('actor.approval.id', $review['id']);
         $confirm = compact('screen') + ($this->confirm)($review);
         $this->postJson("$url/lock", compact('screen'))->assertNoContent();
         expect(($this->unlock)('first', 'Zoe', '731905'))->toBeTrue();
@@ -639,15 +643,15 @@ describe('guest count approval', function () {
         $this->sessions->lock($this->team, 'first', ($this->screen)()['actor']['screen']);
         expect(($this->unlock)())->toBeTrue();
         $screen = ($this->screen)()['actor']['screen'];
-        $this->postJson("$url/approvals", compact('screen') + $confirm)->assertJsonPath('actor.approvalIssue', 'stale');
+        $this->postJson("$url/approvals", compact('screen') + $confirm)->assertJsonPath('actor.result', 'stale');
         $review = $this->postJson("$url/bills", compact('screen') + $this->edit)->json('actor.approval');
         $confirm = compact('screen') + ($this->confirm)($review);
         config(['terminal' => ['source' => 5, 'profile' => 1, 'pairing' => 5, 'screen' => 5, 'unlock' => 5]]);
-        $this->postJson("$url/approvals", ['service_pin' => '047293'] + $confirm)->assertJsonPath('actor.approvalIssue', 'denied');
+        $this->postJson("$url/approvals", ['service_pin' => '047293'] + $confirm)->assertJsonPath('actor.result', 'denied');
         $this->postJson("$url/approvals", ['selection' => $review['candidates'][1]['selection']] + $confirm)->assertTooManyRequests();
         $this->assertDatabaseCount('service_pin_retries', 1)->assertDatabaseEmpty('guest_count_changes');
         $this->time = $this->time->addSecond();
-        $this->postJson("$url/approvals", $confirm)->assertJsonPath('actor.updated', true)->assertJsonPath('actor.name', 'Luis')
+        $this->postJson("$url/approvals", $confirm)->assertJsonPath('actor.result', 'updated')->assertJsonPath('actor.name', 'Luis')
             ->assertJsonPath('actor.screen', $screen)->assertJsonPath('actor.tables.0.visit.guests', 4);
         expect(DB::table('terminal_employee_sessions')->sole()->membership_id)->toBe($this->member->id);
         $this->assertDatabaseEmpty('service_pin_retries')->assertDatabaseCount('guest_count_changes', 1);

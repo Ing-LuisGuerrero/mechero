@@ -81,7 +81,7 @@ it('requires a fresh cancellation review after only the guest count changes', fu
     $draft = ($this->add)($this->burger);
     $floor = $this->postJson($this->url.'/bills', [
         'table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 7,
-    ])->assertJsonPath('updated', true);
+    ])->assertJsonPath('result', 'updated');
     expect($floor->json('tables.0.seatingVersion'))->toBeGreaterThan($draft->json('seatingVersion'));
 
     $cancel = fn ($ticket) => ($this->order)('cancel', ['reason' => 'duplicate-seating', 'review' => $ticket->json('cancellationReview')]);
@@ -118,12 +118,12 @@ it('releases an active table once and keeps stale cancellations and guest edits 
     $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 2, 'seatingVersion' => $version])
         ->assertJsonPath('opened', false)->assertJsonMissingPath('tables.0.visit');
     $edit = ['table' => $this->table->id, 'visit' => $first, 'previous' => 2, 'guests' => 5];
-    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('updated', false);
+    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('result', 'stale');
     $this->bill = ($this->seat)($this->table);
     expect($this->bill)->not->toBe($first);
     ($this->order)('cancel', ['bill' => $first] + $cancel)->assertForbidden();
     ($this->order)('cancel', $cancel)->assertJsonPath('issue', 'bill-changed');
-    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('updated', false)->assertJsonPath('tables.0.bill.id', $this->bill);
+    $this->postJson($this->url.'/bills', $edit)->assertJsonPath('result', 'stale')->assertJsonPath('tables.0.bill.id', $this->bill);
     $event = DB::table('bill_cancellations')->sole();
     expect($event->bill_id)->toBe($first)->and($event->cancelled_by)->toBe($actor)
         ->and($event->reason)->toBe('opened-by-mistake')->and($event->cancelled_at)->not->toBeNull();
@@ -200,7 +200,7 @@ it('pauses all open-only work on an inactive occupied table and rejects late con
     $this->getJson($this->url.'/bills')->assertJsonPath('tables.0.visit.awaitingPayment', true)->assertJsonPath('tables.0.visit.inactive', true)
         ->assertJsonPath('tables.0.seatingVersion', $paused->json('seatingVersion'))
         ->assertJsonMissingPath('tables.0.visit.editableId')->assertJsonMissingPath('tables.0.orderBill');
-    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 5])->assertJsonPath('updated', false);
+    $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'visit' => $this->bill, 'previous' => 2, 'guests' => 5])->assertJsonPath('result', 'stale');
     $this->postJson($this->url.'/bills', ['table' => $this->table->id, 'guests' => 3, 'seatingVersion' => $this->table->refresh()->seating_version])->assertJsonPath('opened', false);
     ($this->add)($this->burger)->assertJsonPath('issue', 'bill-changed');
     ($this->send)($review)->assertJsonPath('issue', 'bill-changed')->assertJsonMissingPath('alreadySent');
@@ -293,8 +293,8 @@ it('keeps captured prices and notes through guest changes, publication and a lat
         'table' => $this->table->id, 'visit' => $this->bill, 'previous' => $previous, 'guests' => $guests,
     ])->assertOk();
     $before = ($this->order)('view')->json();
-    $correct(2, 4)->assertJsonPath('updated', true);
-    $correct(2, 4)->assertJsonPath('updated', false);
+    $correct(2, 4)->assertJsonPath('result', 'updated');
+    $correct(2, 4)->assertJsonPath('result', 'stale');
     $after = ($this->order)('view')->assertJsonPath('guests', 4)->json();
     $seating = ['guests', 'seatingVersion', 'cancellationReview'];
     expect(Arr::except($after, $seating))->toBe(Arr::except($before, $seating));
@@ -304,8 +304,8 @@ it('keeps captured prices and notes through guest changes, publication and a lat
     $this->burger->update(['price' => '145']);
     $this->burger->publish($this->burger->draftRevision());
     $later = ($this->add)($this->burger)->assertJsonPath('draft.0.unit_price', '145.00')->json('draft');
-    $correct(4, 7)->assertJsonPath('updated', true);
-    $correct(2, 4)->assertJsonPath('updated', false);
+    $correct(4, 7)->assertJsonPath('result', 'updated');
+    $correct(2, 4)->assertJsonPath('result', 'stale');
     ($this->send)($review)->assertJsonPath('alreadySent', 1)->assertJsonPath('guests', 7)->assertJsonPath('draft', $later)->assertJsonPath('total', '375.00');
     ($this->order)('view')->assertJsonPath('total', '375.00')->assertJsonPath('rounds.0.lines.0.amount', '240.00')
         ->assertJsonPath('rounds.0.lines.0.published_price_at_send', '135.00')->assertJsonPath('rounds.0.lines.0.note', 'No onion')

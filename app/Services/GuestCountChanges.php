@@ -9,6 +9,7 @@ use App\Enums\AccessPermission;
 use App\Enums\ApprovalAction;
 use App\Enums\EmploymentStatus;
 use App\Enums\ExecutionLevel;
+use App\Enums\GuestCountResult;
 use App\Models\Branch;
 use App\Models\Membership;
 use App\Models\Team;
@@ -28,10 +29,8 @@ final readonly class GuestCountChanges
     /**
      * The session holds the restaurant and branch locks. Confirmations lock the request, then the
      * original visit, then the selected employee's PIN attempt. Never issue a reusable grant.
-     *
-     * @return array{updated: bool, approvalIssue?: string}
      */
-    public function save(Team $restaurant, User $actor, Branch $branch, Seating|ApprovalInput $input, ?ServiceDevice $device): array
+    public function save(Team $restaurant, User $actor, Branch $branch, Seating|ApprovalInput $input, ?ServiceDevice $device): GuestCountResult
     {
         return DB::transaction(function () use ($restaurant, $actor, $branch, $input, $device) {
             if (! $branch->table_service || ! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
@@ -41,7 +40,7 @@ final readonly class GuestCountChanges
             $member = $this->permissions->activeEmployment($restaurant, $actor) ?? throw new AuthorizationException;
             $level = $this->permissions->level($restaurant, $actor, AccessPermission::UpdateGuestCount, $branch);
             if ($input instanceof Seating && $level === ExecutionLevel::Allowed) {
-                return ['updated' => $this->apply($branch, $member, $input) !== null];
+                return $this->apply($branch, $member, $input) !== null ? GuestCountResult::Updated : GuestCountResult::Stale;
             }
             if (! $device || $level !== ExecutionLevel::RequiresApproval) {
                 throw new AuthorizationException;
@@ -58,13 +57,13 @@ final readonly class GuestCountChanges
                         && $this->permissions->has($origin, $actor, AccessPermission::ViewFloor, $originBranch)
                         && $this->permissions->level($origin, $actor, AccessPermission::UpdateGuestCount, $originBranch) === ExecutionLevel::RequiresApproval
                         && $this->currentReview($originBranch, $requester, $pending, false)) {
-                        return ['updated' => false, 'approvalIssue' => 'pending'];
+                        return GuestCountResult::Pending;
                     }
                     $query->where('id', $pending->id)->delete();
                 }
                 $review = $this->review($branch, $member, $input, true);
                 if (! $review) {
-                    return ['updated' => false];
+                    return GuestCountResult::Stale;
                 }
                 $expires = $this->clock->now()->addMinutes(2);
                 $created = DB::table('service_approvals')->insertOrIgnore([
@@ -75,37 +74,37 @@ final readonly class GuestCountChanges
                     'previous_count' => $input->previous, 'new_count' => $input->guests,
                 ]);
 
-                return $created ? ['updated' => false] : ['updated' => false, 'approvalIssue' => 'pending'];
+                return $created ? GuestCountResult::ApprovalRequired : GuestCountResult::Pending;
             }
 
             $query->where('id', $input->approval)->where('requested_by', $member->id)->where('branch_id', $branch->id);
             $request = (clone $query)->lockForUpdate()->first();
             if (! $request) {
-                return ['updated' => false, 'approvalIssue' => 'stale'];
+                return GuestCountResult::Stale;
             }
             if ($input->action === ApprovalAction::Dismiss) {
                 $query->delete();
 
-                return ['updated' => false];
+                return GuestCountResult::Dismissed;
             }
             $review = $this->currentReview($branch, $member, $request, true);
             if (! $review) {
                 $query->delete();
 
-                return ['updated' => false, 'approvalIssue' => 'stale'];
+                return GuestCountResult::Stale;
             }
             if ($input->action === ApprovalAction::Retry) {
-                return ['updated' => false];
+                return GuestCountResult::ApprovalRequired;
             }
             $approver = $this->approvers->verify($restaurant, $branch, $member, $input, $review['deadline']);
             $now = $this->clock->now();
             if ($now->gte($review['deadline'])) {
                 $query->delete();
 
-                return ['updated' => false, 'approvalIssue' => 'stale'];
+                return GuestCountResult::Stale;
             }
             if (! $approver) {
-                return ['updated' => false, 'approvalIssue' => 'denied'];
+                return GuestCountResult::Denied;
             }
             $change = $this->apply($branch, $member, $review['seating'], $now);
             if ($change === null || $query->update([
@@ -115,7 +114,7 @@ final readonly class GuestCountChanges
                 throw new LogicException('The locked guest change and approval must commit together.');
             }
 
-            return ['updated' => true];
+            return GuestCountResult::Updated;
         });
     }
 

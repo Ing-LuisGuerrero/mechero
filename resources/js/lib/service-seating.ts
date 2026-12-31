@@ -2,7 +2,7 @@ import type { WorkspaceProps } from '@/components/service-workspace';
 
 export type Floor = Pick<
     WorkspaceProps,
-    'sections' | 'tables' | 'canOpen' | 'preparation' | 'approval'
+    'sections' | 'tables' | 'canOpen' | 'preparation'
 > & { hiddenTableVersions?: Record<number, number> };
 
 // Requests can reach the server in a different order and concurrent writes

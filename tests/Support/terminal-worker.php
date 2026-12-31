@@ -71,7 +71,7 @@ try {
             $review = $args[5];
             $input = new ApprovalInput($review['id'], ApprovalAction::Confirm, $review['candidates'][0]['selection'], $pin);
             $actor = $sessions->screen(Team::findOrFail($restaurant), $proof, $selection, $input)['actor'];
-            exit($actor === null ? 'locked' : ($actor['approvalIssue'] ?? 'approved'));
+            exit($actor === null ? 'locked' : $actor['result']);
         }
         if ($action === 'add') {
             $order = new OrderInput($args[3], OrderAction::Add, product: $args[5], quantity: 2, operation: $args[6]);

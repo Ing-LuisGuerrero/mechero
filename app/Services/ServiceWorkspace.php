@@ -7,6 +7,7 @@ use App\Data\Seating;
 use App\Data\ServiceDevice;
 use App\Enums\AccessPermission;
 use App\Enums\ExecutionLevel;
+use App\Enums\GuestCountResult;
 use App\Models\Branch;
 use App\Models\Team;
 use App\Models\User;
@@ -22,13 +23,19 @@ final readonly class ServiceWorkspace
      * Both session types hold the restaurant and branch locks through seating and the resulting floor read.
      * Claim only the availability the employee selected, even if a visit opened and ended in between.
      *
-     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, opened?: bool, updated?: bool, approval?: array<string,mixed>|null, approvalIssue?: string}
+     * @return array{sections: list<string>, tables?: list<array<string, mixed>>, hiddenTableVersions?: array<int, int>, canOpen?: bool, opened?: bool, result?: value-of<GuestCountResult>, approval?: array<string,mixed>|null}
      */
     public function saveSeating(Team $restaurant, User $actor, Branch $branch, Seating|ApprovalInput $seating, ?ServiceDevice $device = null): array
     {
         if ($seating instanceof ApprovalInput || $seating->visit !== null) {
-            return $this->guestCounts->save($restaurant, $actor, $branch, $seating, $device)
-                + $this->sections($restaurant, $actor, $branch, $device);
+            $result = $this->guestCounts->save($restaurant, $actor, $branch, $seating, $device);
+            $workspace = $this->sections($restaurant, $actor, $branch, $device);
+            // A retry can expire before the review is read back.
+            if ($result === GuestCountResult::ApprovalRequired && ! isset($workspace['approval'])) {
+                $result = GuestCountResult::Stale;
+            }
+
+            return ['result' => $result->value] + $workspace;
         }
         if (! $this->permissions->hasAvailableServiceAccess($restaurant, $actor, $branch)
             || ! $this->canViewFloor($restaurant, $actor, $branch)

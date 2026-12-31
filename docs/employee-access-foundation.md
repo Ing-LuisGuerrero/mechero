@@ -122,6 +122,8 @@ Revocation locks the account, restaurant and device in that order. It checks the
 
 When the assigned waiter saves a guest count that requires approval, Service keeps one request on that device for up to two minutes. Minimizing, retrying or changing approvers does not restart the clock. **Back** restores the proposed count if the visit is still editable. Dismissal, expiry, locking or switching employees leaves the count unchanged.
 
+On personal devices and shared terminals, the server reports the outcome of **Save** separately from the floor. `approval_required` opens the review immediately, even if another table changed. `pending` means the waiter must finish or dismiss an earlier request first.
+
 Another active employee with Service access and approval rights at that branch reviews the waiter, branch, table and both counts, then enters their own six-digit Service PIN. The picker lists recent approvers on this device and branch first. The personal browser cookie for this ordering grants no access. Service checks only the selected employee, even when PINs match.
 
 On confirmation, `GuestCountChanges` rechecks the session, both employees’ authority, the assigned open visit and the reviewed values. It updates the count and links one guest change to the approval, requester, approver and time in the same transaction. The waiter stays signed in, assigned and recorded as the actor. Losing the required authority invalidates the request or the affected approver selection, even if the owner later restores the grant.
